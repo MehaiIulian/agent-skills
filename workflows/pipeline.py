@@ -4,17 +4,17 @@ Invoke via Antigravity's `run_workflow` tool, optionally passing Args:
   {
     "intent": "Describe the feature, refactor, or fix to deliver",
     "depth": "standard",          # "fast-track" | "standard" | "deep"
-    "parallel_units": true,       # true -> parallel share workspaces for >1 units
+    "parallel_units": false,      # false (default) -> ordered unit branches one by one; true -> parallel share workspaces
     "run_security": true,         # true -> run security alongside verifier
-    "max_review_rounds": 2        # max verifier/fix iterations
+    "max_review_rounds": 3        # max verifier/fix iterations
   }
 """
 
 intent = args.get("intent", "Implement the requested change following AI-DLC.")
 depth = args.get("depth", "standard")
-parallel_units = bool(args.get("parallel_units", True))
+parallel_units = bool(args.get("parallel_units", False))
 run_security = bool(args.get("run_security", True))
-max_review_rounds = int(args.get("max_review_rounds", 2))
+max_review_rounds = int(args.get("max_review_rounds", 3))
 workspace_root = WORKSPACES[0] if WORKSPACES else "."
 
 UNIT_ITEM_SCHEMA = {
@@ -43,9 +43,20 @@ ARCHITECTURE_SCHEMA = {
 
 DEV_RESULT_SCHEMA = {
     "type": "object",
-    "required": ["unit_id", "summary", "files_changed", "test_results"],
+    "required": [
+        "unit_id",
+        "branch",
+        "commit_ref",
+        "alignment_line",
+        "summary",
+        "files_changed",
+        "test_results",
+    ],
     "properties": {
         "unit_id": {"type": "string"},
+        "branch": {"type": "string"},
+        "commit_ref": {"type": "string"},
+        "alignment_line": {"type": "string"},
         "summary": {"type": "string"},
         "files_changed": {"type": "array", "items": {"type": "string"}},
         "test_results": {"type": "string"},
@@ -149,23 +160,66 @@ def _compute_unit_waves(units):
     return waves
 
 
-def build_unit_agent(unit, run_in_share):
-    skills_list = ", ".join(f"skills/{s}/SKILL.md" for s in unit["skills"])
+def _format_unit_skills(unit_skills):
+    ordered = ["tdd-implementation", "git-pr-workflow"]
+    for raw in unit_skills or []:
+        name = str(raw).strip()
+        if name.startswith("skills/"):
+            name = name[len("skills/"):]
+        if name.endswith("/SKILL.md"):
+            name = name[:-len("/SKILL.md")]
+        name = name.strip("/")
+        if name and name not in ordered:
+            ordered.append(name)
+    return ", ".join(f"skills/{s}/SKILL.md" for s in ordered)
+
+
+def _unit_branch_name(unit):
+    uid = str(unit.get("id", "unit")).strip().lower()
+    raw_title = str(unit.get("title", "")).strip().lower()
+    slug_chars = []
+    prev_dash = False
+    for ch in raw_title:
+        if ch.isalnum():
+            slug_chars.append(ch)
+            prev_dash = False
+        elif not prev_dash:
+            slug_chars.append("-")
+            prev_dash = True
+    slug = "".join(slug_chars).strip("-")[:32] or "work"
+    return f"unit/{uid}-{slug}"
+
+
+def build_unit_agent(unit, run_in_share, prior_alignment_lines=None):
+    skills_list = _format_unit_skills(unit.get("skills", []))
     files_list = ", ".join(unit["files"])
+    unit_branch = _unit_branch_name(unit)
+    ledger_block = (
+        "\n".join(f"- {line}" for line in (prior_alignment_lines or []))
+        or "- (first unit — no prior commits yet)"
+    )
     isolation_note = (
-        "You are running in an isolated shared workspace; commit your unit changes cleanly in your branch and report changed files and test output."
+        f"You are running in an isolated shared workspace on branch `{unit_branch}`; commit ONLY your owned unit files cleanly "
+        "(never modify .aidlc/state.json in a shared branch) and report branch, commit_ref, alignment_line, changed files, and test output."
         if run_in_share
-        else "Edit only your owned files in place and verify tests pass."
+        else (
+            f"Create/checkout dedicated unit branch `{unit_branch}` from the current task branch, "
+            "edit only your owned files, verify tests pass, create one atomic conventional commit for this unit, "
+            "and report branch, commit_ref, and alignment_line."
+        )
     )
     return agent(
         prompt=(
             f"Implement AI-DLC Unit {unit['id']}: {unit['title']}\n\n"
             f"Business Rules (BR-*):\n{business_rules_block}\n\n"
             f"Design Context:\n{plan['design_doc']}\n\n"
+            f"Prior Committed Units (Alignment Ledger):\n{ledger_block}\n\n"
             f"Owned Files (do NOT edit outside these): {files_list}\n"
             f"Acceptance Criteria: {unit['acceptance_criteria']}\n"
-            f"Read these skills first: skills/tdd-implementation/SKILL.md, {skills_list}\n\n"
-            f"{isolation_note}"
+            f"Read these skills first: {skills_list}\n\n"
+            f"{isolation_note}\n"
+            "Format `alignment_line` as: "
+            "`<branch> (<sha>) | <unit-id> | <BR/FR IDs> | <1-line summary> | <docs & app-context alignment>`."
         ),
         schema=DEV_RESULT_SCHEMA,
         role=f"Implement {unit['id']}: {unit['title']}",
@@ -175,19 +229,23 @@ def build_unit_agent(unit, run_in_share):
 
 
 dev_results = []
+alignment_ledger = []
 for wave_idx, wave_units in enumerate(_compute_unit_waves(plan["units"]), 1):
     overlap = _wave_has_file_overlap(wave_units)
-    if overlap:
+    if overlap and parallel_units:
         log(f"Wave {wave_idx}: overlapping file ownership detected; falling back to sequential execution.")
     wave_share = parallel_units and len(wave_units) > 1 and not overlap
     if wave_share:
-        wave_res = await parallel(wave_units, lambda u: build_unit_agent(u, True))
+        wave_res = await parallel(
+            wave_units, lambda u: build_unit_agent(u, True, list(alignment_ledger))
+        )
         merge_summary = await agent(
             prompt=(
                 f"Integrate Wave {wave_idx} parallel share-workspace unit branches into the main workspace "
                 f"at {workspace_root} before proceeding to the next wave or verification:\n"
                 f"{wave_res}\n\n"
-                "Merge each unit's committed branch cleanly, verify git status is clean with no conflict markers, "
+                "Verify each unit's alignment_line against .aidlc/inception/ docs and app context, "
+                "merge each unit's committed branch cleanly, verify git status is clean with no conflict markers, "
                 "and return a brief integration summary."
             ),
             schema={"type": "string"},
@@ -196,12 +254,37 @@ for wave_idx, wave_units in enumerate(_compute_unit_waves(plan["units"]), 1):
             workspace="inherit",
         )
         log(f"Wave {wave_idx} merged into main workspace: {merge_summary}")
+        dev_results.extend(wave_res)
+        alignment_ledger.extend(r["alignment_line"] for r in wave_res if r.get("alignment_line"))
     else:
-        wave_res = await pipeline(wave_units, lambda u: build_unit_agent(u, False))
-    dev_results.extend(wave_res)
+        for unit in wave_units:
+            res = await build_unit_agent(unit, False, list(alignment_ledger))
+            dev_results.append(res)
+            if res.get("alignment_line"):
+                alignment_ledger.append(res["alignment_line"])
+            integrate_summary = await agent(
+                prompt=(
+                    f"Review and integrate ordered unit branch `{res['branch']}` ({res['commit_ref']}) "
+                    f"for Unit {res['unit_id']} into the task branch at {workspace_root}:\n"
+                    f"Alignment Line: {res['alignment_line']}\n"
+                    f"Summary: {res['summary']}\n"
+                    f"Tests: {res['test_results']}\n\n"
+                    "Confirm the unit's alignment_line matches .aidlc/inception/ specs, project docs, and app context, "
+                    "merge the unit branch cleanly onto the task branch before the next unit branches off, "
+                    "and return a 1-line integration confirmation."
+                ),
+                schema={"type": "string"},
+                role=f"Integrate Unit {res['unit_id']} Branch",
+                type_name="orchestrator",
+                workspace="inherit",
+            )
+            log(f"Unit {res['unit_id']} integrated: {integrate_summary}")
 
 for res in dev_results:
-    log(f"Unit {res['unit_id']} implemented: {res['summary']} | Tests: {res['test_results']}")
+    log(
+        f"Unit {res['unit_id']} [{res['branch']}@{res['commit_ref']}]: "
+        f"{res['alignment_line']} | Tests: {res['test_results']}"
+    )
 
 phase("Construction — Verification & Security")
 
@@ -248,7 +331,12 @@ while any(not r["approved"] for r in reviews) and round_num <= max_review_rounds
     fix_res = await agent(
         prompt=(
             "Resolve all blocking verification/security findings below using TDD "
-            "(read skills/systematic-debugging/SKILL.md and skills/tdd-implementation/SKILL.md):\n"
+            "(read skills/systematic-debugging/SKILL.md and skills/tdd-implementation/SKILL.md). "
+            "Preserve all Business Rules (BR-*), never delete/skip tests or weaken assertions, "
+            "and re-run the test suite after your final edit:\n\n"
+            f"Business Rules (BR-*):\n{business_rules_block}\n\n"
+            f"Design Context:\n{plan['design_doc']}\n\n"
+            "Blocking Findings:\n"
             + "\n".join(f"- {item}" for item in combined_findings)
         ),
         schema=DEV_RESULT_SCHEMA,
@@ -268,7 +356,8 @@ op_report = await agent(
     prompt=(
         "Read skills/release-operations/SKILL.md and skills/technical-documentation/SKILL.md. "
         f"Summarize final release readiness for intent:\n{intent}\n\n"
-        f"Approved={all_approved}\nUnits={dev_results}\nReviews={reviews}\n"
+        f"Approved={all_approved}\nUnits={dev_results}\n"
+        f"Alignment Ledger={alignment_ledger}\nReviews={reviews}\n"
         "Include changed files, verified test evidence, docs status, and rollback notes."
     ),
     schema={"type": "string"},

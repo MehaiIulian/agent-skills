@@ -6,7 +6,7 @@ description: >-
   and test evidence. Use when preparing commits or pull requests.
 license: MIT
 metadata:
-  phase: operation
+  phase: all
   category: collaboration
   version: "1.0.0"
 ---
@@ -23,7 +23,8 @@ Keep version control history clean, atomic, secret-free, and directly traceable 
 
 ## Step 2: Atomic Branching & Conventional Commits
 
-- Create focused branches (`feat/<slug>`, `fix/<slug>`, `refactor/<slug>`, `docs/<slug>`) when not already on a task branch.
+- Create focused task branches (`feat/<slug>`, `fix/<slug>`, `refactor/<slug>`, `docs/<slug>`) when not already on one.
+- During multi-unit Construction, isolate each unit on its own ordered branch (`unit/<id>-<slug>`) branched from the updated task branch, committing each unit one by one so every branch contains only that unit's changes and produces a concise alignment line (`<branch> (<sha>) | <unit-id> | <BR/FR IDs> | <1-line summary> | <docs & app-context alignment>`) for `orchestrator`.
 - Group cohesive changes into atomic commits using Conventional Commits:
   `<type>(<scope>): <imperative summary>` (`feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `ci`).
 - Never use destructive git flags (`reset --hard`, `push --force`, `clean -fd`) without explicit user authorization.

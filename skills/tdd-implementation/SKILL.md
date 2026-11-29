@@ -18,7 +18,7 @@ Build every assigned Unit of Work using tight **Red -> Green -> Refactor** cycle
 
 ## Step 1: Confirm Unit Scope & Baseline
 
-1. Read your assigned unit spec, owned files, and acceptance criteria (`FR-*` / `NFR-*`). Do **not** edit files outside your unit boundary.
+1. Read your assigned unit spec, owned files, Business Rules (`BR-*`), and acceptance criteria (`FR-*` / `NFR-*`). Do **not** edit files outside your unit boundary.
 2. Run existing related tests first via `run_command` to confirm a clean baseline before editing.
 
 ## Step 2: Red — Write Failing Tests First
@@ -42,4 +42,7 @@ Translate each acceptance criterion and key edge case into focused automated tes
 
 ## Handoff
 
-Update `.aidlc/state.json` (`update-unit --status in_review`) and send a Handoff Envelope (`NEEDS_REVIEW`, with exact commands and counts observed) to `verifier` via `send_message` or Swarm `@verifier`.
+Commit your unit's changes cleanly on its dedicated unit branch (`unit/<id>-<slug>`) and prepare one concise **alignment line** for `orchestrator`:
+`<branch> (<sha>) | <unit-id> | <BR/FR IDs> | <1-line summary> | <docs & app-context alignment>`.
+
+In an `inherit` workspace, update `.aidlc/state.json` (`scripts/state.py update-unit --status in_review`) and record the handoff via `scripts/state.py record-handoff`. In an isolated parallel `share` workspace, commit only your assigned unit files (never modify `.aidlc/state.json` on the branch) and return a Handoff Envelope (`NEEDS_REVIEW`, with exact commands, counts observed, branch/commit ref, and alignment line) to `verifier` / `orchestrator` via `send_message` or Swarm `@verifier`.
