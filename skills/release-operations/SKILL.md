@@ -16,12 +16,13 @@ metadata:
 
 Ensure changes are safe to deploy, observable in production, and straightforward to roll back.
 
-## Step 1: Verify Pre-Release Gates
+## Step 1: Verify Pre-Release Gates & Operation Boundary
 
 Confirm in `.aidlc/state.json` and recent tool outputs:
 1. All Construction units are `approved` and `verifier` (plus `security` when applicable) signed off.
-2. Full test suite, build, and repository validators pass after the final commit/edit.
+2. Full test suite, build, and repository validators (`scripts/validate.py`) pass **after** the final commit and documentation edit.
 3. Configuration changes, new env vars, and feature flags have safe defaults documented.
+4. **Operation-Only Boundary**: Never patch production source code or tests during Operation to force a release check to pass. If any unit is unapproved, a test/validator fails, or a security/migration blocker remains, stop and send a `BLOCKED` Handoff Envelope (`skills/subagent-orchestration/references/handoff-protocol.md`) to `orchestrator` / `developer`.
 
 ## Step 2: Validate Migrations & Rollback Path
 
@@ -33,6 +34,6 @@ Confirm in `.aidlc/state.json` and recent tool outputs:
 - Confirm critical failure paths emit structured logs/metrics or actionable exit codes without leaking secrets.
 - Verify health checks, alerts, or operational runbooks reflect new services/endpoints.
 
-## Handoff
+## Handoff & Governance Gate
 
-Present `.aidlc/operation/release-checklist.md` plus final verification evidence to the user / `orchestrator` to clear the Operation gate (`state.py advance --to completed`).
+Record the Operation handoff via `scripts/state.py record-handoff` (`READY` when all checks pass, or `BLOCKED` if any pre-release check fails) and present `.aidlc/operation/release-checklist.md` plus final verification evidence to the user / `orchestrator` to clear the Operation gate (`scripts/state.py advance --to completed`, requiring `human` approval in `strict` and `balanced` modes, or `auto` with zero blockers in `autonomous` mode).

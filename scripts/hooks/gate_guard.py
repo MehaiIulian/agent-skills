@@ -97,6 +97,29 @@ def _is_inside_aidlc(target_path: str, project_root: Path | None) -> bool:
     return ".aidlc" in parts
 
 
+def _is_operation_doc_path(target_path: str, project_root: Path | None) -> bool:
+    if not target_path:
+        return False
+    p = Path(target_path)
+    if project_root is not None:
+        try:
+            rel = (p if p.is_absolute() else (project_root / p)).resolve().relative_to(project_root.resolve())
+        except ValueError:
+            rel = p
+    else:
+        rel = p
+    parts = [part.lower() for part in rel.parts]
+    name = rel.name.lower()
+    suffix = rel.suffix.lower()
+    if "docs" in parts:
+        return True
+    if suffix in (".md", ".mdx", ".rst", ".txt"):
+        return True
+    if name.startswith(("readme", "changelog", "license", "release")):
+        return True
+    return False
+
+
 def _inception_requires_approval(mode: str) -> bool:
     cfg_file = PLUGIN_ROOT / "config" / "config.json"
     if cfg_file.is_file():
@@ -191,6 +214,21 @@ def handle_payload(payload: dict[str, Any]) -> dict[str, Any]:
                     "reason": (
                         f"AI-DLC {mode} mode: workflow is still in Inception. "
                         "Confirm before modifying files outside .aidlc/ prior to Inception gate approval."
+                    ),
+                }
+        if phase == "operation":
+            target = _extract_target_path(payload)
+            if (
+                target
+                and not _is_inside_aidlc(target, project_root)
+                and not _is_operation_doc_path(target, project_root)
+            ):
+                return {
+                    "decision": "ask",
+                    "reason": (
+                        f"AI-DLC {mode} mode: workflow is in Operation. "
+                        "Confirm before modifying non-documentation files outside .aidlc/ during Operation "
+                        "(production code and test fixes must return to Construction)."
                     ),
                 }
         return {}

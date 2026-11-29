@@ -73,6 +73,28 @@ REVIEW_RESULT_SCHEMA = {
     },
 }
 
+OPERATION_RESULT_SCHEMA = {
+    "type": "object",
+    "required": [
+        "release_ready",
+        "checklist_path",
+        "verification_evidence",
+        "docs_updated",
+        "rollback_plan",
+        "pr_summary",
+        "blockers",
+    ],
+    "properties": {
+        "release_ready": {"type": "boolean"},
+        "checklist_path": {"type": "string"},
+        "verification_evidence": {"type": "string"},
+        "docs_updated": {"type": "array", "items": {"type": "string"}},
+        "rollback_plan": {"type": "array", "items": {"type": "string"}},
+        "pr_summary": {"type": "string"},
+        "blockers": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
 phase("Inception — Research & Architecture")
 log(f"Workspace: {workspace_root} | Depth: {depth} | Intent: {intent}")
 
@@ -354,16 +376,28 @@ log(f"Verification complete | Approved={all_approved}")
 phase("Operation — Release Readiness")
 op_report = await agent(
     prompt=(
-        "Read skills/release-operations/SKILL.md and skills/technical-documentation/SKILL.md. "
-        f"Summarize final release readiness for intent:\n{intent}\n\n"
+        "Read skills/release-operations/SKILL.md, skills/technical-documentation/SKILL.md, "
+        "and skills/git-pr-workflow/SKILL.md. "
+        f"Prepare final Operation release readiness for intent:\n{intent}\n\n"
+        f"Business Rules (BR-*):\n{business_rules_block}\n\n"
         f"Approved={all_approved}\nUnits={dev_results}\n"
-        f"Alignment Ledger={alignment_ledger}\nReviews={reviews}\n"
-        "Include changed files, verified test evidence, docs status, and rollback notes."
+        f"Alignment Ledger={alignment_ledger}\nReviews={reviews}\n\n"
+        "Operation Guardrails:\n"
+        "- Write/edit ONLY inside .aidlc/operation/ (using skills/workflow/assets/release-checklist-template.md "
+        "for .aidlc/operation/release-checklist.md) and verified documentation/changelog/runbook files; "
+        "never modify production source code or tests.\n"
+        "- Never run git push, git tag, live deployments, or state.py advance --to completed --approved-by human.\n"
+        "- If Approved is False or any test/validator check fails, set release_ready=False and list every blocker."
     ),
-    schema={"type": "string"},
+    schema=OPERATION_RESULT_SCHEMA,
     role="AI-DLC Operator",
     type_name="operator",
     workspace="inherit",
 )
-log(op_report)
+if not all_approved and op_report.get("release_ready"):
+    op_report["release_ready"] = False
+    op_report.setdefault("blockers", []).append(
+        "Construction verification/security reviews did not all approve."
+    )
+log(f"Operation readiness: release_ready={op_report['release_ready']} | checklist={op_report['checklist_path']}")
 print(op_report)

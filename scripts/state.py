@@ -443,6 +443,26 @@ def cmd_advance(args: argparse.Namespace) -> int:
             )
             return 1
 
+    if cur == "operation":
+        blocked_units = [
+            uid for uid, u in state["units"].items() if u["status"] == "blocked"
+        ]
+        if blocked_units:
+            print(
+                f"Gate blocked (operation_to_completed): blocked units remain: {', '.join(blocked_units)}.",
+                file=sys.stderr,
+            )
+            return 1
+        op_handoffs = [h for h in state.get("handoffs", []) if h.get("phase") == "operation"]
+        if op_handoffs and op_handoffs[-1].get("status") == "BLOCKED" and args.approved_by != "human":
+            last_h = op_handoffs[-1]
+            print(
+                f"Gate blocked (operation_to_completed): latest operation handoff {last_h['id']} "
+                f"is BLOCKED ({last_h.get('summary', '')}). Resolve blockers or obtain explicit human override.",
+                file=sys.stderr,
+            )
+            return 1
+
     state["gates"][gate_key] = {
         "status": "approved",
         "approved_by": args.approved_by,
