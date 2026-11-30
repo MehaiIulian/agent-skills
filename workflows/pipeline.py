@@ -6,7 +6,8 @@ Invoke via Antigravity's `run_workflow` tool, optionally passing Args:
     "depth": "standard",          # "fast-track" | "standard" | "deep"
     "parallel_units": false,      # false (default) -> ordered unit branches one by one; true -> parallel share workspaces
     "run_security": true,         # true -> run security alongside verifier
-    "max_review_rounds": 3        # max verifier/fix iterations
+    "max_review_rounds": 3,       # max verifier/fix iterations
+    "rollback_on_failure": true   # true -> revert integrated commits and prepare user review on unapproved failure
   }
 """
 
@@ -15,6 +16,7 @@ depth = args.get("depth", "standard")
 parallel_units = bool(args.get("parallel_units", False))
 run_security = bool(args.get("run_security", True))
 max_review_rounds = int(args.get("max_review_rounds", 3))
+rollback_on_failure = bool(args.get("rollback_on_failure", True))
 workspace_root = WORKSPACES[0] if WORKSPACES else "."
 
 UNIT_ITEM_SCHEMA = {
@@ -92,6 +94,44 @@ OPERATION_RESULT_SCHEMA = {
         "rollback_plan": {"type": "array", "items": {"type": "string"}},
         "pr_summary": {"type": "string"},
         "blockers": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+INTEGRATION_RESULT_SCHEMA = {
+    "type": "object",
+    "required": [
+        "integrated",
+        "merged_commits",
+        "alignment_verified",
+        "summary",
+        "conflicts",
+    ],
+    "properties": {
+        "integrated": {"type": "boolean"},
+        "merged_commits": {"type": "array", "items": {"type": "string"}},
+        "alignment_verified": {"type": "boolean"},
+        "summary": {"type": "string"},
+        "conflicts": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+ROLLBACK_RESULT_SCHEMA = {
+    "type": "object",
+    "required": [
+        "rolled_back",
+        "rollback_artifact",
+        "reverted_commits",
+        "changes_summary",
+        "questions_for_user",
+        "summary",
+    ],
+    "properties": {
+        "rolled_back": {"type": "boolean"},
+        "rollback_artifact": {"type": "string"},
+        "reverted_commits": {"type": "array", "items": {"type": "string"}},
+        "changes_summary": {"type": "array", "items": {"type": "string"}},
+        "questions_for_user": {"type": "array", "items": {"type": "string"}},
+        "summary": {"type": "string"},
     },
 }
 
@@ -252,6 +292,8 @@ def build_unit_agent(unit, run_in_share, prior_alignment_lines=None):
 
 dev_results = []
 alignment_ledger = []
+integrated_commits = []
+integration_blockers = []
 for wave_idx, wave_units in enumerate(_compute_unit_waves(plan["units"]), 1):
     overlap = _wave_has_file_overlap(wave_units)
     if overlap and parallel_units:
@@ -261,46 +303,70 @@ for wave_idx, wave_units in enumerate(_compute_unit_waves(plan["units"]), 1):
         wave_res = await parallel(
             wave_units, lambda u: build_unit_agent(u, True, list(alignment_ledger))
         )
-        merge_summary = await agent(
+        merge_res = await agent(
             prompt=(
                 f"Integrate Wave {wave_idx} parallel share-workspace unit branches into the main workspace "
                 f"at {workspace_root} before proceeding to the next wave or verification:\n"
                 f"{wave_res}\n\n"
-                "Verify each unit's alignment_line against .aidlc/inception/ docs and app context, "
-                "merge each unit's committed branch cleanly, verify git status is clean with no conflict markers, "
-                "and return a brief integration summary."
+                "Read skills/workflow/SKILL.md and skills/git-pr-workflow/SKILL.md. "
+                "Never edit production source code or tests directly. "
+                "Verify each unit's alignment_line against .aidlc/inception/ specs (BR-*, FR-*, NFR-*), "
+                "assigned file ownership, and app context; merge each unit's committed branch cleanly onto the task branch, "
+                "confirm git status has zero conflict markers, and return integrated=True with merged_commits. "
+                "If a merge conflict or contract mismatch occurs, run `git merge --abort` cleanly and return "
+                "integrated=False with conflicts listed."
             ),
-            schema={"type": "string"},
+            schema=INTEGRATION_RESULT_SCHEMA,
             role=f"Integrate Wave {wave_idx} Branches",
             type_name="orchestrator",
             workspace="inherit",
         )
-        log(f"Wave {wave_idx} merged into main workspace: {merge_summary}")
+        log(f"Wave {wave_idx} integration: {merge_res['summary']}")
         dev_results.extend(wave_res)
         alignment_ledger.extend(r["alignment_line"] for r in wave_res if r.get("alignment_line"))
+        integrated_commits.extend(merge_res.get("merged_commits", []))
+        if not merge_res["integrated"] or not merge_res["alignment_verified"]:
+            integration_blockers.append(
+                f"Wave {wave_idx} integration failed: {merge_res['summary']} | {merge_res.get('conflicts', [])}"
+            )
+            break
     else:
+        wave_failed = False
         for unit in wave_units:
             res = await build_unit_agent(unit, False, list(alignment_ledger))
             dev_results.append(res)
             if res.get("alignment_line"):
                 alignment_ledger.append(res["alignment_line"])
-            integrate_summary = await agent(
+            merge_res = await agent(
                 prompt=(
                     f"Review and integrate ordered unit branch `{res['branch']}` ({res['commit_ref']}) "
                     f"for Unit {res['unit_id']} into the task branch at {workspace_root}:\n"
                     f"Alignment Line: {res['alignment_line']}\n"
                     f"Summary: {res['summary']}\n"
                     f"Tests: {res['test_results']}\n\n"
-                    "Confirm the unit's alignment_line matches .aidlc/inception/ specs, project docs, and app context, "
-                    "merge the unit branch cleanly onto the task branch before the next unit branches off, "
-                    "and return a 1-line integration confirmation."
+                    "Read skills/workflow/SKILL.md and skills/git-pr-workflow/SKILL.md. "
+                    "Never edit production source code or tests directly. "
+                    "Confirm the unit's alignment_line matches .aidlc/inception/ specs (BR-*, FR-*, NFR-*), "
+                    "assigned file ownership, and app context, merge the unit branch cleanly onto the task branch "
+                    "before the next unit branches off, verify git status is clean, and return integrated=True with merged_commits. "
+                    "If a merge conflict or contract mismatch occurs, run `git merge --abort` cleanly and return "
+                    "integrated=False with conflicts listed."
                 ),
-                schema={"type": "string"},
+                schema=INTEGRATION_RESULT_SCHEMA,
                 role=f"Integrate Unit {res['unit_id']} Branch",
                 type_name="orchestrator",
                 workspace="inherit",
             )
-            log(f"Unit {res['unit_id']} integrated: {integrate_summary}")
+            log(f"Unit {res['unit_id']} integration: {merge_res['summary']}")
+            integrated_commits.extend(merge_res.get("merged_commits", []))
+            if not merge_res["integrated"] or not merge_res["alignment_verified"]:
+                integration_blockers.append(
+                    f"Unit {res['unit_id']} integration failed: {merge_res['summary']} | {merge_res.get('conflicts', [])}"
+                )
+                wave_failed = True
+                break
+        if wave_failed:
+            break
 
 for res in dev_results:
     log(
@@ -345,33 +411,70 @@ async def run_reviews(context_note):
     return await parallel(checks, lambda a: a)
 
 
-reviews = await run_reviews("Initial Construction verification round.")
-round_num = 1
-while any(not r["approved"] for r in reviews) and round_num <= max_review_rounds:
-    combined_findings = [f for r in reviews if not r["approved"] for f in r["findings"]]
-    log(f"Review round {round_num} requested changes ({len(combined_findings)} finding(s)).")
-    fix_res = await agent(
+if integration_blockers:
+    reviews = []
+    log(f"Skipping review rounds due to integration blocker(s): {integration_blockers}")
+else:
+    reviews = await run_reviews("Initial Construction verification round.")
+    round_num = 1
+    while any(not r["approved"] for r in reviews) and round_num <= max_review_rounds:
+        combined_findings = [f for r in reviews if not r["approved"] for f in r["findings"]]
+        log(f"Review round {round_num} requested changes ({len(combined_findings)} finding(s)).")
+        fix_res = await agent(
+            prompt=(
+                "Resolve all blocking verification/security findings below using TDD "
+                "(read skills/systematic-debugging/SKILL.md and skills/tdd-implementation/SKILL.md). "
+                "Preserve all Business Rules (BR-*), never delete/skip tests or weaken assertions, "
+                "and re-run the test suite after your final edit:\n\n"
+                f"Business Rules (BR-*):\n{business_rules_block}\n\n"
+                f"Design Context:\n{plan['design_doc']}\n\n"
+                "Blocking Findings:\n"
+                + "\n".join(f"- {item}" for item in combined_findings)
+            ),
+            schema=DEV_RESULT_SCHEMA,
+            role=f"Fix Review Findings (Round {round_num})",
+            type_name="developer",
+            workspace="inherit",
+        )
+        dev_results.append(fix_res)
+        if fix_res.get("commit_ref"):
+            integrated_commits.append(fix_res["commit_ref"])
+        reviews = await run_reviews(f"Re-verification after fix round {round_num}: {fix_res['summary']}")
+        round_num += 1
+
+all_approved = (not integration_blockers) and all(r["approved"] for r in reviews)
+log(f"Verification complete | Approved={all_approved}")
+
+rollback_report = None
+if not all_approved and rollback_on_failure:
+    phase("Rollback Safeguard — Revert & User Review")
+    rollback_report = await agent(
         prompt=(
-            "Resolve all blocking verification/security findings below using TDD "
-            "(read skills/systematic-debugging/SKILL.md and skills/tdd-implementation/SKILL.md). "
-            "Preserve all Business Rules (BR-*), never delete/skip tests or weaken assertions, "
-            "and re-run the test suite after your final edit:\n\n"
-            f"Business Rules (BR-*):\n{business_rules_block}\n\n"
-            f"Design Context:\n{plan['design_doc']}\n\n"
-            "Blocking Findings:\n"
-            + "\n".join(f"- {item}" for item in combined_findings)
+            "Read skills/workflow/SKILL.md and skills/git-pr-workflow/SKILL.md. "
+            "Construction integration or verification failed to achieve approval. Execute the AI-DLC Rollback & User-Review Safeguard:\n"
+            f"- Workspace: {workspace_root}\n"
+            f"- Integration Blockers: {integration_blockers}\n"
+            f"- Integrated Commits: {integrated_commits}\n"
+            f"- Reviews: {reviews}\n\n"
+            "Instructions:\n"
+            f"1. If `{workspace_root}/.aidlc/state.json` exists, run `python3 scripts/state.py rollback --project {workspace_root} "
+            "--to inception --triggered-by orchestrator --reason \"Construction integration/verification failed\" "
+            "[--git-revert <comma-separated integrated_commits>]` so commits are reverted non-destructively (`git revert --no-edit`) "
+            "and `pending_rollback_review` locks the workflow.\n"
+            "2. Otherwise, revert integrated commits non-destructively via `git revert --no-edit` (never `git reset --hard`) "
+            "and write `.aidlc/rollbacks/pipeline-rollback-review.md` summarizing every changed file and diff.\n"
+            "3. Never call `state.py ack-rollback` without human confirmation; populate `changes_summary` with all rolled-back files/diffs "
+            "and `questions_for_user` with clear review questions and recovery choices for the user."
         ),
-        schema=DEV_RESULT_SCHEMA,
-        role=f"Fix Review Findings (Round {round_num})",
-        type_name="developer",
+        schema=ROLLBACK_RESULT_SCHEMA,
+        role="AI-DLC Rollback & User Review Safeguard",
+        type_name="orchestrator",
         workspace="inherit",
     )
-    dev_results.append(fix_res)
-    reviews = await run_reviews(f"Re-verification after fix round {round_num}: {fix_res['summary']}")
-    round_num += 1
-
-all_approved = all(r["approved"] for r in reviews)
-log(f"Verification complete | Approved={all_approved}")
+    log(
+        f"Rollback safeguard executed: rolled_back={rollback_report['rolled_back']} | "
+        f"artifact={rollback_report['rollback_artifact']}"
+    )
 
 phase("Operation — Release Readiness")
 op_report = await agent(
@@ -381,7 +484,8 @@ op_report = await agent(
         f"Prepare final Operation release readiness for intent:\n{intent}\n\n"
         f"Business Rules (BR-*):\n{business_rules_block}\n\n"
         f"Approved={all_approved}\nUnits={dev_results}\n"
-        f"Alignment Ledger={alignment_ledger}\nReviews={reviews}\n\n"
+        f"Alignment Ledger={alignment_ledger}\nReviews={reviews}\n"
+        f"Integration Blockers={integration_blockers}\nRollback Report={rollback_report}\n\n"
         "Operation Guardrails:\n"
         "- Write/edit ONLY inside .aidlc/operation/ (using skills/workflow/assets/release-checklist-template.md "
         "for .aidlc/operation/release-checklist.md) and verified documentation/changelog/runbook files; "
@@ -398,6 +502,11 @@ if not all_approved and op_report.get("release_ready"):
     op_report["release_ready"] = False
     op_report.setdefault("blockers", []).append(
         "Construction verification/security reviews did not all approve."
+    )
+if rollback_report is not None:
+    op_report["rollback_review"] = rollback_report
+    op_report.setdefault("blockers", []).append(
+        f"Rollback safeguard triggered; user review required at {rollback_report['rollback_artifact']}."
     )
 log(f"Operation readiness: release_ready={op_report['release_ready']} | checklist={op_report['checklist_path']}")
 print(op_report)

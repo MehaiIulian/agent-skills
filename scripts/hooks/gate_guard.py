@@ -187,6 +187,7 @@ def handle_payload(payload: dict[str, Any]) -> dict[str, Any]:
     phase = state.get("phase", "")
     mode = state.get("mode", "balanced")
     depth = state.get("depth", "standard")
+    pending_rb = state.get("pending_rollback_review")
 
     if event == "SessionStart":
         if phase == "completed":
@@ -203,9 +204,29 @@ def handle_payload(payload: dict[str, Any]) -> dict[str, Any]:
             f"Active units: {', '.join(active_units) if active_units else 'none'}. "
             f"Read .aidlc/state.json before making changes."
         )
+        if isinstance(pending_rb, dict) and pending_rb:
+            summary += (
+                f" [ROLLBACK REVIEW REQUIRED: {pending_rb.get('id', 'rollback')}] "
+                f"({pending_rb.get('from_phase')} -> {pending_rb.get('to_phase')}: "
+                f"{pending_rb.get('reason', '')}). Notify user, present "
+                f"{pending_rb.get('artifact', '.aidlc/rollbacks/')}, call ask_question, "
+                f"and run scripts/state.py ack-rollback --approved-by human."
+            )
         return {"injectSteps": [{"userMessage": summary}]}
 
     if event == "PreToolUse":
+        if isinstance(pending_rb, dict) and pending_rb:
+            target = _extract_target_path(payload)
+            if target and not _is_inside_aidlc(target, project_root):
+                return {
+                    "decision": "ask",
+                    "reason": (
+                        f"AI-DLC Rollback Safeguard ({pending_rb.get('id', 'rollback')}): "
+                        f"changes were rolled back ({pending_rb.get('from_phase')} -> {pending_rb.get('to_phase')}: "
+                        f"{pending_rb.get('reason', '')}). Notify the user, review all changes via ask_question, "
+                        "and run 'scripts/state.py ack-rollback --approved-by human' before modifying files outside .aidlc/."
+                    ),
+                }
         if phase == "inception" and _inception_requires_approval(mode):
             target = _extract_target_path(payload)
             if target and not _is_inside_aidlc(target, project_root):

@@ -53,6 +53,8 @@ Record the triage decision:
 
 ## Step 3: Construction (`developer` + `verifier` + `security`)
 
+`orchestrator` acts strictly as conductor (delegating code/test authoring to `developer` and never forging approvals) and integrates each unit's `unit/<id>-<slug>` branch after verifying its Alignment Line against `.aidlc/inception/` specs and assigned file ownership.
+
 Choose the execution topology matching unit count and `orchestration.protocol`:
 - **Single unit / sequential**: Invoke `developer` via `invoke_subagent` using `tdd-implementation`.
 - **Multiple disjoint units (parallel)**: Either launch a `swarm` board (`workspace: "share"` for authors + `verifier` peer), spawn parallel `developer` subagents in `share` workspaces, or run `workflows/pipeline.py` via `run_workflow`.
@@ -61,7 +63,7 @@ Mandatory verification loop before leaving Construction:
 1. Author marks unit `in_review` (`state.py update-unit`) and records handoff `NEEDS_REVIEW` (`state.py record-handoff`).
 2. `verifier` executes tests and `code-review` (`skills/code-review/SKILL.md`), writing [verification-report-template.md](assets/verification-report-template.md) to `<project>/.aidlc/construction/verification-report.md`.
 3. For security-sensitive units (`deep` runs or auth/crypto/IO/infra changes), `security` runs `security-audit`.
-4. If `CHANGES_REQUESTED`, peer-prompt the author directly via `send_message` (up to `max_review_rounds`, escalating to human if still failing).
+4. If `CHANGES_REQUESTED`, peer-prompt the author directly via `send_message` (up to `max_review_rounds`, escalating to human or triggering Step 5 rollback if still failing).
 5. Once all units are `approved`, advance the Construction gate:
    `python3 scripts/state.py advance --project <project> --to operation --approved-by <verifier|human>`
 
@@ -71,3 +73,11 @@ Mandatory verification loop before leaving Construction:
 2. Present final diff summary, verified test output, and checklist to the user (pausing if `operation_to_completed` requires `human`).
 3. Mark the workflow completed:
    `python3 scripts/state.py advance --project <project> --to completed --approved-by <human|auto>`
+
+## Step 5: Rollback & User-Review Safeguard
+
+When review rounds exhaust `max_review_rounds`, a `CRITICAL` security/design contradiction appears, unit integration conflicts, or Operation is `BLOCKED`:
+1. Run `python3 scripts/state.py rollback --project <project> --to <inception|construction> --reason "<why>" [--unit <ids>] [--git-revert <shas>] --triggered-by orchestrator` to revert commits non-destructively (`git revert --no-edit`), reset invalidated gates, and lock `.aidlc/state.json` under `pending_rollback_review`.
+2. Pause immediately in **every** governance mode (including `autonomous`), notify the user, present all changed files, diffs, and `.aidlc/rollbacks/<id>.md` for full review, and call `ask_question`.
+3. Unlock progression only after explicit user response:
+   `python3 scripts/state.py ack-rollback --project <project> --approved-by human --decision "<user answer>"`

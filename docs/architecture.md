@@ -45,8 +45,10 @@ When running AI-DLC on any repository, `scripts/state.py` manages:
 │   └── verification-report.md
 ├── operation/
 │   └── release-checklist.md
-└── handoffs/
-    └── H001-developer-to-verifier.{json,md}
+├── handoffs/
+│   └── H001-developer-to-verifier.{json,md}
+└── rollbacks/
+    └── R001-construction-to-inception.{json,md}
 ```
 
 File-ownership isolation is enforced when calling `state.py register-unit`: overlapping file paths between two non-approved units fail with a non-zero exit unless `--allow-overlap` is explicitly passed.

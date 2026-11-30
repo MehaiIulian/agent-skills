@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import posixpath
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +27,19 @@ VALID_HANDOFF_STATUSES = (
     "CHANGES_REQUESTED",
 )
 VALID_APPROVERS = ("human", "verifier", "auto")
+ALLOWED_ROLLBACK_TRANSITIONS: dict[str, set[str]] = {
+    "construction": {"inception"},
+    "operation": {"construction", "inception"},
+}
+VALID_ROLLBACK_TRIGGERS = (
+    "orchestrator",
+    "verifier",
+    "security",
+    "operator",
+    "developer",
+    "architect",
+    "human",
+)
 
 DEFAULT_GATE_MATRIX: dict[str, dict[str, str]] = {
     "strict": {
@@ -112,7 +126,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     mode = args.mode or gov.get("mode", "balanced")
     depth = args.depth or gov.get("default_depth", "auto")
 
-    for sub in ("inception", "construction", "operation", "handoffs"):
+    for sub in ("inception", "construction", "operation", "handoffs", "rollbacks"):
         (base / sub).mkdir(parents=True, exist_ok=True)
 
     initial_phase = "triage" if depth == "auto" else "inception"
@@ -137,6 +151,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         },
         "units": {},
         "handoffs": [],
+        "rollbacks": [],
+        "pending_rollback_review": None,
     }
     save_state(project, state)
     print(
@@ -199,6 +215,15 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(
             f"  - {h['id']} {h['from']} -> {h['to']} [{h['status']}] "
             f"{h['summary']}"
+        )
+    rollbacks = state.get("rollbacks", [])
+    print(f"Rollbacks: {len(rollbacks)}")
+    pending_rb = state.get("pending_rollback_review")
+    if isinstance(pending_rb, dict):
+        print(
+            f"Pending Rollback Review: {pending_rb.get('id', 'rollback')} "
+            f"({pending_rb.get('from_phase')} -> {pending_rb.get('to_phase')}) — "
+            f"{pending_rb.get('reason', '')} [artifact: {pending_rb.get('artifact', '')}]"
         )
     return 0
 
@@ -315,52 +340,83 @@ def cmd_update_unit(args: argparse.Namespace) -> int:
     return 0
 
 
+def _append_handoff_record(
+    project: Path,
+    state: dict[str, Any],
+    *,
+    from_agent: str,
+    to_agent: str,
+    phase: str,
+    status: str,
+    summary: str,
+    unit: str = "",
+    skills: list[str] | None = None,
+    artifacts: list[str] | None = None,
+) -> dict[str, Any]:
+    handoffs = state.setdefault("handoffs", [])
+    seq = len(handoffs) + 1
+    handoff_id = f"H{seq:03d}"
+    ts = utc_now()
+    skill_list = skills or []
+    artifact_list = artifacts or []
+
+    payload = {
+        "id": handoff_id,
+        "timestamp": ts,
+        "from": from_agent,
+        "to": to_agent,
+        "phase": phase,
+        "unit": unit,
+        "status": status,
+        "skills_used": skill_list,
+        "artifacts": artifact_list,
+        "summary": summary,
+    }
+    handoffs_dir = aidlc_dir(project) / "handoffs"
+    handoffs_dir.mkdir(parents=True, exist_ok=True)
+    slug = f"{handoff_id}-{from_agent}-to-{to_agent}".replace("/", "-")
+    (handoffs_dir / f"{slug}.json").write_text(
+        json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+    )
+    md = (
+        f"## Handoff {handoff_id}: `{from_agent}` -> `{to_agent}`\n\n"
+        f"- **Timestamp**: `{ts}`\n"
+        f"- **Phase**: `{phase}`\n"
+        f"- **Unit**: `{unit or 'N/A'}`\n"
+        f"- **Status**: `{status}`\n"
+        f"- **Skills Used**: {', '.join(skill_list) or 'N/A'}\n"
+        f"- **Artifacts**: {', '.join(artifact_list) or 'N/A'}\n\n"
+        f"### Summary\n\n{summary}\n"
+    )
+    (handoffs_dir / f"{slug}.md").write_text(md, encoding="utf-8")
+
+    handoffs.append(payload)
+    return payload
+
+
 def cmd_record_handoff(args: argparse.Namespace) -> int:
     project = Path(args.project).resolve()
     state = load_state(project)
-    seq = len(state["handoffs"]) + 1
-    handoff_id = f"H{seq:03d}"
-    ts = utc_now()
     skills = [s.strip() for s in args.skills.split(",") if s.strip()] if args.skills else []
     artifacts = (
         [a.strip() for a in args.artifacts.split(",") if a.strip()]
         if args.artifacts
         else []
     )
-
-    payload = {
-        "id": handoff_id,
-        "timestamp": ts,
-        "from": args.from_agent,
-        "to": args.to_agent,
-        "phase": args.phase,
-        "unit": args.unit or "",
-        "status": args.status,
-        "skills_used": skills,
-        "artifacts": artifacts,
-        "summary": args.summary,
-    }
-    handoffs_dir = aidlc_dir(project) / "handoffs"
-    handoffs_dir.mkdir(parents=True, exist_ok=True)
-    slug = f"{handoff_id}-{args.from_agent}-to-{args.to_agent}".replace("/", "-")
-    (handoffs_dir / f"{slug}.json").write_text(
-        json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+    payload = _append_handoff_record(
+        project,
+        state,
+        from_agent=args.from_agent,
+        to_agent=args.to_agent,
+        phase=args.phase,
+        status=args.status,
+        summary=args.summary,
+        unit=args.unit or "",
+        skills=skills,
+        artifacts=artifacts,
     )
-    md = (
-        f"## Handoff {handoff_id}: `{args.from_agent}` -> `{args.to_agent}`\n\n"
-        f"- **Timestamp**: `{ts}`\n"
-        f"- **Phase**: `{args.phase}`\n"
-        f"- **Unit**: `{args.unit or 'N/A'}`\n"
-        f"- **Status**: `{args.status}`\n"
-        f"- **Skills Used**: {', '.join(skills) or 'N/A'}\n"
-        f"- **Artifacts**: {', '.join(artifacts) or 'N/A'}\n\n"
-        f"### Summary\n\n{args.summary}\n"
-    )
-    (handoffs_dir / f"{slug}.md").write_text(md, encoding="utf-8")
-
-    state["handoffs"].append(payload)
     save_state(project, state)
-    print(f"Recorded handoff {handoff_id}: {args.from_agent} -> {args.to_agent} [{args.status}].")
+    print(f"Recorded handoff {payload['id']}: {args.from_agent} -> {args.to_agent} [{args.status}].")
     return 0
 
 
@@ -375,6 +431,17 @@ def _required_approvers(policy: str) -> set[str]:
 def cmd_advance(args: argparse.Namespace) -> int:
     project = Path(args.project).resolve()
     state = load_state(project)
+    pending_rb = state.get("pending_rollback_review")
+    if isinstance(pending_rb, dict) and pending_rb:
+        print(
+            f"Gate blocked: unacknowledged rollback {pending_rb.get('id', 'rollback')} "
+            f"({pending_rb.get('from_phase')} -> {pending_rb.get('to_phase')}). "
+            f"Notify the user, present {pending_rb.get('artifact', '.aidlc/rollbacks/')} via ask_question "
+            f"for full change review, and run 'state.py ack-rollback --approved-by human --decision ...' first.",
+            file=sys.stderr,
+        )
+        return 1
+
     cur = state["phase"]
     target = args.to_phase
     mode = state["mode"]
@@ -386,9 +453,12 @@ def cmd_advance(args: argparse.Namespace) -> int:
         "operation": {"completed"},
     }
     if cur not in allowed_transitions or target not in allowed_transitions[cur]:
+        hint = ""
+        if target in ALLOWED_ROLLBACK_TRANSITIONS.get(cur, set()):
+            hint = f" Use 'state.py rollback --to {target} --reason ...' to roll back cleanly."
         print(
             f"Error: invalid phase transition '{cur} -> {target}'. "
-            f"Allowed from '{cur}': {sorted(allowed_transitions.get(cur, set())) or 'none'}.",
+            f"Allowed from '{cur}': {sorted(allowed_transitions.get(cur, set())) or 'none'}.{hint}",
             file=sys.stderr,
         )
         return 1
@@ -429,6 +499,13 @@ def cmd_advance(args: argparse.Namespace) -> int:
         if blocked_units:
             print(
                 f"Gate blocked (construction_to_operation): blocked units remain: {', '.join(blocked_units)}.",
+                file=sys.stderr,
+            )
+            return 1
+        if not state["units"] and args.approved_by != "human":
+            print(
+                f"Gate blocked (construction_to_operation): no work units registered in .aidlc/state.json "
+                f"(depth='{state.get('depth', 'standard')}'). Register and approve units first or obtain explicit human override.",
                 file=sys.stderr,
             )
             return 1
@@ -475,9 +552,443 @@ def cmd_advance(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_git(project: Path, *git_args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *git_args],
+        cwd=str(project),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def _is_git_worktree(project: Path) -> bool:
+    proc = _run_git(project, "rev-parse", "--is-inside-work-tree")
+    return proc.returncode == 0 and proc.stdout.strip() == "true"
+
+
+def _is_aidlc_porcelain_path(path_text: str) -> bool:
+    cleaned = path_text.strip().strip('"').replace("\\", "/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    cleaned = cleaned.rstrip("/")
+    return (
+        cleaned == ".aidlc"
+        or cleaned.startswith(".aidlc/")
+        or "/.aidlc/" in cleaned
+        or cleaned.endswith("/.aidlc")
+    )
+
+
+def _non_aidlc_porcelain_lines(project: Path) -> list[str]:
+    proc = _run_git(project, "-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all")
+    if proc.returncode != 0:
+        return []
+    dirty: list[str] = []
+    for raw_line in proc.stdout.splitlines():
+        if len(raw_line) < 4:
+            continue
+        path_part = raw_line[3:].strip()
+        segments = [seg.strip() for seg in path_part.split(" -> ")] if " -> " in path_part else [path_part]
+        if all(_is_aidlc_porcelain_path(seg) for seg in segments):
+            continue
+        dirty.append(raw_line)
+    return dirty
+
+
+def _is_merge_commit(project: Path, sha: str) -> bool:
+    proc = _run_git(project, "rev-list", "--parents", "-n", "1", sha)
+    if proc.returncode != 0:
+        return False
+    return len(proc.stdout.strip().split()) > 2
+
+
+def _capture_git_snapshot_and_revert(
+    project: Path, revert_refs: list[str]
+) -> tuple[int, dict[str, Any], str]:
+    meta: dict[str, Any] = {
+        "git_revert_status": "not_requested",
+        "reverted_commits": [],
+        "revert_head": "",
+        "changed_files": [],
+        "conflict_details": "",
+    }
+    if revert_refs:
+        if not _is_git_worktree(project):
+            print(
+                f"Error: --git-revert requested but {project} is not inside a git work tree.",
+                file=sys.stderr,
+            )
+            return 1, meta, ""
+        dirty = _non_aidlc_porcelain_lines(project)
+        if dirty:
+            print(
+                "Error: working tree has uncommitted changes outside .aidlc/; "
+                "commit or stash before --git-revert so no work is lost.",
+                file=sys.stderr,
+            )
+            return 1, meta, ""
+
+        resolved_shas: list[str] = []
+        stat_blocks: list[str] = []
+        changed_files: list[str] = []
+        seen_files: set[str] = set()
+        merge_flags: dict[str, bool] = {}
+        for ref in revert_refs:
+            verify = _run_git(project, "rev-parse", "--verify", f"{ref}^{{commit}}")
+            if verify.returncode != 0:
+                print(
+                    f"Error: unknown commit ref '{ref}': {verify.stderr.strip()}",
+                    file=sys.stderr,
+                )
+                return 1, meta, ""
+            sha = verify.stdout.strip()
+            resolved_shas.append(sha)
+            is_merge = _is_merge_commit(project, sha)
+            merge_flags[sha] = is_merge
+
+            show_args = ["show", "--stat", "--oneline"]
+            if is_merge:
+                show_args.extend(["-m", "--first-parent"])
+            show_args.append(sha)
+            show_proc = _run_git(project, *show_args)
+            if show_proc.returncode == 0 and show_proc.stdout.strip():
+                stat_blocks.append(show_proc.stdout.strip())
+
+            tree_args = ["diff-tree", "--no-commit-id", "--name-only", "-r"]
+            if is_merge:
+                tree_args.extend(["-m", "--first-parent"])
+            tree_args.append(sha)
+            files_proc = _run_git(project, *tree_args)
+            if files_proc.returncode == 0:
+                for line in files_proc.stdout.splitlines():
+                    f = line.strip()
+                    if f and f not in seen_files:
+                        seen_files.add(f)
+                        changed_files.append(f)
+
+        # Unwind commits newest-to-oldest (deduplicated, preserving last occurrence).
+        revert_order: list[str] = []
+        seen_shas: set[str] = set()
+        for sha in reversed(resolved_shas):
+            if sha not in seen_shas:
+                seen_shas.add(sha)
+                revert_order.append(sha)
+
+        meta["reverted_commits"] = resolved_shas
+        meta["changed_files"] = changed_files
+
+        conflict_msg = ""
+        for sha in revert_order:
+            rev_args = ["revert", "--no-commit"]
+            if merge_flags.get(sha):
+                rev_args.extend(["-m", "1"])
+            rev_args.append(sha)
+            rev_proc = _run_git(project, *rev_args)
+            if rev_proc.returncode != 0:
+                conflict_msg = (rev_proc.stderr or rev_proc.stdout or "git revert failed").strip()
+                _run_git(project, "revert", "--abort")
+                _run_git(project, "reset", "--merge", "HEAD")
+                break
+
+        if not conflict_msg:
+            cached_diff = _run_git(project, "diff", "--cached", "--quiet")
+            if cached_diff.returncode != 0:
+                commit_proc = _run_git(
+                    project,
+                    "commit",
+                    "--no-edit",
+                    "-m",
+                    f"revert: roll back {len(revert_order)} commit(s) for AI-DLC review",
+                )
+                if commit_proc.returncode != 0:
+                    conflict_msg = (commit_proc.stderr or commit_proc.stdout or "git commit failed").strip()
+                    _run_git(project, "reset", "--merge", "HEAD")
+
+        if not conflict_msg:
+            head_proc = _run_git(project, "rev-parse", "--short", "HEAD")
+            meta["revert_head"] = head_proc.stdout.strip() if head_proc.returncode == 0 else ""
+            meta["git_revert_status"] = "reverted"
+            md_lines = [
+                "### Git Revert & Changed Files",
+                "",
+                f"- **Git Revert Status**: `reverted` (new HEAD: `{meta['revert_head'] or 'N/A'}`)",
+                f"- **Reverted Commits**: {', '.join(f'`{s[:12]}`' for s in resolved_shas)}",
+                f"- **Changed Files**: {', '.join(f'`{f}`' for f in changed_files) or 'none'}",
+            ]
+            if stat_blocks:
+                md_lines.extend(["", "```text", *stat_blocks, "```"])
+            return 0, meta, "\n".join(md_lines)
+
+        meta["git_revert_status"] = "conflict_aborted"
+        meta["conflict_details"] = conflict_msg
+        md_lines = [
+            "### Git Revert & Changed Files",
+            "",
+            "- **Git Revert Status**: `conflict_aborted` (ran `git revert --abort` to keep working tree clean)",
+            f"- **Target Commits**: {', '.join(f'`{s[:12]}`' for s in resolved_shas)}",
+            f"- **Affected Files**: {', '.join(f'`{f}`' for f in changed_files) or 'none'}",
+            "",
+            f"**Conflict Details**: `{conflict_msg}`",
+        ]
+        if stat_blocks:
+            md_lines.extend(["", "```text", *stat_blocks, "```"])
+        return 0, meta, "\n".join(md_lines)
+
+    if _is_git_worktree(project):
+        dirty = _non_aidlc_porcelain_lines(project)
+        diff_proc = _run_git(project, "diff", "--stat", "HEAD", "--", ".", ":(exclude).aidlc")
+        diff_stat = diff_proc.stdout.strip() if diff_proc.returncode == 0 else ""
+        meta["git_revert_status"] = "not_requested"
+        changed_from_dirty: list[str] = []
+        for d in dirty:
+            path_part = d[3:].strip().split(" -> ")[-1].strip().strip('"')
+            if path_part and path_part not in changed_from_dirty:
+                changed_from_dirty.append(path_part)
+        meta["changed_files"] = changed_from_dirty
+        md_lines = [
+            "### Workspace Change Snapshot",
+            "",
+            "- **Git Revert Status**: `not_requested`",
+            f"- **Uncommitted Non-`.aidlc/` Changes**: {len(dirty)} path(s)",
+        ]
+        if dirty:
+            md_lines.extend(["", "```text", *dirty, "```"])
+        if diff_stat:
+            md_lines.extend(["", "```text", diff_stat, "```"])
+        return 0, meta, "\n".join(md_lines)
+
+    meta["git_revert_status"] = "no_git_repo"
+    return (
+        0,
+        meta,
+        "### Workspace Change Snapshot\n\n- **Git Revert Status**: `no_git_repo`",
+    )
+
+
+def cmd_rollback(args: argparse.Namespace) -> int:
+    project = Path(args.project).resolve()
+    state = load_state(project)
+
+    reason = args.reason.strip()
+    if not reason:
+        print("Error: --reason must be non-empty.", file=sys.stderr)
+        return 1
+
+    cur = state["phase"]
+    target = args.to_phase
+    if target not in ALLOWED_ROLLBACK_TRANSITIONS.get(cur, set()):
+        print(
+            f"Error: invalid rollback transition '{cur} -> {target}'. "
+            f"Allowed rollback targets from '{cur}': {sorted(ALLOWED_ROLLBACK_TRANSITIONS.get(cur, set())) or 'none'}.",
+            file=sys.stderr,
+        )
+        return 1
+
+    explicit_units = [u.strip() for u in args.unit.split(",") if u.strip()] if args.unit else []
+    unknown_units = [u for u in explicit_units if u not in state["units"]]
+    if unknown_units:
+        print(f"Error: unknown unit(s) in --unit: {', '.join(unknown_units)}.", file=sys.stderr)
+        return 1
+
+    revert_refs = [r.strip() for r in args.git_revert.split(",") if r.strip()] if args.git_revert else []
+    rc, git_meta, git_md = _capture_git_snapshot_and_revert(project, revert_refs)
+    if rc != 0:
+        return rc
+
+    ts = utc_now()
+    rollbacks = state.setdefault("rollbacks", [])
+    rollback_id = f"R{len(rollbacks) + 1:03d}"
+
+    affected_units: list[str] = []
+    if explicit_units:
+        target_unit_ids = explicit_units
+    else:
+        target_unit_ids = [
+            uid
+            for uid, u in state["units"].items()
+            if u.get("status") in ("blocked", "in_review", "in_progress")
+        ]
+
+    for uid in target_unit_ids:
+        unit = state["units"][uid]
+        unit["status"] = "pending"
+        unit["updated_at"] = ts
+        prev_notes = unit.get("notes", "").strip()
+        rb_note = f"Reopened by rollback {rollback_id} ({cur} -> {target}): {reason}"
+        unit["notes"] = f"{prev_notes} | {rb_note}" if prev_notes else rb_note
+        affected_units.append(uid)
+
+    if target == "inception":
+        state["gates"]["inception_to_construction"] = {
+            "status": "pending",
+            "approved_by": None,
+            "at": None,
+            "notes": f"Reset by rollback {rollback_id}: {reason}",
+        }
+        state["gates"]["construction_to_operation"] = {
+            "status": "pending",
+            "approved_by": None,
+            "at": None,
+            "notes": f"Reset by rollback {rollback_id}: {reason}",
+        }
+    elif target == "construction":
+        state["gates"]["construction_to_operation"] = {
+            "status": "pending",
+            "approved_by": None,
+            "at": None,
+            "notes": f"Reset by rollback {rollback_id}: {reason}",
+        }
+
+    slug = f"{rollback_id}-{cur}-to-{target}"
+    artifact_rel = f".aidlc/rollbacks/{slug}.md"
+    rollbacks_dir = aidlc_dir(project) / "rollbacks"
+    rollbacks_dir.mkdir(parents=True, exist_ok=True)
+
+    record: dict[str, Any] = {
+        "id": rollback_id,
+        "slug": slug,
+        "timestamp": ts,
+        "from_phase": cur,
+        "to_phase": target,
+        "triggered_by": args.triggered_by,
+        "reason": reason,
+        "affected_units": affected_units,
+        "git_revert_status": git_meta["git_revert_status"],
+        "reverted_commits": git_meta["reverted_commits"],
+        "revert_head": git_meta["revert_head"],
+        "changed_files": git_meta["changed_files"],
+        "conflict_details": git_meta["conflict_details"],
+        "artifact": artifact_rel,
+        "acknowledged_by": None,
+        "acknowledged_at": None,
+        "user_decision": "",
+    }
+    (rollbacks_dir / f"{slug}.json").write_text(
+        json.dumps(record, indent=2) + "\n", encoding="utf-8"
+    )
+
+    md_body = (
+        f"## Rollback {rollback_id}: `{cur}` -> `{target}`\n\n"
+        f"- **Timestamp**: `{ts}`\n"
+        f"- **Triggered By**: `{args.triggered_by}`\n"
+        f"- **Reason**: {reason}\n"
+        f"- **Reopened Units**: {', '.join(affected_units) or 'none'}\n\n"
+        f"{git_md}\n\n"
+        "### Mandatory User Notification & Review Action\n\n"
+        "1. Notify the user immediately about this rollback and present all changed files, reverted commits, and diffs above for full review.\n"
+        "2. Call `ask_question` so the user can review all changes, ask or answer clarifying questions, and choose the recovery path.\n"
+        f"3. Run `python3 scripts/state.py ack-rollback --project <dir> --approved-by human --decision \"<user answer>\"` to unlock progression.\n"
+    )
+    (rollbacks_dir / f"{slug}.md").write_text(md_body, encoding="utf-8")
+
+    pending_review = {
+        "id": rollback_id,
+        "from_phase": cur,
+        "to_phase": target,
+        "triggered_by": args.triggered_by,
+        "reason": reason,
+        "affected_units": affected_units,
+        "git_revert_status": git_meta["git_revert_status"],
+        "reverted_commits": git_meta["reverted_commits"],
+        "revert_head": git_meta["revert_head"],
+        "changed_files": git_meta["changed_files"],
+        "artifact": artifact_rel,
+        "at": ts,
+    }
+    state["pending_rollback_review"] = pending_review
+    rollbacks.append(record)
+
+    _append_handoff_record(
+        project,
+        state,
+        from_agent=args.triggered_by,
+        to_agent="human",
+        phase=target,
+        status="BLOCKED",
+        unit=",".join(affected_units),
+        artifacts=[artifact_rel],
+        summary=(
+            f"Rollback {rollback_id} ({cur} -> {target}): {reason}. "
+            f"User notification, full change review, and ack-rollback required."
+        ),
+    )
+    state["phase"] = target
+    save_state(project, state)
+
+    if git_meta["git_revert_status"] == "conflict_aborted":
+        print(
+            f"Warning: git revert conflicted and was aborted cleanly; manual review required ({artifact_rel}).",
+            file=sys.stderr,
+        )
+    print(
+        f"Rollback {rollback_id} complete: {cur} -> {target} "
+        f"(git={git_meta['git_revert_status']}). "
+        f"Workflow locked for mandatory user review at {artifact_rel}."
+    )
+    return 0
+
+
+def cmd_ack_rollback(args: argparse.Namespace) -> int:
+    project = Path(args.project).resolve()
+    state = load_state(project)
+    pending_rb = state.get("pending_rollback_review")
+    if not isinstance(pending_rb, dict) or not pending_rb:
+        print("Error: no pending rollback review to acknowledge.", file=sys.stderr)
+        return 1
+
+    decision = args.decision.strip()
+    if not decision:
+        print("Error: --decision must be non-empty.", file=sys.stderr)
+        return 1
+
+    ts = utc_now()
+    rb_id = pending_rb.get("id", "")
+    slug = ""
+    for item in state.get("rollbacks", []):
+        if item.get("id") == rb_id:
+            item["acknowledged_by"] = args.approved_by
+            item["acknowledged_at"] = ts
+            item["user_decision"] = decision
+            slug = item.get("slug", "")
+            rollbacks_dir = aidlc_dir(project) / "rollbacks"
+            rollbacks_dir.mkdir(parents=True, exist_ok=True)
+            if slug:
+                (rollbacks_dir / f"{slug}.json").write_text(
+                    json.dumps(item, indent=2) + "\n", encoding="utf-8"
+                )
+                md_file = rollbacks_dir / f"{slug}.md"
+                if md_file.is_file():
+                    existing_md = md_file.read_text(encoding="utf-8")
+                    decision_section = (
+                        "\n### User Review Decision\n\n"
+                        f"- **Timestamp**: `{ts}`\n"
+                        f"- **Approved By**: `{args.approved_by}`\n"
+                        f"- **Decision**: {decision}\n"
+                    )
+                    md_file.write_text(existing_md + decision_section, encoding="utf-8")
+            break
+
+    artifact = pending_rb.get("artifact", "")
+    _append_handoff_record(
+        project,
+        state,
+        from_agent=args.approved_by,
+        to_agent="orchestrator",
+        phase=state["phase"],
+        status="READY",
+        artifacts=[artifact] if artifact else [],
+        summary=f"User reviewed rollback {rb_id} and approved continuation: {decision}",
+    )
+    state["pending_rollback_review"] = None
+    save_state(project, state)
+    print(f"Rollback {rb_id} acknowledged by '{args.approved_by}'. Workflow unlocked.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Manage .aidlc/ workflow state, gates, units, and handoffs."
+        description="Manage .aidlc/ workflow state, gates, units, handoffs, and rollbacks."
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -538,6 +1049,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_adv.add_argument("--approved-by", required=True, choices=list(VALID_APPROVERS))
     p_adv.add_argument("--notes", default="")
 
+    p_rb = sub.add_parser(
+        "rollback",
+        help="Roll back phase/changes safely and lock for mandatory user review.",
+    )
+    p_rb.add_argument("--project", required=True)
+    p_rb.add_argument("--to", dest="to_phase", required=True, choices=["inception", "construction"])
+    p_rb.add_argument("--reason", required=True)
+    p_rb.add_argument(
+        "--triggered-by",
+        dest="triggered_by",
+        default="orchestrator",
+        choices=list(VALID_ROLLBACK_TRIGGERS),
+    )
+    p_rb.add_argument("--unit", default="")
+    p_rb.add_argument("--git-revert", dest="git_revert", default="")
+
+    p_ack = sub.add_parser(
+        "ack-rollback",
+        help="Record human user review decision after a rollback to unlock workflow.",
+    )
+    p_ack.add_argument("--project", required=True)
+    p_ack.add_argument("--approved-by", dest="approved_by", required=True, choices=["human"])
+    p_ack.add_argument("--decision", required=True)
+
     return parser
 
 
@@ -552,6 +1087,8 @@ def main(argv: list[str] | None = None) -> int:
         "update-unit": cmd_update_unit,
         "record-handoff": cmd_record_handoff,
         "advance": cmd_advance,
+        "rollback": cmd_rollback,
+        "ack-rollback": cmd_ack_rollback,
     }
     return handlers[args.command](args)
 

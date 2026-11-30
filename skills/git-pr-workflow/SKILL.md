@@ -25,6 +25,7 @@ Keep version control history clean, atomic, secret-free, and directly traceable 
 
 - Create focused task branches (`feat/<slug>`, `fix/<slug>`, `refactor/<slug>`, `docs/<slug>`) when not already on one.
 - During multi-unit Construction, isolate each unit on its own ordered branch (`unit/<id>-<slug>`) branched from the updated task branch, committing each unit one by one so every branch contains only that unit's changes and produces a concise alignment line (`<branch> (<sha>) | <unit-id> | <BR/FR IDs> | <1-line summary> | <docs & app-context alignment>`) for `orchestrator`.
+- Record the task-branch commit SHA before integrating each unit or wave; when a rollback is triggered, revert commits non-destructively (`git revert --no-edit` via `scripts/state.py rollback --git-revert`), capture diffs in `.aidlc/rollbacks/`, and prompt the user to review all changes before continuing.
 - Group cohesive changes into atomic commits using Conventional Commits:
   `<type>(<scope>): <imperative summary>` (`feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `ci`).
 - Never use destructive git flags (`reset --hard`, `push --force`, `clean -fd`) without explicit user authorization.

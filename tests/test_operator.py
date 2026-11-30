@@ -469,6 +469,32 @@ class TestOperatorOperationLifecycleAndHooks(unittest.TestCase):
             inc_approver,
         )
         self.assertEqual(p_inc.returncode, 0, p_inc.stderr)
+        p_reg = run_script(
+            "scripts/state.py",
+            "register-unit",
+            "--project",
+            str(proj),
+            "--id",
+            "U1",
+            "--title",
+            "Core implementation unit",
+            "--owner",
+            "developer",
+            "--files",
+            "src/core.py,tests/test_core.py",
+        )
+        self.assertEqual(p_reg.returncode, 0, p_reg.stderr)
+        p_upd = run_script(
+            "scripts/state.py",
+            "update-unit",
+            "--project",
+            str(proj),
+            "--id",
+            "U1",
+            "--status",
+            "approved",
+        )
+        self.assertEqual(p_upd.returncode, 0, p_upd.stderr)
         con_approver = "human" if mode == "strict" else "verifier"
         p_con = run_script(
             "scripts/state.py",
