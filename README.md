@@ -2,6 +2,18 @@
 
 An **Antigravity-first plugin** and **portable Agent Skills (`SKILL.md`) suite** implementing the **AI-Driven Development Life Cycle (AI-DLC)** — complete with tunable specialist agents, automatic dynamic subagent spawning, peer-to-peer handoffs, Swarm & `run_workflow` orchestration, adaptive human verification gates, and cross-tool exporters (Claude Code, Cursor, Codex).
 
+## About This Repository
+
+This repository packages the **AI-DLC** methodology as a reusable plugin. It contains:
+
+- `agents/` – 7 specialist agents, one per role in the lifecycle.
+- `skills/` – 16 portable `SKILL.md` runbooks the agents are bound to.
+- `rules/` and `hooks.json` – verification gates and a guard hook enforcing them.
+- `config/` – a single JSON config (with schema) that drives agent models, skills and gate strictness.
+- `scripts/` – CLIs to install, tune, validate, and track workflow state.
+- `workflows/pipeline.py` – scripted pipeline for `run_workflow`.
+- `tests/` and `docs/` – unit tests plus architecture and customization guides.
+
 ## Hybrid AI-DLC Lifecycle
 
 ```mermaid
@@ -71,6 +83,16 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 | [verifier](agents/verifier.md) | Construction | `inherit` | `sub` (read + test) | `code-review`, `systematic-debugging` |
 | [security](agents/security.md) | Construction | `pro` | `sub` (read + audit) | `security-audit`, `code-review` |
 | [operator](agents/operator.md) | Operation | `inherit` | `main` + `sub` | `release-operations`, `technical-documentation`, `git-pr-workflow`, `incident-postmortem` |
+
+### Agents in Short
+
+- **orchestrator** – Entry point. Triages the task, picks the depth, drives the phases and delegates to the others.
+- **researcher** – Read-only explorer. Gathers context and produces a structured discovery brief.
+- **architect** – Turns requirements into a design: bounded contexts, contracts, ADRs and units of work.
+- **developer** – Implements units with TDD, debugging and refactoring; can spawn subagents for parallel work.
+- **verifier** – Reviews and tests the code, returning `APPROVED` or `CHANGES_REQUESTED`.
+- **security** – Read-only security auditor (threat modeling, OWASP, supply chain).
+- **operator** – Handles docs, release checks, PRs and incident postmortems.
 
 ---
 
