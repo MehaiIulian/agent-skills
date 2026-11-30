@@ -279,6 +279,15 @@ class TestVerifierSkillsAndAssets(VerifierTestBase):
         ):
             self.assertIn(token, tpl_text)
 
+    def test_workflow_skill_aligns_with_read_only_verifier_handoff(self) -> None:
+        wf_text = (REPO_ROOT / "skills" / "workflow" / "SKILL.md").read_text(encoding="utf-8")
+        for token in (
+            "code-review",
+            "read-only",
+            "for `orchestrator` to persist to `<project>/.aidlc/construction/verification-report.md`",
+        ):
+            self.assertIn(token, wf_text)
+
 
 class TestVerifierBody(VerifierTestBase):
     def test_read_only_verification_boundary_comes_first(self) -> None:
@@ -380,6 +389,16 @@ class TestVerifierTuningAndCLI(VerifierTestBase):
         self.assertEqual(fm["model"], "pro")
         self.assertIn("1. Require mutation score >= 80% on core units.", managed_block(body))
         self.assertEqual(hand_written_body(body).strip(), hand_written_body(self.body).strip())
+
+    def test_disabled_agent_is_hidden(self) -> None:
+        cfg = copy.deepcopy(self.cfg)
+        cfg["agents"][AGENT_NAME]["enabled"] = False
+        rendered = tune.render_agent_document(AGENT_NAME, cfg["agents"][AGENT_NAME], cfg, existing_text=self.raw)
+        fm, body = parse_frontmatter(rendered)
+        assert fm is not None
+        self.assertFalse(fm["mainAgent"])
+        self.assertFalse(fm["subagent"])
+        self.assertIn("DISABLED", managed_block(body))
 
     def test_tune_cli_roundtrip_on_isolated_repo(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -687,6 +706,255 @@ class TestVerifierConstructionGateLifecycle(unittest.TestCase):
             )
             self.assertEqual(p_human.returncode, 0, p_human.stderr)
 
+    def test_strict_mode_requires_human_approval_for_construction_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "verifier-strict"
+            proj.mkdir()
+            self._boot_to_construction_with_unit(proj, mode="strict")
+
+            p_fail = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "operation",
+                "--approved-by",
+                "verifier",
+            )
+            self.assertNotEqual(p_fail.returncode, 0)
+            self.assertIn("requires approval by ['human']", p_fail.stderr)
+
+            p_ok = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "operation",
+                "--approved-by",
+                "human",
+                "--notes",
+                "Strict mode human gate approval.",
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
+            self.assertEqual(load_json(proj / ".aidlc" / "state.json")["phase"], "operation")
+
+    def test_multi_unit_and_phase_wide_reviewer_handoff_isolation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "verifier-multi-unit"
+            proj.mkdir()
+            self._boot_to_construction_with_unit(proj, mode="balanced")
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "register-unit",
+                    "--project",
+                    str(proj),
+                    "--id",
+                    "U2",
+                    "--title",
+                    "Secondary unit",
+                    "--owner",
+                    "developer",
+                    "--files",
+                    "src/extra.py,tests/test_extra.py",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "update-unit",
+                    "--project",
+                    str(proj),
+                    "--id",
+                    "U2",
+                    "--status",
+                    "approved",
+                ).returncode,
+                0,
+            )
+
+            for uid in ("U1", "U2"):
+                self.assertEqual(
+                    run_script(
+                        "scripts/state.py",
+                        "record-handoff",
+                        "--project",
+                        str(proj),
+                        "--from",
+                        "verifier",
+                        "--to",
+                        "developer",
+                        "--phase",
+                        "construction",
+                        "--unit",
+                        uid,
+                        "--status",
+                        "CHANGES_REQUESTED",
+                        "--skills",
+                        "code-review",
+                        "--summary",
+                        f"Missing test coverage for {uid}.",
+                    ).returncode,
+                    0,
+                )
+
+            # Approving U1 only clears U1; U2 must still block
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "record-handoff",
+                    "--project",
+                    str(proj),
+                    "--from",
+                    "verifier",
+                    "--to",
+                    "orchestrator",
+                    "--phase",
+                    "construction",
+                    "--unit",
+                    "U1",
+                    "--status",
+                    "APPROVED",
+                    "--skills",
+                    "code-review",
+                    "--summary",
+                    "U1 verified.",
+                ).returncode,
+                0,
+            )
+            p_u2_blk = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "operation",
+                "--approved-by",
+                "verifier",
+            )
+            self.assertNotEqual(p_u2_blk.returncode, 0)
+            self.assertIn("verifier[U2]", p_u2_blk.stderr)
+            self.assertNotIn("verifier[U1]", p_u2_blk.stderr)
+
+            # Approve U2, then record phase-wide CHANGES_REQUESTED (unit="")
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "record-handoff",
+                    "--project",
+                    str(proj),
+                    "--from",
+                    "verifier",
+                    "--to",
+                    "orchestrator",
+                    "--phase",
+                    "construction",
+                    "--unit",
+                    "U2",
+                    "--status",
+                    "APPROVED",
+                    "--skills",
+                    "code-review",
+                    "--summary",
+                    "U2 verified.",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "record-handoff",
+                    "--project",
+                    str(proj),
+                    "--from",
+                    "verifier",
+                    "--to",
+                    "developer",
+                    "--phase",
+                    "construction",
+                    "--status",
+                    "CHANGES_REQUESTED",
+                    "--skills",
+                    "code-review",
+                    "--summary",
+                    "Cross-unit integration check failed.",
+                ).returncode,
+                0,
+            )
+            # Unit-only approval for U1 must NOT clear phase-wide verifier[all]
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "record-handoff",
+                    "--project",
+                    str(proj),
+                    "--from",
+                    "verifier",
+                    "--to",
+                    "orchestrator",
+                    "--phase",
+                    "construction",
+                    "--unit",
+                    "U1",
+                    "--status",
+                    "APPROVED",
+                    "--skills",
+                    "code-review",
+                    "--summary",
+                    "U1 re-verified.",
+                ).returncode,
+                0,
+            )
+            p_all_blk = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "operation",
+                "--approved-by",
+                "verifier",
+            )
+            self.assertNotEqual(p_all_blk.returncode, 0)
+            self.assertIn("verifier[all]", p_all_blk.stderr)
+
+            # Phase-wide APPROVED clears verifier[all]
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "record-handoff",
+                    "--project",
+                    str(proj),
+                    "--from",
+                    "verifier",
+                    "--to",
+                    "orchestrator",
+                    "--phase",
+                    "construction",
+                    "--status",
+                    "APPROVED",
+                    "--skills",
+                    "code-review",
+                    "--summary",
+                    "Full suite verified.",
+                ).returncode,
+                0,
+            )
+            p_pass = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "operation",
+                "--approved-by",
+                "verifier",
+            )
+            self.assertEqual(p_pass.returncode, 0, p_pass.stderr)
+
 
 class TestVerifierCrossPlatformInstallAndValidation(unittest.TestCase):
     def test_claude_code_export_translates_verifier_as_read_only_non_spawner(self) -> None:
@@ -785,6 +1053,24 @@ class TestVerifierCrossPlatformInstallAndValidation(unittest.TestCase):
             self.assertGreater(rep_markers.error_count, 0)
             self.assertTrue(any("tuning markers" in f["message"].lower() for f in rep_markers.findings))
 
+    def test_disabled_verifier_is_skipped_by_enabled_agent_exporters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo_to_temp(tmp)
+            p_dis = run_script("scripts/tune.py", "tune-agent", AGENT_NAME, "--disable", cwd=repo)
+            self.assertEqual(p_dis.returncode, 0, p_dis.stderr)
+            dst = Path(tmp) / "claude-disabled"
+            install.install_claude_code(
+                repo_root=repo,
+                scope="user",
+                project=None,
+                target_dir=dst,
+                method="copy",
+                dry_run=False,
+                uninstall=False,
+                force=True,
+            )
+            self.assertFalse((dst / "agents" / "verifier.md").exists())
+
 
 class TestVerifierPipelineWiring(unittest.TestCase):
     @classmethod
@@ -873,6 +1159,14 @@ class TestVerifierPipelineWiring(unittest.TestCase):
             "file:line",
         ):
             self.assertIn(token, prompt_src)
+
+    def test_pipeline_review_loop_and_rollback_safeguard_wiring(self) -> None:
+        for token in (
+            'while any(not r["approved"] for r in reviews) and round_num <= max_review_rounds:',
+            'all_approved = (not integration_blockers) and all(r["approved"] for r in reviews)',
+            "if not all_approved and rollback_on_failure:",
+        ):
+            self.assertIn(token, self.source)
 
 
 if __name__ == "__main__":
