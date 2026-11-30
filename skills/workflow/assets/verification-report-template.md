@@ -18,4 +18,6 @@
 
 ## Acceptance Criteria Traceability
 
+- `BR-1`: Verified by `<test name>` in `<test file>`.
 - `FR-1`: Verified by `<test name>` in `<test file>`.
+- `NFR-1`: Verified by `<test name>` in `<test file>`.

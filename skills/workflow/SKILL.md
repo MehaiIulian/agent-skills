@@ -61,7 +61,7 @@ Choose the execution topology matching unit count and `orchestration.protocol`:
 
 Mandatory verification loop before leaving Construction:
 1. Author marks unit `in_review` (`state.py update-unit`) and records handoff `NEEDS_REVIEW` (`state.py record-handoff`).
-2. `verifier` executes tests and `code-review` (`skills/code-review/SKILL.md`), writing [verification-report-template.md](assets/verification-report-template.md) to `<project>/.aidlc/construction/verification-report.md`.
+2. `verifier` executes tests and `code-review` (`skills/code-review/SKILL.md`) read-only, returning a structured verification report matching [verification-report-template.md](assets/verification-report-template.md) in its Handoff Envelope for `orchestrator` to persist to `<project>/.aidlc/construction/verification-report.md`.
 3. For security-sensitive units (`deep` runs or auth/crypto/IO/infra changes), `security` runs `security-audit`.
 4. If `CHANGES_REQUESTED`, peer-prompt the author directly via `send_message` (up to `max_review_rounds`, escalating to human or triggering Step 5 rollback if still failing).
 5. Once all units are `approved`, advance the Construction gate:

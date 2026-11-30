@@ -67,10 +67,18 @@ DEV_RESULT_SCHEMA = {
 
 REVIEW_RESULT_SCHEMA = {
     "type": "object",
-    "required": ["approved", "findings", "summary"],
+    "required": [
+        "approved",
+        "findings",
+        "commands_run",
+        "verification_evidence",
+        "summary",
+    ],
     "properties": {
         "approved": {"type": "boolean"},
         "findings": {"type": "array", "items": {"type": "string"}},
+        "commands_run": {"type": "array", "items": {"type": "string"}},
+        "verification_evidence": {"type": "string"},
         "summary": {"type": "string"},
     },
 }
@@ -381,11 +389,19 @@ async def run_reviews(context_note):
     checks = [
         agent(
             prompt=(
-                "Read skills/code-review/SKILL.md. Review all implementation changes against "
-                f"Business Rules (BR-*), acceptance criteria, and design:\n{business_rules_block}\n\n"
+                "Read skills/code-review/SKILL.md and skills/code-review/references/review-checklist.md. "
+                "Review all implementation changes against Business Rules (BR-*), FR-*/NFR-* acceptance criteria, "
+                f"and design:\n{business_rules_block}\n\n"
                 f"{plan['design_doc']}\n\n"
                 f"Implementation reports:\n{dev_results}\n\n{context_note}\n"
-                "Run the actual test suite and report exact findings and approved boolean."
+                "Verifier Guardrails:\n"
+                "- Stay strictly read-only: never edit production files, tests, configs, or docs, and never run mutating "
+                "shell commands or auto-fixers (--fix, --update-snapshots, sed -i, git checkout/reset).\n"
+                "- Inspect git status and git diff to verify unit file-ownership boundaries and workspace cleanliness.\n"
+                "- Run the actual test suite, linters, and validators after the latest commit; if diagnosing a failure, "
+                "follow skills/systematic-debugging/SKILL.md read-only (Steps 1-3 only) and include the repro command "
+                "and hypothesis in findings.\n"
+                "- Populate commands_run, verification_evidence, severity-ranked file:line findings, and approved."
             ),
             schema=REVIEW_RESULT_SCHEMA,
             role="AI-DLC Verifier",
@@ -400,7 +416,8 @@ async def run_reviews(context_note):
                     "Read skills/security-audit/SKILL.md. Audit the design and implementation "
                     f"for security risks and Business Rule policy gaps:\n{business_rules_block}\n\n"
                     f"{plan['design_doc']}\n\n"
-                    f"Implementation reports:\n{dev_results}\n\n{context_note}"
+                    f"Implementation reports:\n{dev_results}\n\n{context_note}\n"
+                    "Return severity-ranked file:line findings, commands_run, verification_evidence, and approved."
                 ),
                 schema=REVIEW_RESULT_SCHEMA,
                 role="AI-DLC Security Audit",
