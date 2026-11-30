@@ -428,6 +428,51 @@ def _required_approvers(policy: str) -> set[str]:
     return {"auto", "verifier", "human"}
 
 
+def _unresolved_reviewer_handoffs(
+    state: dict[str, Any], phase: str, reviewers: tuple[str, ...]
+) -> dict[tuple[str, str], dict[str, Any]]:
+    unresolved: dict[tuple[str, str], dict[str, Any]] = {}
+    for h in state.get("handoffs", []):
+        if h.get("phase") != phase:
+            continue
+        reviewer = h.get("from", "")
+        if reviewer not in reviewers:
+            continue
+        unit_key = h.get("unit", "")
+        h_status = h.get("status", "")
+        if h_status in ("CHANGES_REQUESTED", "BLOCKED"):
+            unresolved[(reviewer, unit_key)] = h
+        elif h_status == "APPROVED":
+            if unit_key:
+                unresolved.pop((reviewer, unit_key), None)
+            else:
+                for key in [k for k in unresolved if k[0] == reviewer]:
+                    unresolved.pop(key, None)
+    return unresolved
+
+
+def _check_unresolved_reviewer_handoffs(
+    state: dict[str, Any],
+    phase: str,
+    gate_key: str,
+    reviewers: tuple[str, ...],
+    approved_by: str,
+) -> bool:
+    unresolved = _unresolved_reviewer_handoffs(state, phase, reviewers)
+    if not unresolved or approved_by == "human":
+        return True
+    details = "; ".join(
+        f"{rev}[{unit or 'all'}]={h.get('id', '?')}:{h.get('status')}"
+        for (rev, unit), h in unresolved.items()
+    )
+    print(
+        f"Gate blocked ({gate_key}): unresolved reviewer handoff(s): {details}. "
+        "Resolve findings and record APPROVED handoff(s) or obtain explicit human override.",
+        file=sys.stderr,
+    )
+    return False
+
+
 def cmd_advance(args: argparse.Namespace) -> int:
     project = Path(args.project).resolve()
     state = load_state(project)
@@ -492,6 +537,12 @@ def cmd_advance(args: argparse.Namespace) -> int:
         )
         return 1
 
+    if cur == "inception":
+        if not _check_unresolved_reviewer_handoffs(
+            state, "inception", "inception_to_construction", ("security",), args.approved_by
+        ):
+            return 1
+
     if cur == "construction":
         blocked_units = [
             uid for uid, u in state["units"].items() if u["status"] == "blocked"
@@ -519,33 +570,13 @@ def cmd_advance(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 1
-        unresolved_reviews: dict[tuple[str, str], dict[str, Any]] = {}
-        for h in state.get("handoffs", []):
-            if h.get("phase") != "construction":
-                continue
-            reviewer = h.get("from", "")
-            if reviewer not in ("verifier", "security"):
-                continue
-            unit_key = h.get("unit", "")
-            h_status = h.get("status", "")
-            if h_status in ("CHANGES_REQUESTED", "BLOCKED"):
-                unresolved_reviews[(reviewer, unit_key)] = h
-            elif h_status == "APPROVED":
-                if unit_key:
-                    unresolved_reviews.pop((reviewer, unit_key), None)
-                else:
-                    for key in [k for k in unresolved_reviews if k[0] == reviewer]:
-                        unresolved_reviews.pop(key, None)
-        if unresolved_reviews and args.approved_by != "human":
-            details = "; ".join(
-                f"{rev}[{unit or 'all'}]={h.get('id', '?')}:{h.get('status')}"
-                for (rev, unit), h in unresolved_reviews.items()
-            )
-            print(
-                f"Gate blocked (construction_to_operation): unresolved reviewer handoff(s): {details}. "
-                "Resolve findings and record APPROVED handoff(s) or obtain explicit human override.",
-                file=sys.stderr,
-            )
+        if not _check_unresolved_reviewer_handoffs(
+            state,
+            "construction",
+            "construction_to_operation",
+            ("verifier", "security"),
+            args.approved_by,
+        ):
             return 1
 
     if cur == "operation":
@@ -566,6 +597,10 @@ def cmd_advance(args: argparse.Namespace) -> int:
                 f"is BLOCKED ({last_h.get('summary', '')}). Resolve blockers or obtain explicit human override.",
                 file=sys.stderr,
             )
+            return 1
+        if not _check_unresolved_reviewer_handoffs(
+            state, "operation", "operation_to_completed", ("security",), args.approved_by
+        ):
             return 1
 
     state["gates"][gate_key] = {

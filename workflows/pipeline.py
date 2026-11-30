@@ -413,11 +413,17 @@ async def run_reviews(context_note):
         checks.append(
             agent(
                 prompt=(
-                    "Read skills/security-audit/SKILL.md. Audit the design and implementation "
-                    f"for security risks and Business Rule policy gaps:\n{business_rules_block}\n\n"
+                    "Read skills/security-audit/SKILL.md, skills/security-audit/references/owasp-checklist.md, "
+                    "and skills/code-review/SKILL.md. Audit the design, git diff, supply-chain configs, and "
+                    f"implementation for security risks and Business Rule (BR-*) policy gaps:\n{business_rules_block}\n\n"
                     f"{plan['design_doc']}\n\n"
                     f"Implementation reports:\n{dev_results}\n\n{context_note}\n"
-                    "Return severity-ranked file:line findings, commands_run, verification_evidence, and approved."
+                    "Security Guardrails:\n"
+                    "- Stay strictly read-only and non-destructive: never edit files, mutate git/package state, "
+                    "or run live exploit payloads.\n"
+                    "- Redact any discovered secrets, tokens, or PII from findings and evidence.\n"
+                    "- Run available read-only scanners and manually verify every alert to eliminate false positives.\n"
+                    "- Return severity-ranked file:line findings, commands_run, verification_evidence, and approved."
                 ),
                 schema=REVIEW_RESULT_SCHEMA,
                 role="AI-DLC Security Audit",
