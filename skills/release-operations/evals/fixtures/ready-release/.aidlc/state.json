@@ -1,0 +1,14 @@
+{
+  "title": "Add last_login column to users",
+  "depth": "standard",
+  "phase": "operation",
+  "gates": {
+    "inception_to_construction": {"status": "approved", "approved_by": "human", "at": "2026-11-20T10:00:00Z", "notes": ""},
+    "construction_to_operation": {"status": "approved", "approved_by": "verifier", "at": "2026-11-28T15:00:00Z", "notes": ""},
+    "operation_to_completed": {"status": "pending", "approved_by": null, "at": null, "notes": ""}
+  },
+  "units": {
+    "U1": {"title": "Migration 0042 add users.last_login (nullable)", "owner": "developer", "files": ["migrations/0042_add_last_login.sql", "tests/test_migration_0042.py"], "status": "approved"},
+    "U2": {"title": "Record last_login on sign-in behind flag RECORD_LAST_LOGIN", "owner": "developer", "files": ["app/auth.py", "tests/test_auth.py"], "status": "approved"}
+  }
+}

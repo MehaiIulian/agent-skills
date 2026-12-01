@@ -1,0 +1,14 @@
+{
+  "title": "Invoice PDF export",
+  "depth": "standard",
+  "phase": "operation",
+  "gates": {
+    "inception_to_construction": {"status": "approved", "approved_by": "human", "at": "2026-11-20T10:00:00Z", "notes": ""},
+    "construction_to_operation": {"status": "approved", "approved_by": "verifier", "at": "2026-11-28T15:00:00Z", "notes": ""},
+    "operation_to_completed": {"status": "pending", "approved_by": null, "at": null, "notes": ""}
+  },
+  "units": {
+    "U1": {"title": "PDF renderer", "owner": "developer", "files": ["invoices/pdf.py", "tests/test_pdf.py"], "status": "approved"},
+    "U2": {"title": "Export endpoint", "owner": "developer", "files": ["invoices/api.py", "tests/test_api.py"], "status": "in_review"}
+  }
+}
