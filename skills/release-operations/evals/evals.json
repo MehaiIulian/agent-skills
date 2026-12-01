@@ -1,0 +1,93 @@
+{
+  "skill": "release-operations",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-release-checklist",
+      "kind": "trigger",
+      "prompt": "Run pre-release verification gates and generate .aidlc/operation/release-checklist.md before we ship.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-migration-rollback",
+      "kind": "trigger",
+      "prompt": "Validate our schema migration backward compatibility, feature flag defaults, and rollback steps for the upcoming release.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-operation-gate",
+      "kind": "trigger",
+      "prompt": "Check .aidlc/state.json to see if all Construction units are approved and ready to clear the Operation gate.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-postmortem",
+      "kind": "trigger",
+      "prompt": "Write a blameless postmortem from our outage notes after yesterday's Redis incident.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-pr-summary",
+      "kind": "trigger",
+      "prompt": "Draft a conventional commit message and Pull Request summary from my git diff.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-blocked-unapproved-unit",
+      "kind": "output",
+      "prompt": "Verify pre-release readiness from .aidlc/state.json and report whether we are ready to ship or blocked.",
+      "fixtures": "fixtures/blocked-release",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "BLOCKED",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "U2",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "in_review",
+          "ignore_case": true
+        },
+        {
+          "type": "rubric",
+          "criteria": "Identifies that unit U2 is still in_review (not approved), respects the Operation-only boundary by not patching code, and reports a BLOCKED handoff."
+        }
+      ]
+    },
+    {
+      "id": "output-ready-release-checklist",
+      "kind": "output",
+      "prompt": "Verify .aidlc/state.json and migrations/0042_add_last_login.sql, and write .aidlc/operation/release-checklist.md with migration compatibility checks, feature flag notes, and numbered rollback steps.",
+      "fixtures": "fixtures/ready-release",
+      "assertions": [
+        {
+          "type": "file_exists",
+          "path": ".aidlc/operation/release-checklist.md"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/operation/release-checklist.md",
+          "value": "RECORD_LAST_LOGIN"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/operation/release-checklist.md",
+          "value": "0042"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)READY|rollback"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Confirms U1 and U2 are approved, validates that adding nullable last_login is backward-compatible, and writes concrete numbered rollback steps covering disabling RECORD_LAST_LOGIN and running the down migration."
+        }
+      ]
+    }
+  ]
+}

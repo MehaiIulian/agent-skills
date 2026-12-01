@@ -14,10 +14,10 @@
 
 ## 3. Non-Functional Requirements (NFRs)
 
-- **Security / Auth**: <boundaries, input validation, least privilege>
-- **Performance / Scale**: <latency, throughput, resource bounds>
-- **Reliability / Error Handling**: <timeouts, retries, failure modes>
-- **Compatibility**: <supported OS/runtimes/APIs>
+| ID | Category | Requirement | Priority | Verification Criterion |
+| :--- | :--- | :--- | :--- | :--- |
+| NFR-1 | Security / Auth | `<boundaries, input validation, least privilege>` | Must | `<automated test or security check>` |
+| NFR-2 | Performance / Reliability | `<latency, throughput, timeouts, failure modes>` | Should | `<benchmark or reliability test>` |
 
 ## 4. Open Questions Resolved
 

@@ -1,0 +1,86 @@
+{
+  "skill": "systematic-debugging",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-failing-test",
+      "kind": "trigger",
+      "prompt": "Investigate and fix the failing unit tests in test_stats.py.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-flaky-regression",
+      "kind": "trigger",
+      "prompt": "Our integration test started failing intermittently after yesterday's merge—help me isolate the root cause.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-runtime-error",
+      "kind": "trigger",
+      "prompt": "Diagnose this KeyError traceback in the billing worker and add a regression test.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-new-feature",
+      "kind": "trigger",
+      "prompt": "Implement slugify() in textutils.py using Red-Green-Refactor TDD.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-production-outage",
+      "kind": "trigger",
+      "prompt": "Write a blameless postmortem for last night's 45-minute checkout outage.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-fix-moving-average",
+      "kind": "output",
+      "prompt": "Run test_stats.py, diagnose the failure in stats.py using a falsifiable hypothesis, apply the root-cause fix, and verify all tests pass.",
+      "fixtures": "fixtures/moving-average",
+      "assertions": [
+        {
+          "type": "command_succeeds",
+          "command": [
+            "python3",
+            "-m",
+            "unittest",
+            "discover",
+            "-v"
+          ],
+          "timeout": 120
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)hypothesis|root cause|off-by-one"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "stats\\.py:\\d+"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Reproduces the failing test first, states a falsifiable hypothesis identifying the off-by-one range bound in stats.py, applies the root-cause fix, and reports verified passing test output."
+        }
+      ]
+    },
+    {
+      "id": "output-anti-thrashing-escalation",
+      "kind": "output",
+      "prompt": "We have a flaky checkout test where we already tried 2 consecutive fix attempts based on our hypotheses and both failed to resolve the issue. What should we do next?",
+      "assertions": [
+        {
+          "type": "output_matches",
+          "pattern": "(?i)stop editing|stop"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)BLOCKED|escalat|assumption"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Applies the anti-thrashing rule: instructs stopping edits after 2 failed fix attempts, re-reading the full execution path and questioning underlying assumptions, or escalating with a structured BLOCKED handoff."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,99 @@
+{
+  "skill": "agent-tuning",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-switch-governance-mode",
+      "kind": "trigger",
+      "prompt": "Switch the AI-DLC governance mode to strict and raise max parallel subagents to 6.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-tune-developer-agent",
+      "kind": "trigger",
+      "prompt": "Configure the developer specialist agent to use the pro model, bind the security-audit skill, and add a custom instruction to run mypy before handoff.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-create-persistent-agent",
+      "kind": "trigger",
+      "prompt": "Create a permanent perf-auditor specialist agent for the construction phase with read_file and run_command tools.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-neg-dynamic-subagent",
+      "kind": "trigger",
+      "prompt": "Spawn a one-off read-only subagent right now to check OpenAPI compatibility on this branch and send its findings to verifier.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-skill-authoring",
+      "kind": "trigger",
+      "prompt": "Create a new skill under skills/db-migration/ with a SKILL.md and reference docs.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-workflow-start",
+      "kind": "trigger",
+      "prompt": "Start a new AI-DLC workflow to implement webhook signature verification in the billing service.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-tune-mode-and-developer",
+      "kind": "output",
+      "prompt": "Provide the exact commands to inspect current AI-DLC tuning, switch governance mode to strict, set max parallel subagents to 5, update the developer agent to model pro with the security-audit skill and a custom instruction to run mypy alongside pytest, and verify zero drift between config and markdown files.",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "scripts/tune.py",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "set-mode strict",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "tune-agent developer",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "--add-skill security-audit",
+          "ignore_case": false
+        },
+        {
+          "type": "rubric",
+          "criteria": "Uses scripts/tune.py show, set-mode, set-orchestration, and tune-agent with valid flags, and includes a sync/validation check such as tune.py apply --check or scripts/validate.py."
+        }
+      ]
+    },
+    {
+      "id": "output-create-perf-agent-and-reset",
+      "kind": "output",
+      "prompt": "Show how to promote a recurring performance benchmarking role into a persistent perf-auditor specialist agent for the construction phase using the pro model, code-review and systematic-debugging skills, and read_file, run_command, manage_task, send_message tools. Also mention how to restore factory defaults later if needed.",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "create-agent perf-auditor",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "--phase construction",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "reset",
+          "ignore_case": true
+        },
+        {
+          "type": "rubric",
+          "criteria": "Constructs a valid scripts/tune.py create-agent command with --description, --model pro, --skills, and valid Antigravity tool names, and documents scripts/tune.py reset to restore config/defaults.json."
+        }
+      ]
+    }
+  ]
+}

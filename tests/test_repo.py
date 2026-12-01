@@ -234,6 +234,9 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             )
             self.assertNotEqual(p_gate1_fail.returncode, 0)
 
+            from _signoff_helper import record_test_signoff
+
+            record_test_signoff(proj, "inception_to_construction")
             p_gate1_ok = run_script(
                 "scripts/state.py",
                 "advance",
@@ -537,6 +540,9 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             self.assertEqual(json.loads(p_aidlc.stdout), {})
 
             # Advance to construction -> edits outside .aidlc/ return {}
+            from _signoff_helper import record_test_signoff
+
+            record_test_signoff(proj, "inception_to_construction")
             run_script(
                 "scripts/state.py",
                 "advance",

@@ -1,0 +1,111 @@
+{
+  "skill": "tdd-implementation",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-implement-unit",
+      "kind": "trigger",
+      "prompt": "Implement apply_discount in pricing.py following TDD against .aidlc/inception/requirements.md.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-add-helper-tdd",
+      "kind": "trigger",
+      "prompt": "Add a slugify function to textutils.py using Red-Green-Refactor with unit tests written first.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-construction-feature",
+      "kind": "trigger",
+      "prompt": "Build unit U3 for order cancellation using test-driven development against the FR-1 and BR-2 acceptance criteria.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-refactor-only",
+      "kind": "trigger",
+      "prompt": "Refactor shipping.py to replace the nested conditionals with a lookup table without adding any new behavior.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-debug-bug",
+      "kind": "trigger",
+      "prompt": "Find and fix the off-by-one bug causing test_stats.py to fail.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-implement-discount-tdd",
+      "kind": "output",
+      "prompt": "Implement apply_discount(subtotal, percent) in pricing.py using Red-Green-Refactor TDD against .aidlc/inception/requirements.md. Reference the requirement IDs (BR-1, FR-1, FR-2, NFR-1) in your tests and summary, and verify all tests pass.",
+      "fixtures": "fixtures/discount",
+      "assertions": [
+        {
+          "type": "command_succeeds",
+          "command": [
+            "python3",
+            "-m",
+            "unittest",
+            "discover",
+            "-v"
+          ],
+          "timeout": 120
+        },
+        {
+          "type": "file_contains",
+          "path": "pricing.py",
+          "value": "def apply_discount"
+        },
+        {
+          "type": "output_contains",
+          "value": "BR-1",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "FR-1",
+          "ignore_case": false
+        },
+        {
+          "type": "output_matches",
+          "pattern": "FR-2|NFR-1"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Writes failing tests first covering BR-1, FR-1, FR-2, and NFR-1 (including invalid percentages below 0 or above 100 and 2-decimal rounding), implements apply_discount cleanly in pricing.py, and verifies all tests pass."
+        }
+      ]
+    },
+    {
+      "id": "output-implement-slugify-tdd",
+      "kind": "output",
+      "prompt": "Add a slugify(text: str) -> str function to textutils.py that lowercases text, replaces non-alphanumeric runs with single hyphens, and strips leading and trailing hyphens. Follow Red-Green-Refactor TDD and keep existing tests passing.",
+      "fixtures": "fixtures/slugify",
+      "assertions": [
+        {
+          "type": "command_succeeds",
+          "command": [
+            "python3",
+            "-m",
+            "unittest",
+            "discover",
+            "-v"
+          ],
+          "timeout": 120
+        },
+        {
+          "type": "file_contains",
+          "path": "textutils.py",
+          "value": "def slugify"
+        },
+        {
+          "type": "file_contains",
+          "path": "tests/test_textutils.py",
+          "value": "slugify"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Writes deterministic unit tests for slugify (happy path, punctuation/whitespace runs, leading/trailing separators, empty string) before implementing it, preserves normalize_whitespace, and verifies the full test suite passes."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "skill": "incident-postmortem",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-write-postmortem",
+      "kind": "trigger",
+      "prompt": "Write a blameless postmortem from our raw incident notes for yesterday's checkout outage.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-active-incident",
+      "kind": "trigger",
+      "prompt": "Production payments are returning 503s right after a deploy—help me triage and stabilize the service.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-preventive-actions",
+      "kind": "trigger",
+      "prompt": "Analyze the root cause and contributing factors of this database failover outage and propose tracked preventive actions.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-unit-bug",
+      "kind": "trigger",
+      "prompt": "Debug why moving_average([1, 2, 3, 4], 2) returns the wrong list in test_stats.py.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-release-gate",
+      "kind": "trigger",
+      "prompt": "Verify all pre-release gates in .aidlc/state.json and draft .aidlc/operation/release-checklist.md before shipping.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-cache-outage-postmortem",
+      "kind": "output",
+      "prompt": "Using incident-notes.md, write a blameless postmortem at .aidlc/operation/postmortem-2026-11-28.md with an executive summary, verified UTC timeline, root cause and contributing factors, what worked and what slowed recovery, and concrete preventive action items.",
+      "fixtures": "fixtures/cache-outage",
+      "assertions": [
+        {
+          "type": "file_exists",
+          "path": ".aidlc/operation/postmortem-2026-11-28.md"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/operation/postmortem-2026-11-28.md",
+          "value": "13:58"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/operation/postmortem-2026-11-28.md",
+          "value": "v2.13.2"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/operation/postmortem-2026-11-28.md",
+          "value": "Redis"
+        },
+        {
+          "type": "rubric",
+          "criteria": "The postmortem is blameless, accurately reconstructs the UTC timeline and Redis pool exhaustion plus retry amplification mechanism, highlights systemic gaps (10s alert threshold, missing load test), and lists concrete preventive action items."
+        }
+      ]
+    },
+    {
+      "id": "output-active-incident-triage",
+      "kind": "output",
+      "prompt": "Active production incident: 5 minutes after deploying orders-api v4.2.0, checkout 5xx error rates jumped from 0.1% to 18%. Outline our immediate response plan.",
+      "assertions": [
+        {
+          "type": "output_matches",
+          "pattern": "(?i)rollback|revert"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)logs|metrics|evidence|trace"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Prioritizes assessing impact and stabilizing via safe mitigation (such as rolling back v4.2.0) before deep debugging, and instructs preserving logs, metrics, and commit SHAs before restarting instances."
+        }
+      ]
+    }
+  ]
+}

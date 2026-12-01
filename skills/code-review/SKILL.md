@@ -20,7 +20,7 @@ Review changes objectively against `.aidlc/inception/` specifications (`BR-*`, `
 
 1. Inspect `git status`, the full diff (`git diff` / changed files), assigned unit file-ownership boundaries, and the unit's `BR-*`, `FR-*`, and `NFR-*` acceptance criteria (flag out-of-unit edits or untracked debug artifacts).
 2. Read the modified files in context (callers, interfaces, error paths, tests) — do not review diff hunks in isolation.
-3. Run the actual test suite, typechecks, and linters via `run_command` after the latest change. Record exact commands and outputs.
+3. Run the actual test suite, typechecks, linters, and requirements-to-tests traceability check (`python3 scripts/state.py trace --project <dir>`) via `run_command` after the latest change. Record exact commands and outputs.
 
 ## Step 2: Audit Using the Review Checklist
 

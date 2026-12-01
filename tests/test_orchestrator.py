@@ -441,11 +441,15 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
 
     def test_empty_units_gate_loophole_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
+            from _signoff_helper import record_test_signoff
+
             for mode in ("balanced", "autonomous"):
                 proj = Path(tmp) / f"empty-{mode}"
                 proj.mkdir()
                 self._init_project(proj, mode=mode, depth="standard")
                 inc_approver = "auto" if mode == "autonomous" else "human"
+                if inc_approver == "human":
+                    record_test_signoff(proj, "inception_to_construction")
                 self.assertEqual(
                     run_script(
                         "scripts/state.py",
@@ -477,6 +481,7 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
             human_proj = Path(tmp) / "empty-human-override"
             human_proj.mkdir()
             self._init_project(human_proj, mode="balanced", depth="standard")
+            record_test_signoff(human_proj, "inception_to_construction")
             run_script(
                 "scripts/state.py",
                 "advance",
@@ -487,6 +492,7 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
                 "--approved-by",
                 "human",
             )
+            record_test_signoff(human_proj, "construction_to_operation")
             p_human_ok = run_script(
                 "scripts/state.py",
                 "advance",
@@ -522,6 +528,9 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
             self.assertIn("invalid rollback transition", p_bad_rb.stderr.lower())
 
             # Advance to construction -> operation
+            from _signoff_helper import record_test_signoff
+
+            record_test_signoff(proj, "inception_to_construction")
             run_script(
                 "scripts/state.py",
                 "advance",
@@ -620,6 +629,7 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
                 self.assertIn("unacknowledged rollback", p_locked.stderr.lower())
 
             # ack-rollback unlocks and records READY handoff + markdown decision
+            record_test_signoff(proj, "rollback_review")
             p_ack = run_script(
                 "scripts/state.py",
                 "ack-rollback",
@@ -783,6 +793,9 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
             self.assertIn("Pending Rollback Review: R001", p_st.stdout)
 
             # Conflict-abort test: add two commits modifying same line, revert only the earlier one
+            from _signoff_helper import record_test_signoff
+
+            record_test_signoff(proj, "rollback_review")
             run_script(
                 "scripts/state.py",
                 "ack-rollback",
@@ -855,6 +868,9 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
             merge_sha = run_git(merge_proj, "rev-parse", "HEAD").stdout.strip()
 
             self._init_project(merge_proj, mode="balanced", depth="standard")
+            from _signoff_helper import record_test_signoff
+
+            record_test_signoff(merge_proj, "inception_to_construction")
             run_script(
                 "scripts/state.py",
                 "advance",
@@ -1041,6 +1057,9 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
             self.assertEqual(json.loads(p_aidlc.stdout), {})
 
             # After ack-rollback, PreToolUse in construction returns {}
+            from _signoff_helper import record_test_signoff
+
+            record_test_signoff(proj, "rollback_review")
             run_script(
                 "scripts/state.py",
                 "ack-rollback",

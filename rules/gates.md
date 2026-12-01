@@ -33,6 +33,15 @@ Use `python3 scripts/state.py advance --project <dir> --to <phase> --approved-by
 - **`standard`** (`triage -> inception -> construction -> operation`): Typical feature, enhancement, or multi-file fix requiring clear requirements, design notes, unit decomposition, TDD, and peer verification.
 - **`deep`** (`triage -> inception -> construction -> operation`): Greenfield service, breaking API/schema migration, security-sensitive domain, or cross-cutting architecture requiring DDD modeling, ADRs, and dedicated security review.
 
+## Interactive Approvals, Audit Trail & Concurrency
+
+- **Require Interactive Human Sign-Off (`/dev/tty`)**: `yes`
+- **Sign-Off TTL**: `60` minutes (invalidated early if state changes)
+- **Sign-Off Cryptographic Signing**: `none`
+- **Audit Trail**: Hash-chained append-only `.aidlc/audit/audit.jsonl` verified via `python3 scripts/state.py audit --project <dir> --verify`
+- **State Lock Timeout**: `30s` exclusive cross-process lock on `.aidlc/.state.lock` with atomic writes
+- **Require Requirements-to-Tests Traceability**: `yes` (`python3 scripts/state.py trace --project <dir> --write`)
+
 ## Dynamic Subagent & Verification Guardrails
 
 - **Dynamic Subagent Creation (`define_subagent`)**: `enabled`

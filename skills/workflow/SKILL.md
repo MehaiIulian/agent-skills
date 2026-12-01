@@ -46,9 +46,9 @@ Record the triage decision:
 1. **Research Context**: Delegate read-only exploration to `researcher` (`invoke_subagent`) to map relevant modules, conventions, and test harnesses.
 2. **Requirements Discovery**: Use `requirements-discovery` (`skills/requirements-discovery/SKILL.md`) and [requirements-template.md](assets/requirements-template.md) to write `<project>/.aidlc/inception/requirements.md` with Given/When/Then acceptance criteria.
 3. **Architecture & DDD**: Use `architecture-ddd` (`skills/architecture-ddd/SKILL.md`) and [design-template.md](assets/design-template.md) to write `<project>/.aidlc/inception/design.md`. For `deep` runs, have `security` review the threat surface before coding.
-4. **Unit Decomposition**: Use `task-decomposition` (`skills/task-decomposition/SKILL.md`) and [units-template.md](assets/units-template.md) to create disjoint-file work units and register every unit:
-   `python3 scripts/state.py register-unit --project <project> --id U1 --title "..." --owner developer --files "src/a.py,tests/test_a.py" --skills "tdd-implementation"`
-5. **Inception Gate**: Check `rules/gates.md`. Pause for human approval if `inception_to_construction` requires `human`, then advance:
+4. **Unit Decomposition**: Use `task-decomposition` (`skills/task-decomposition/SKILL.md`) and [units-template.md](assets/units-template.md) to create disjoint-file work units and register every unit with its requirement IDs:
+   `python3 scripts/state.py register-unit --project <project> --id U1 --title "..." --owner developer --files "src/a.py,tests/test_a.py" --requirements "BR-1,FR-1" --skills "tdd-implementation"`
+5. **Inception Gate**: Check `rules/gates.md`. Pause for interactive human sign-off if `inception_to_construction` requires `human` (`python3 scripts/state.py signoff --project <project> --gate inception_to_construction` in the human's terminal), then advance:
    `python3 scripts/state.py advance --project <project> --to construction --approved-by <human|auto>`
 
 ## Step 3: Construction (`developer` + `verifier` + `security`)
@@ -64,7 +64,7 @@ Mandatory verification loop before leaving Construction:
 2. `verifier` executes tests and `code-review` (`skills/code-review/SKILL.md`) read-only, returning a structured verification report matching [verification-report-template.md](assets/verification-report-template.md) in its Handoff Envelope for `orchestrator` to persist to `<project>/.aidlc/construction/verification-report.md`.
 3. For security-sensitive units (`deep` runs or auth/crypto/IO/infra changes), `security` runs `security-audit`.
 4. If `CHANGES_REQUESTED`, peer-prompt the author directly via `send_message` (up to `max_review_rounds`, escalating to human or triggering Step 5 rollback if still failing).
-5. Once all units are `approved`, advance the Construction gate:
+5. Verify requirements-to-tests traceability (`python3 scripts/state.py trace --project <project> --write --strict`) and, once all units are `approved`, advance the Construction gate:
    `python3 scripts/state.py advance --project <project> --to operation --approved-by <verifier|human>`
 
 ## Step 4: Operation (`operator`)

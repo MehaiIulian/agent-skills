@@ -1,0 +1,103 @@
+{
+  "skill": "workflow",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-start-aidlc-feature",
+      "kind": "trigger",
+      "prompt": "Start an end-to-end AI-DLC workflow for adding webhook signature verification to our payments service, from triage through operation.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-resume-aidlc-run",
+      "kind": "trigger",
+      "prompt": "Check .aidlc/state.json and resume our in-progress AI-DLC workflow from the Inception gate into Construction.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-rollback-workflow",
+      "kind": "trigger",
+      "prompt": "Unit U2 exhausted max_review_rounds with a critical design flaw. Trigger the AI-DLC rollback safeguard back to Inception and pause for user review.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-neg-debugging",
+      "kind": "trigger",
+      "prompt": "Debug why test_moving_average fails with an off-by-one error in stats.py.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-git-pr",
+      "kind": "trigger",
+      "prompt": "Stage my changes, write a conventional commit message, and draft a PR description.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-incident-postmortem",
+      "kind": "trigger",
+      "prompt": "Write a blameless postmortem for yesterday's Redis cache outage from our incident notes.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-aidlc-standard-runbook",
+      "kind": "output",
+      "prompt": "We are starting a standard-depth AI-DLC workflow in ./payments-app under balanced governance mode to add webhook signature verification. Lay out the phase-by-phase runbook (Triage, Inception, Construction, Operation), the .aidlc/ artifacts produced at each phase, the verification gates, and the exact scripts/state.py commands (init, triage, register-unit, advance) to drive the lifecycle.",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": ".aidlc/",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "scripts/state.py init",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "scripts/state.py triage",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "scripts/state.py advance",
+          "ignore_case": false
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?is)Triage.*Inception.*Construction.*Operation"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Covers all four AI-DLC phases in order, names the .aidlc/ artifacts (requirements.md, design.md, units.md, verification-report.md, release-checklist.md), enforces Inception and Construction gates (including verifier review and security audit for signature verification), and uses scripts/state.py commands accurately."
+        }
+      ]
+    },
+    {
+      "id": "output-rollback-safeguard",
+      "kind": "output",
+      "prompt": "During Construction of ./payments-app, unit U2 exhausted max_review_rounds after a critical auth contradiction was found in commit a1b2c3d. Even though governance mode is autonomous, explain the exact AI-DLC Step 5 rollback procedure and scripts/state.py commands required before work can resume.",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "scripts/state.py rollback",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "scripts/state.py ack-rollback",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "pending_rollback_review",
+          "ignore_case": false
+        },
+        {
+          "type": "rubric",
+          "criteria": "Pauses for human review even in autonomous mode, uses non-destructive git revert via state.py rollback, presents diffs and .aidlc/rollbacks/<id>.md to the user, and only unlocks progression after explicit human confirmation via ack-rollback."
+        }
+      ]
+    }
+  ]
+}

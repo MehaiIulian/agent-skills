@@ -1,0 +1,108 @@
+{
+  "skill": "task-decomposition",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-split-design-into-units",
+      "kind": "trigger",
+      "prompt": "The password-reset design in .aidlc/inception/design.md is approved. Break it into disjoint work units in .aidlc/inception/units.md for parallel Construction.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-assign-waves-and-ownership",
+      "kind": "trigger",
+      "prompt": "Organize our approved checkout architecture into parallel execution waves with non-overlapping file ownership and map every unit back to BR-* and FR-* IDs.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-register-units",
+      "kind": "trigger",
+      "prompt": "Decompose the notification service design into testable units U1..U4 and provide the state.py register-unit commands so concurrent workers never touch the same file.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-neg-architecture",
+      "kind": "trigger",
+      "prompt": "Create the C4 component diagram and ADR choosing SQLite vs Redis for password reset tokens.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-subagent-orchestration",
+      "kind": "trigger",
+      "prompt": "Spawn parallel developer subagents in share workspaces and route their NEEDS_REVIEW handoffs to verifier.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-tdd",
+      "kind": "trigger",
+      "prompt": "Write failing unit tests and implement ResetTokenService in auth/tokens.py.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-password-reset-units",
+      "kind": "output",
+      "prompt": "Read .aidlc/inception/requirements.md and .aidlc/inception/design.md in this workspace, then write .aidlc/inception/units.md decomposing the password-reset feature into right-sized, independently testable Units of Work (U1, U2, ...) with strictly disjoint file ownership per wave, explicit dependencies, assigned owners and required skills, and traceability to BR-1, BR-2, FR-1, FR-2, FR-3, and NFR-1. Also include the scripts/state.py register-unit commands in your response.",
+      "fixtures": "fixtures/password-reset",
+      "assertions": [
+        {
+          "type": "file_exists",
+          "path": ".aidlc/inception/units.md"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/units.md",
+          "value": "U1"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/units.md",
+          "value": "auth/tokens.py"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/units.md",
+          "value": "api/password_reset.py"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/units.md",
+          "value": "BR-1"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/units.md",
+          "value": "BR-2"
+        },
+        {
+          "type": "output_contains",
+          "value": "register-unit",
+          "ignore_case": false
+        },
+        {
+          "type": "rubric",
+          "criteria": "Maps all requirements (BR-1, BR-2, FR-1..FR-3, NFR-1) to units, ensures zero overlapping source or test files within any wave, respects dependencies (api/password_reset.py depends on auth/tokens.py and notifications/mailer.py), and leaves unchanged auth/passwords.py untouched."
+        }
+      ]
+    },
+    {
+      "id": "output-resolve-file-collision",
+      "kind": "output",
+      "prompt": "Two proposed Wave 1 units both modify src/orders/service.py and tests/test_orders.py: U1 adds cancel_order() and U2 adds refund_order(). Fix this decomposition so concurrent waves have zero file overlap and explain how to structure waves or split modules cleanly.",
+      "assertions": [
+        {
+          "type": "output_matches",
+          "pattern": "(?i)(Wave\\s*2|depends_on|sequential|disjoint)"
+        },
+        {
+          "type": "output_contains",
+          "value": "src/orders/service.py",
+          "ignore_case": false
+        },
+        {
+          "type": "rubric",
+          "criteria": "Resolves the collision on both src/orders/service.py and tests/test_orders.py by either sequencing U2 into Wave 2 with depends_on U1 or splitting into separate module/test files so every wave has strictly disjoint file ownership."
+        }
+      ]
+    }
+  ]
+}

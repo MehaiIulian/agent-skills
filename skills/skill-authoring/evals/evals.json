@@ -1,0 +1,89 @@
+{
+  "skill": "skill-authoring",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-create-new-skill",
+      "kind": "trigger",
+      "prompt": "Create a new portable Agent Skill for API contract testing under skills/api-contract-testing/SKILL.md.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-fix-broken-skill",
+      "kind": "trigger",
+      "prompt": "Audit and fix skills/Log_Analysis/SKILL.md so it conforms to the agentskills.io and Antigravity spec.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-bind-and-validate-skill",
+      "kind": "trigger",
+      "prompt": "Add a new database-migrations skill, bind it to the developer agent, and validate it.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-readme-docs",
+      "kind": "trigger",
+      "prompt": "Write a README.md with CLI usage examples and flags for csvstat.py.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-decompose-feature",
+      "kind": "trigger",
+      "prompt": "Break down our password reset requirements into independent Units of Work with file ownership.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-audit-broken-skill",
+      "kind": "output",
+      "prompt": "Audit skills/Log_Analysis/SKILL.md against the portable Agent Skills specification and list every violation and how to fix it.",
+      "fixtures": "fixtures/broken-skill",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "Log_Analysis",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "log-analyzer",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "references/checklist.md",
+          "ignore_case": false
+        },
+        {
+          "type": "rubric",
+          "criteria": "Identifies the invalid directory name (uppercase/underscore), the mismatch between folder name and frontmatter name, the vague first-person description, and the broken relative link to references/checklist.md."
+        }
+      ]
+    },
+    {
+      "id": "output-create-new-skill",
+      "kind": "output",
+      "prompt": "Create a new portable Agent Skill named changelog-generation at skills/changelog-generation/SKILL.md that guides generating Keep-a-Changelog entries from conventional commits.",
+      "fixtures": "fixtures/empty-repo",
+      "assertions": [
+        {
+          "type": "file_exists",
+          "path": "skills/changelog-generation/SKILL.md"
+        },
+        {
+          "type": "file_contains",
+          "path": "skills/changelog-generation/SKILL.md",
+          "value": "name: changelog-generation"
+        },
+        {
+          "type": "file_contains",
+          "path": "skills/changelog-generation/SKILL.md",
+          "value": "description:"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Creates skills/changelog-generation/SKILL.md with valid YAML frontmatter matching the directory name, a concise third-person description stating what it does and when to load it, and a concise actionable body."
+        }
+      ]
+    }
+  ]
+}

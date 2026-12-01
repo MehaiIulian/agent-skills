@@ -1,0 +1,88 @@
+{
+  "skill": "git-pr-workflow",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-prepare-pr",
+      "kind": "trigger",
+      "prompt": "Audit my staged diff and draft a pull request summary with our test evidence.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-conventional-commit",
+      "kind": "trigger",
+      "prompt": "Create an atomic conventional commit for these HTTP client changes on a focused feature branch.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-pre-commit-audit",
+      "kind": "trigger",
+      "prompt": "Check git status and git diff for leaked secrets, debug logs, or out-of-scope edits before I push.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-code-review",
+      "kind": "trigger",
+      "prompt": "Do an adversarial code review of cart.py against .aidlc/inception/requirements.md and give an APPROVED or CHANGES_REQUESTED verdict.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-release-checklist",
+      "kind": "trigger",
+      "prompt": "Prepare .aidlc/operation/release-checklist.md and verify migration rollback steps before tagging v2.0.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-audit-leaky-diff",
+      "kind": "output",
+      "prompt": "Audit staged.diff before committing and list every issue that must be cleaned up before staging or pushing.",
+      "fixtures": "fixtures/leaky-diff",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "debug_dump.log",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "/Users/alice",
+          "ignore_case": false
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)debug"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Flags all three problems in staged.diff: the hardcoded local user path in config_loader.py, the DEBUG print statement, and the committed debug_dump.log artifact."
+        }
+      ]
+    },
+    {
+      "id": "output-draft-retry-pr",
+      "kind": "output",
+      "prompt": "Using changes.diff and test-output.txt, propose a Conventional Commit message and draft an evidence-backed Pull Request summary.",
+      "fixtures": "fixtures/retry-diff",
+      "assertions": [
+        {
+          "type": "output_matches",
+          "pattern": "(feat|fix|refactor)\\([a-z0-9_-]+\\): "
+        },
+        {
+          "type": "output_contains",
+          "value": "14 tests",
+          "ignore_case": true
+        },
+        {
+          "type": "output_contains",
+          "value": "unittest",
+          "ignore_case": true
+        },
+        {
+          "type": "rubric",
+          "criteria": "Drafts a structured PR summary with Why & What explaining the exponential-backoff retry behavior in http_client.py and Verification Evidence citing the exact command and 14 passing tests from test-output.txt."
+        }
+      ]
+    }
+  ]
+}

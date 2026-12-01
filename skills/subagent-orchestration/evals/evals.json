@@ -1,0 +1,98 @@
+{
+  "skill": "subagent-orchestration",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-dynamic-subagent",
+      "kind": "trigger",
+      "prompt": "No existing specialist fits OpenAPI contract compatibility auditing. Define a dynamic read-only subagent for it and wire its handoff to verifier.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-swarm-coordination",
+      "kind": "trigger",
+      "prompt": "Coordinate 3 disjoint construction units in parallel using a Swarm board with shared workspaces and a verifier peer review loop.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-context-rotation",
+      "kind": "trigger",
+      "prompt": "Our developer subagent just crossed 50% context after 26 tool steps; create a compact context-pointer handoff and rotate to a fresh subagent.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-neg-agent-tuning",
+      "kind": "trigger",
+      "prompt": "Permanently update config/config.json to raise max_parallel_subagents to 6 and add a persistent db-migrator agent to agents/.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-task-decomposition",
+      "kind": "trigger",
+      "prompt": "Break down .aidlc/inception/design.md into disjoint file-ownership work units in units.md.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-code-review",
+      "kind": "trigger",
+      "prompt": "Review the diff in src/parser.py for bugs, edge cases, and test coverage.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-dynamic-subagent-and-handoff",
+      "kind": "output",
+      "prompt": "We need a one-off read-only subagent to audit OpenAPI contract compatibility against src/api/routes.py during Construction and send a structured Handoff Envelope to verifier (conversationId conv-ver-42). Provide the exact define_subagent parameters, invoke_subagent parameters, and an example Handoff Envelope it should emit when it detects a breaking field rename.",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "define_subagent",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "invoke_subagent",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "HANDOFF",
+          "ignore_case": false
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?is)(EnableWriteTools.*false|read-only)"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Configures EnableWriteTools as false and EnableSubagentTools as false, uses a non-colliding kebab-case Name, invokes with Workspace inherit, and formats a complete Handoff Envelope targeting conv-ver-42 with CHANGES_REQUESTED or BLOCKED status and concrete findings."
+        }
+      ]
+    },
+    {
+      "id": "output-context-rotation-handoff",
+      "kind": "output",
+      "prompt": "A developer subagent working on unit U2 (src/billing/invoice.py, tests/test_invoice.py) reached 55% context and 27 tool steps after finishing 2 of 3 functions (6 of 8 tests passing; blocked on a rounding edge case in apply_tax). Produce the compact Context-Pointer Handoff and exact scripts/state.py record-handoff command so a fresh developer subagent can resume at 0% context.",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "scripts/state.py record-handoff",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "U2",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "src/billing/invoice.py",
+          "ignore_case": false
+        },
+        {
+          "type": "rubric",
+          "criteria": "Produces a compact context-pointer handoff without raw log dumps or full file pastes, capturing completed items, exact file paths, test status (6/8 passing), open blocker (apply_tax rounding), required SKILL.md path, and next step for spawning a fresh subagent."
+        }
+      ]
+    }
+  ]
+}

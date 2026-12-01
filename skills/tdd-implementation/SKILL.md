@@ -24,6 +24,7 @@ Build every assigned Unit of Work using tight **Red -> Green -> Refactor** cycle
 ## Step 2: Red — Write Failing Tests First
 
 Translate each acceptance criterion and key edge case into focused automated tests:
+- Tag each test with the requirement IDs it verifies (e.g., `# Covers: FR-1, BR-1` or test name `test_fr_1_...`) so `scripts/state.py trace` can verify requirements-to-tests coverage automatically.
 - Cover happy path, boundary values, empty/null inputs, error/timeout paths, and invariants.
 - Keep tests **deterministic and isolated** (no reliance on wall-clock sleeps, real network calls, or shared mutable globals; use temp dirs/fakes where appropriate).
 - Run the new tests and verify they **fail for the expected reason** (missing behavior, not syntax/import mistakes).

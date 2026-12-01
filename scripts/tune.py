@@ -217,6 +217,15 @@ def render_gates_rule(cfg: dict[str, Any]) -> str:
     lines.extend(
         [
             "",
+            "## Interactive Approvals, Audit Trail & Concurrency",
+            "",
+            f"- **Require Interactive Human Sign-Off (`/dev/tty`)**: `{'yes' if gov.get('approvals', {}).get('require_signoff', True) else 'no'}`",
+            f"- **Sign-Off TTL**: `{gov.get('approvals', {}).get('signoff_ttl_minutes', 60)}` minutes (invalidated early if state changes)",
+            f"- **Sign-Off Cryptographic Signing**: `{gov.get('approvals', {}).get('signing', 'none')}`",
+            "- **Audit Trail**: Hash-chained append-only `.aidlc/audit/audit.jsonl` verified via `python3 scripts/state.py audit --project <dir> --verify`",
+            f"- **State Lock Timeout**: `{orch.get('state_lock_timeout_seconds', 30)}s` exclusive cross-process lock on `.aidlc/.state.lock` with atomic writes",
+            f"- **Require Requirements-to-Tests Traceability**: `{'yes' if orch.get('require_traceability_for_operation', True) else 'no'}` (`python3 scripts/state.py trace --project <dir> --write`)",
+            "",
             "## Dynamic Subagent & Verification Guardrails",
             "",
             f"- **Dynamic Subagent Creation (`define_subagent`)**: `{'enabled' if orch['allow_dynamic_subagents'] else 'disabled'}`",

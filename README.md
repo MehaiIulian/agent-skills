@@ -64,6 +64,25 @@ Initialize state tracking in a target project (or ask `orchestrator` / `/workflo
 python3 scripts/state.py init --project /path/to/project --title "Add OAuth device flow" --intent "Support CLI device login"
 python3 scripts/state.py triage --project /path/to/project --depth standard --rationale "Touches auth flow and token storage"
 python3 scripts/state.py status --project /path/to/project
+
+# Interactive human sign-off (reads directly from /dev/tty with a random challenge code)
+python3 scripts/state.py signoff --project /path/to/project --gate inception_to_construction
+python3 scripts/state.py advance --project /path/to/project --to construction --approved-by human
+
+# Verify requirements-to-tests traceability and hash-chained audit trail
+python3 scripts/state.py trace --project /path/to/project --write --strict
+python3 scripts/state.py audit --project /path/to/project --verify
+```
+
+### 4. Validate & Run Skill Behavioral Evals
+
+Every skill under `skills/<name>/` ships with trigger and output behavioral eval cases in `skills/<name>/evals/evals.json`:
+
+```bash
+python3 scripts/evals.py validate
+python3 scripts/evals.py list
+python3 scripts/evals.py run --mode dry-run
+python3 scripts/evals.py run --runner-cmd "<your-agent-runner-cmd>" --judge-cmd "<optional-judge-cmd>"
 ```
 
 To execute the scripted pipeline via Antigravity's `run_workflow` tool, pass [workflows/pipeline.py](workflows/pipeline.py) with `{"intent": "...", "depth": "standard"}`.

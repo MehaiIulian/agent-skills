@@ -1,0 +1,113 @@
+{
+  "skill": "architecture-ddd",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-ddd-and-c4-design",
+      "kind": "trigger",
+      "prompt": "We finished requirements.md for the loyalty points feature. Design the bounded contexts, C4 diagrams, component interfaces, and ADRs in .aidlc/inception/design.md.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-adr-tradeoffs",
+      "kind": "trigger",
+      "prompt": "Write an Architecture Decision Record comparing PostgreSQL JSONB vs Redis Streams for our order ledger, including bounded contexts and failure modes.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-deep-c4-architecture",
+      "kind": "trigger",
+      "prompt": "Produce a deep AI-DLC architecture design with C4 Levels 1 through 3 and explicit domain aggregate invariants before decomposing into units.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-neg-requirements",
+      "kind": "trigger",
+      "prompt": "Surface ambiguous business rules for the loyalty feature and write Given/When/Then acceptance criteria in requirements.md.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-task-decomposition",
+      "kind": "trigger",
+      "prompt": "Split the approved .aidlc/inception/design.md into parallel work units with disjoint file ownership in units.md.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-refactoring",
+      "kind": "trigger",
+      "prompt": "Refactor the duplicated tax calculation logic in billing/invoice.py while keeping all existing tests green.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-loyalty-design-with-adr",
+      "kind": "output",
+      "prompt": "Read .aidlc/inception/requirements.md in this workspace and write .aidlc/inception/design.md at standard depth for the loyalty points service. Include DDD bounded contexts and ubiquitous language, map BR-1, BR-2, and BR-3 to their enforcing aggregates/policies, include C4 Level 2 and Level 3 diagrams, document failure modes, and include at least one ADR with Context, Decision, Alternatives Considered, and Consequences.",
+      "fixtures": "fixtures/loyalty",
+      "assertions": [
+        {
+          "type": "file_exists",
+          "path": ".aidlc/inception/design.md"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/design.md",
+          "value": "BR-1"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/design.md",
+          "value": "BR-2"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/design.md",
+          "value": "Context"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/design.md",
+          "value": "Decision"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/design.md",
+          "value": "Consequences"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Separates checkout and loyalty bounded contexts, maps BR-1/BR-2/BR-3 to concrete aggregates or domain policies, includes C4 diagrams with labeled nodes and edges, and addresses idempotent OrderPaid consumption and checkout isolation when loyalty is down (NFR-2)."
+        }
+      ]
+    },
+    {
+      "id": "output-adr-sync-vs-async",
+      "kind": "output",
+      "prompt": "Draft ADR-001 comparing synchronous HTTP calls from checkout to loyalty vs asynchronous Kafka event consumption on orders.v1 for awarding loyalty points. Include Context, Decision, Alternatives Considered, and Consequences & Reversibility.",
+      "assertions": [
+        {
+          "type": "output_matches",
+          "pattern": "(?i)ADR[- ]?001"
+        },
+        {
+          "type": "output_contains",
+          "value": "Context",
+          "ignore_case": true
+        },
+        {
+          "type": "output_contains",
+          "value": "Decision",
+          "ignore_case": true
+        },
+        {
+          "type": "output_contains",
+          "value": "Consequences",
+          "ignore_case": true
+        },
+        {
+          "type": "rubric",
+          "criteria": "Compares concrete trade-offs of synchronous HTTP vs asynchronous Kafka (availability coupling, latency, idempotency, eventual consistency) and states a clear reversibility or migration path."
+        }
+      ]
+    }
+  ]
+}

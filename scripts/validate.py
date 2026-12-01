@@ -28,6 +28,7 @@ from _frontmatter import (
     discover_skills,
     parse_frontmatter,
 )
+from evals import validate_all_evals
 from tune import apply_config
 
 PLUGIN_ALLOWED_FIELDS = {
@@ -205,6 +206,19 @@ def validate_agents_and_config(
     max_steps = orch.get("max_steps_before_handoff")
     if not isinstance(max_steps, int) or not (5 <= max_steps <= 100):
         report.error("config/config.json", "orchestration.max_steps_before_handoff must be an integer in [5, 100].")
+    lock_timeout = orch.get("state_lock_timeout_seconds", 30)
+    if not isinstance(lock_timeout, int) or not (1 <= lock_timeout <= 300):
+        report.error("config/config.json", "orchestration.state_lock_timeout_seconds must be an integer in [1, 300].")
+
+    approvals = gov.get("approvals", {})
+    if approvals:
+        if not isinstance(approvals.get("require_signoff", True), bool):
+            report.error("config/config.json", "governance.approvals.require_signoff must be boolean.")
+        ttl = approvals.get("signoff_ttl_minutes", 60)
+        if not isinstance(ttl, int) or not (1 <= ttl <= 1440):
+            report.error("config/config.json", "governance.approvals.signoff_ttl_minutes must be an integer in [1, 1440].")
+        if approvals.get("signing", "none") not in ("none", "ssh"):
+            report.error("config/config.json", "governance.approvals.signing must be 'none' or 'ssh'.")
 
     cfg_agents = cfg.get("agents", {})
     if not isinstance(cfg_agents, dict) or not cfg_agents:
@@ -390,10 +404,18 @@ def validate_python_files(repo_root: Path, report: Report) -> None:
                 report.error(rel, f"Workflow script syntax error: {exc}")
 
 
+def validate_skill_evals(repo_root: Path, report: Report) -> None:
+    _, eval_errors, _ = validate_all_evals(repo_root)
+    for err in eval_errors:
+        file_part, _, msg = err.partition(": ")
+        report.error(file_part or "skills", msg or err)
+
+
 def run_validation(repo_root: Path) -> Report:
     report = Report()
     validate_plugin(repo_root, report)
     known_skills = validate_skills(repo_root, report)
+    validate_skill_evals(repo_root, report)
     validate_agents_and_config(repo_root, known_skills, report)
     validate_rules(repo_root, report)
     validate_hooks(repo_root, report)

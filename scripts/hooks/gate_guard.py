@@ -210,8 +210,23 @@ def handle_payload(payload: dict[str, Any]) -> dict[str, Any]:
                 f"({pending_rb.get('from_phase')} -> {pending_rb.get('to_phase')}: "
                 f"{pending_rb.get('reason', '')}). Notify user, present "
                 f"{pending_rb.get('artifact', '.aidlc/rollbacks/')}, call ask_question, "
-                f"and run scripts/state.py ack-rollback --approved-by human."
+                f"and run scripts/state.py signoff --gate rollback_review + ack-rollback --approved-by human."
             )
+        if project_root is not None and state.get("audit_head"):
+            scripts_dir = PLUGIN_ROOT / "scripts"
+            if str(scripts_dir) not in sys.path:
+                sys.path.insert(0, str(scripts_dir))
+            try:
+                from _audit import verify_chain
+
+                audit_errs = verify_chain(project_root / ".aidlc", expected_head=state.get("audit_head"))
+                if audit_errs:
+                    summary += (
+                        f" [AUDIT INTEGRITY WARNING] .aidlc/audit/audit.jsonl failed verification: "
+                        f"{audit_errs[0]}. Stop and alert the user."
+                    )
+            except Exception:
+                pass
         return {"injectSteps": [{"userMessage": summary}]}
 
     if event == "PreToolUse":

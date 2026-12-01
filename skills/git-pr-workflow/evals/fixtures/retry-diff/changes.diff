@@ -1,0 +1,38 @@
+diff --git a/http_client.py b/http_client.py
+index 3b1c2a0..9f4e7d1 100644
+--- a/http_client.py
++++ b/http_client.py
+@@ -1,12 +1,25 @@
+ import time
+ import urllib.request
+ 
++MAX_RETRIES = 3
++BACKOFF_SECONDS = 0.5
++
+ 
+ def fetch(url, timeout=5):
+-    with urllib.request.urlopen(url, timeout=timeout) as resp:
+-        return resp.read()
++    """Fetch `url`, retrying transient errors with exponential backoff."""
++    last_error = None
++    for attempt in range(MAX_RETRIES):
++        try:
++            with urllib.request.urlopen(url, timeout=timeout) as resp:
++                return resp.read()
++        except OSError as exc:
++            last_error = exc
++            time.sleep(BACKOFF_SECONDS * (2 ** attempt))
++    raise last_error
+diff --git a/tests/test_http_client.py b/tests/test_http_client.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_http_client.py
+@@ -0,0 +1,8 @@
++import unittest
++from unittest import mock
++
++import http_client
++
++
++class FetchRetryTest(unittest.TestCase):
++    def test_retries_then_succeeds(self): ...

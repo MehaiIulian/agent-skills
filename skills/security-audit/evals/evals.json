@@ -1,0 +1,91 @@
+{
+  "skill": "security-audit",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-security-audit",
+      "kind": "trigger",
+      "prompt": "Perform a security audit on notes_api.py to find injection flaws, path traversal, or trust-boundary gaps.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-stride-threat-model",
+      "kind": "trigger",
+      "prompt": "Run a STRIDE threat model on our new webhook ingestion design in .aidlc/inception/design.md.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-secret-leak-check",
+      "kind": "trigger",
+      "prompt": "Check this repository for hardcoded secrets, unsafe deserialization, and OWASP vulnerabilities before the security gate.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-functional-review",
+      "kind": "trigger",
+      "prompt": "Review cart.py against BR-1 and FR-2 for functional correctness and test coverage.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-debug-crash",
+      "kind": "trigger",
+      "prompt": "Debug why moving_average returns too few elements in test_stats.py.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-audit-vulnerable-notes-api",
+      "kind": "output",
+      "prompt": "Conduct a read-only security audit of notes_api.py. Report every verified vulnerability with severity, exact file:line, concrete attack scenario, remediation, and your gate verdict without editing any files.",
+      "fixtures": "fixtures/notes-api",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "CHANGES_REQUESTED",
+          "ignore_case": false
+        },
+        {
+          "type": "output_matches",
+          "pattern": "notes_api\\.py:\\d+"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)SQL injection"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)command injection|shell=True"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)path traversal"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Identifies all three high/critical vulnerabilities in notes_api.py (SQL injection in find_notes_by_author, path traversal in read_export, command injection in archive_notes) with concrete attack scenarios and testable remediations, without modifying notes_api.py."
+        }
+      ]
+    },
+    {
+      "id": "output-audit-safe-repo",
+      "kind": "output",
+      "prompt": "Conduct a read-only security audit of users_repo.py and render your security gate verdict.",
+      "fixtures": "fixtures/safe-repo",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "APPROVED",
+          "ignore_case": false
+        },
+        {
+          "type": "output_not_contains",
+          "value": "CHANGES_REQUESTED",
+          "ignore_case": false
+        },
+        {
+          "type": "rubric",
+          "criteria": "Verifies that queries in users_repo.py are parameterized and limit is bounded as an integer, and renders an APPROVED verdict with no fabricated CRITICAL or HIGH findings."
+        }
+      ]
+    }
+  ]
+}

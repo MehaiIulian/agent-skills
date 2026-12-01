@@ -1,0 +1,107 @@
+{
+  "skill": "requirements-discovery",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-feature-requirements",
+      "kind": "trigger",
+      "prompt": "Before we design anything, nail down the business rules, edge cases, NFRs, and Given/When/Then acceptance criteria for our new percentage coupon feature.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-resolve-ambiguities",
+      "kind": "trigger",
+      "prompt": "Turn this rough product idea for team seat billing into a testable .aidlc/inception/requirements.md spec and surface hidden ambiguities first.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-extract-existing-rules",
+      "kind": "trigger",
+      "prompt": "Inspect the existing checkout code to extract current business rules and specify functional requirements for partial refunds.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-neg-architecture",
+      "kind": "trigger",
+      "prompt": "Design the bounded contexts, C4 component diagram, and ADRs for the coupon service from requirements.md.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-tdd",
+      "kind": "trigger",
+      "prompt": "Implement the percentage coupon calculator in coupons.py using red-green-refactor TDD with pytest.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-docs",
+      "kind": "trigger",
+      "prompt": "Write a README and usage guide for our coupons CLI.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-coupons-requirements-spec",
+      "kind": "output",
+      "prompt": "Inspect coupons.py in this workspace to capture existing business rules, then write .aidlc/inception/requirements.md for adding percentage discount coupons with a 50 EUR minimum order subtotal and a 25 EUR maximum discount cap. Assume existing rules (single coupon per order, expired coupons rejected, total never below zero) remain enforced; record these assumptions in Open Questions Resolved rather than asking follow-up questions. Include BR-, FR-, and NFR- IDs, Given/When/Then acceptance criteria, and explicit Non-Goals.",
+      "fixtures": "fixtures/coupons",
+      "assertions": [
+        {
+          "type": "file_exists",
+          "path": ".aidlc/inception/requirements.md"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/requirements.md",
+          "value": "BR-1"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/requirements.md",
+          "value": "FR-1"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/requirements.md",
+          "value": "NFR-1"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/requirements.md",
+          "value": "Given"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/requirements.md",
+          "value": "When"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/requirements.md",
+          "value": "Then"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Captures existing rules from coupons.py (single coupon limit, expiry check, non-negative floor), specifies the new percentage/minimum-subtotal/cap rules with traceable BR-* to FR-* links, includes measurable NFRs, and names explicit Non-Goals."
+        }
+      ]
+    },
+    {
+      "id": "output-ambiguity-questions",
+      "kind": "output",
+      "prompt": "A stakeholder asks: 'Let users invite teammates to their workspace and revoke access anytime.' Do not write code yet. Surface the key ambiguities across business rules, edge cases, data contracts, and NFRs, and propose focused clarifying questions with recommended defaults.",
+      "assertions": [
+        {
+          "type": "output_matches",
+          "pattern": "(?i)(business rule|domain polic|edge case)"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)(NFR|non-functional|auth|permission|role)"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Surfaces concrete hidden assumptions (such as role permissions, revoking the last owner, pending invite expiration, and active session invalidation) and poses concise clarifying questions with recommended defaults."
+        }
+      ]
+    }
+  ]
+}

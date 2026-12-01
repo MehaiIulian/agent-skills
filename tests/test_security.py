@@ -554,6 +554,9 @@ class TestSecurityMultiPhaseGateLifecycle(unittest.TestCase):
                 ).returncode,
                 0,
             )
+            from _signoff_helper import record_test_signoff
+
+            record_test_signoff(proj_h, "inception_to_construction")
             p_human = run_script(
                 "scripts/state.py",
                 "advance",

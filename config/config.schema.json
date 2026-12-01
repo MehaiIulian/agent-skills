@@ -34,6 +34,18 @@
             "standard": { "$ref": "#/$defs/depthSpec" },
             "deep": { "$ref": "#/$defs/depthSpec" }
           }
+        },
+        "approvals": {
+          "type": "object",
+          "required": ["require_signoff", "signoff_ttl_minutes", "signing", "ssh_allowed_signers", "ssh_namespace"],
+          "additionalProperties": false,
+          "properties": {
+            "require_signoff": { "type": "boolean" },
+            "signoff_ttl_minutes": { "type": "integer", "minimum": 1, "maximum": 1440 },
+            "signing": { "type": "string", "enum": ["none", "ssh"] },
+            "ssh_allowed_signers": { "type": "string", "minLength": 1 },
+            "ssh_namespace": { "type": "string", "minLength": 1 }
+          }
         }
       }
     },
@@ -47,8 +59,10 @@
         "default_dynamic_subagent_model",
         "require_verifier_for_code_changes",
         "require_security_audit_for_sensitive_changes",
+        "require_traceability_for_operation",
         "max_review_rounds",
         "workspace_isolation_for_parallel_authors",
+        "state_lock_timeout_seconds",
         "context_rotation_threshold_pct",
         "max_steps_before_handoff",
         "context_window_token_budget",
@@ -64,8 +78,10 @@
         "default_dynamic_subagent_model": { "type": "string", "enum": ["inherit", "flash_lite", "flash", "pro"] },
         "require_verifier_for_code_changes": { "type": "boolean" },
         "require_security_audit_for_sensitive_changes": { "type": "boolean" },
+        "require_traceability_for_operation": { "type": "boolean" },
         "max_review_rounds": { "type": "integer", "minimum": 1, "maximum": 10 },
         "workspace_isolation_for_parallel_authors": { "type": "string", "enum": ["share", "branch"] },
+        "state_lock_timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300 },
         "context_rotation_threshold_pct": { "type": "integer", "minimum": 20, "maximum": 90 },
         "max_steps_before_handoff": { "type": "integer", "minimum": 5, "maximum": 100 },
         "context_window_token_budget": { "type": "integer", "minimum": 16000, "maximum": 2000000 },

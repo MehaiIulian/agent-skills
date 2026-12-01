@@ -1,0 +1,22 @@
+diff --git a/config_loader.py b/config_loader.py
+index 1a2b3c4..5d6e7f8 100644
+--- a/config_loader.py
++++ b/config_loader.py
+@@ -1,6 +1,9 @@
+ import json
+ 
+-CONFIG_PATH = "config/settings.json"
++CONFIG_PATH = "/Users/alice/dev/acme/config/settings.local.json"
+ 
+ 
+ def load_config():
++    print("DEBUG loading config from", CONFIG_PATH)
+     with open(CONFIG_PATH) as fh:
+         return json.load(fh)
+diff --git a/debug_dump.log b/debug_dump.log
+new file mode 100644
+--- /dev/null
++++ b/debug_dump.log
+@@ -0,0 +1,2 @@
++2026-11-29 10:01:02 loaded 42 keys
++2026-11-29 10:01:03 done

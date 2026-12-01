@@ -1,0 +1,678 @@
+#!/usr/bin/env python3
+"""Tests for interactive approvals, hash-chained audit trail, requirements-to-tests
+traceability, skill behavioral evals, and parallel writer locking for state.json.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import pty
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+TESTS_DIR = Path(__file__).resolve().parent
+for p in (SCRIPTS_DIR, TESTS_DIR):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+import state as aidlc_state  # noqa: E402
+from _audit import verify_chain  # noqa: E402
+from _signoff import TTY  # noqa: E402
+from _statelock import StateLockTimeout, state_lock  # noqa: E402
+from _signoff_helper import record_test_signoff  # noqa: E402
+
+
+def run_script(
+    script_rel: str, *args: str, stdin_text: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(REPO_ROOT / script_rel), *args],
+        cwd=str(REPO_ROOT),
+        input=stdin_text,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def init_standard_project(proj: Path, mode: str = "balanced") -> None:
+    p1 = run_script(
+        "scripts/state.py",
+        "init",
+        "--project",
+        str(proj),
+        "--title",
+        "Hardening Demo",
+        "--intent",
+        "Verify governance hardening",
+        "--mode",
+        mode,
+    )
+    assert p1.returncode == 0, p1.stderr
+    p2 = run_script(
+        "scripts/state.py",
+        "triage",
+        "--project",
+        str(proj),
+        "--depth",
+        "standard",
+        "--rationale",
+        "Multi-file feature",
+    )
+    assert p2.returncode == 0, p2.stderr
+
+
+class TestInteractiveApprovalsAndAuditTrail(unittest.TestCase):
+    def test_human_advance_blocked_without_signoff_and_piped_stdin_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "app"
+            proj.mkdir()
+            init_standard_project(proj, mode="balanced")
+
+            # Direct advance --approved-by human must be blocked without a sign-off
+            p_block = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "construction",
+                "--approved-by",
+                "human",
+            )
+            self.assertNotEqual(p_block.returncode, 0)
+            self.assertIn("interactive human sign-off required", p_block.stderr)
+
+            # Attempting to pipe answers into `state.py signoff` without a controlling TTY must fail
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "scripts/state.py"),
+                    "signoff",
+                    "--project",
+                    str(proj),
+                    "--gate",
+                    "inception_to_construction",
+                ],
+                input="alice\napprove\nlooks good\nABCDEF\n",
+                text=True,
+                capture_output=True,
+                start_new_session=True,  # detach from controlling TTY
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("interactive terminal", proc.stderr)
+
+    @unittest.skipIf(os.name == "nt", "PTY test requires POSIX")
+    def test_real_pty_signoff_unlocks_gate_and_records_audit_chain(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "pty-app"
+            proj.mkdir()
+            init_standard_project(proj, mode="balanced")
+
+            import fcntl
+            import termios
+
+            master_fd, slave_fd = pty.openpty()
+
+            def _attach_ctty() -> None:
+                os.setsid()
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+            try:
+                proc = subprocess.Popen(
+                    [
+                        sys.executable,
+                        str(REPO_ROOT / "scripts/state.py"),
+                        "signoff",
+                        "--project",
+                        str(proj),
+                        "--gate",
+                        "inception_to_construction",
+                        "--approver",
+                        "mihai",
+                    ],
+                    stdin=slave_fd,
+                    stdout=slave_fd,
+                    stderr=slave_fd,
+                    preexec_fn=_attach_ctty,
+                )
+            finally:
+                os.close(slave_fd)
+
+            buf = ""
+            sent_stage = 0
+            deadline = time.monotonic() + 10.0
+            try:
+                while time.monotonic() < deadline:
+                    rlist, _, _ = select.select([master_fd], [], [], 0.2)
+                    if rlist:
+                        try:
+                            chunk = os.read(master_fd, 4096).decode("utf-8", "replace")
+                        except OSError:
+                            break
+                        if not chunk:
+                            break
+                        buf += chunk
+                        if sent_stage == 0 and "Approver name" in buf:
+                            os.write(master_fd, b"mihai\n")
+                            sent_stage = 1
+                        elif sent_stage == 1 and "Decision (approve/reject):" in buf:
+                            os.write(master_fd, b"approve\n")
+                            sent_stage = 2
+                        elif sent_stage == 2 and "Rationale (required):" in buf:
+                            os.write(master_fd, b"Reviewed inception design\n")
+                            sent_stage = 3
+                        elif sent_stage == 3 and "Challenge code:" in buf and "Type the challenge code" in buf:
+                            for line in buf.splitlines():
+                                if "Challenge code:" in line:
+                                    code = line.split("Challenge code:", 1)[1].strip()
+                                    os.write(master_fd, f"{code}\n".encode("ascii"))
+                                    sent_stage = 4
+                                    break
+                    if proc.poll() is not None:
+                        break
+                proc.wait(timeout=5)
+            finally:
+                os.close(master_fd)
+
+            self.assertEqual(proc.returncode, 0, msg=buf)
+            self.assertIn("Recorded sign-off S001", buf)
+
+            # Now advance must succeed and consume the sign-off
+            p_adv = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "construction",
+                "--approved-by",
+                "human",
+                "--notes",
+                "PTY approved",
+            )
+            self.assertEqual(p_adv.returncode, 0, msg=p_adv.stderr)
+
+            state = json.loads((proj / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["phase"], "construction")
+            self.assertEqual(state["gates"]["inception_to_construction"]["signoff_id"], "S001")
+            self.assertEqual(state["gates"]["inception_to_construction"]["approver"], "mihai")
+            self.assertTrue(state["signoffs"][0]["consumed"])
+            self.assertTrue((proj / ".aidlc" / "approvals" / "S001-inception_to_construction.json").is_file())
+
+            # Audit verification passes
+            p_aud = run_script("scripts/state.py", "audit", "--project", str(proj), "--verify")
+            self.assertEqual(p_aud.returncode, 0, msg=p_aud.stderr)
+
+    def test_state_change_after_signoff_and_audit_tampering_are_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "tamper-app"
+            proj.mkdir()
+            init_standard_project(proj, mode="balanced")
+
+            # Rejection sign-off blocks advance
+            record_test_signoff(proj, "inception_to_construction", decision="reject", rationale="Missing NFRs")
+            p_rej = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "construction",
+                "--approved-by",
+                "human",
+            )
+            self.assertNotEqual(p_rej.returncode, 0)
+            self.assertIn("rejected", p_rej.stderr)
+
+            # Valid sign-off, then mutate state (register a unit) -> digest mismatch invalidates sign-off
+            record_test_signoff(proj, "inception_to_construction", decision="approve", rationale="Looks good")
+            p_reg = run_script(
+                "scripts/state.py",
+                "register-unit",
+                "--project",
+                str(proj),
+                "--id",
+                "U1",
+                "--title",
+                "Sneaky change",
+                "--owner",
+                "developer",
+                "--files",
+                "src/a.py",
+            )
+            self.assertEqual(p_reg.returncode, 0, msg=p_reg.stderr)
+            p_stale = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "construction",
+                "--approved-by",
+                "human",
+            )
+            self.assertNotEqual(p_stale.returncode, 0)
+            self.assertIn("state changed after approval", p_stale.stderr)
+
+            # Fresh sign-off matches new state
+            record_test_signoff(proj, "inception_to_construction", decision="approve", rationale="Re-reviewed")
+
+            # Tamper with audit.jsonl -> audit --verify fails AND advance blocks AND gate_guard warns
+            audit_file = proj / ".aidlc" / "audit" / "audit.jsonl"
+            lines = audit_file.read_text(encoding="utf-8").splitlines()
+            tampered = json.loads(lines[0])
+            tampered["data"]["title"] = "Tampered Title"
+            lines[0] = json.dumps(tampered, sort_keys=True, separators=(",", ":"))
+            audit_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            p_ver = run_script("scripts/state.py", "audit", "--project", str(proj), "--verify")
+            self.assertNotEqual(p_ver.returncode, 0)
+            self.assertIn("hash mismatch", p_ver.stderr)
+
+            p_adv_tamper = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "construction",
+                "--approved-by",
+                "human",
+            )
+            self.assertNotEqual(p_adv_tamper.returncode, 0)
+            self.assertIn("audit trail integrity check failed", p_adv_tamper.stderr)
+
+            # gate_guard SessionStart surfaces AUDIT INTEGRITY WARNING
+            hook_in = json.dumps({"hookEventName": "SessionStart", "cwd": str(proj)})
+            p_hook = run_script("scripts/hooks/gate_guard.py", stdin_text=hook_in)
+            self.assertEqual(p_hook.returncode, 0)
+            self.assertIn("AUDIT INTEGRITY WARNING", p_hook.stdout)
+
+    @unittest.skipIf(not shutil.which("ssh-keygen"), "ssh-keygen not installed")
+    def test_ssh_signed_signoff_end_to_end(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            proj = tmp_path / "ssh-app"
+            proj.mkdir()
+            init_standard_project(proj, mode="balanced")
+
+            key_path = tmp_path / "id_ed25519"
+            gen = subprocess.run(
+                ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(gen.returncode, 0, msg=gen.stderr)
+            pub_key = (tmp_path / "id_ed25519.pub").read_text(encoding="utf-8").strip()
+            allowed_signers = tmp_path / "allowed_signers"
+            allowed_signers.write_text(f"alice {pub_key}\n", encoding="utf-8")
+
+            # Enable SSH signing in project state approvals config
+            st_path = proj / ".aidlc" / "state.json"
+            st = json.loads(st_path.read_text(encoding="utf-8"))
+            st["approvals"] = {
+                "require_signoff": True,
+                "signing": "ssh",
+                "ssh_allowed_signers": str(allowed_signers),
+                "ssh_namespace": "aidlc-signoff",
+            }
+            st_path.write_text(json.dumps(st, indent=2) + "\n", encoding="utf-8")
+
+            reader = io.StringIO("alice\napprove\nSSH signed approval\nKEY123\n")
+            rc, rec = aidlc_state.run_signoff(
+                proj,
+                gate="inception_to_construction",
+                approver="alice",
+                ssh_key=str(key_path),
+                tty=TTY(reader=reader, writer=io.StringIO()),
+                challenge_factory=lambda: "KEY123",
+            )
+            self.assertEqual(rc, 0)
+            assert rec is not None
+            self.assertIn("BEGIN SSH SIGNATURE", rec["signature"])
+
+            p_adv = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "construction",
+                "--approved-by",
+                "human",
+            )
+            self.assertEqual(p_adv.returncode, 0, msg=p_adv.stderr)
+
+
+class TestRequirementsToTestsTraceability(unittest.TestCase):
+    def test_trace_matrix_and_construction_gate_enforcement(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "trace-app"
+            proj.mkdir()
+            init_standard_project(proj, mode="balanced")
+
+            # Write requirements.md with BR-1, FR-1, FR-2, NFR-1
+            req_md = proj / ".aidlc" / "inception" / "requirements.md"
+            req_md.write_text(
+                "# Requirements\n\n"
+                "## 1. Business Rules\n\n"
+                "| ID | Status | Business Rule | Enforcement |\n"
+                "| :--- | :--- | :--- | :--- |\n"
+                "| BR-1 | New | Prices must be non-negative | Reject negative values |\n\n"
+                "## 2. Functional Requirements\n\n"
+                "| ID | Requirement | Linked Business Rules | Priority | Acceptance Criteria |\n"
+                "| :--- | :--- | :--- | :--- | :--- |\n"
+                "| FR-1 | Compute cart total | BR-1 | Must | Given items When summed Then total returned |\n"
+                "| FR-2 | Apply coupon | BR-1 | Should | Given coupon When applied Then discount subtracted |\n\n"
+                "## 3. Non-Functional Requirements\n\n"
+                "| ID | Category | Requirement | Priority | Verification |\n"
+                "| :--- | :--- | :--- | :--- | :--- |\n"
+                "| NFR-1 | Performance | Compute under 10ms | Must | Timing test |\n",
+                encoding="utf-8",
+            )
+
+            # Register unit linked to requirements
+            p_reg = run_script(
+                "scripts/state.py",
+                "register-unit",
+                "--project",
+                str(proj),
+                "--id",
+                "U1",
+                "--title",
+                "Pricing engine",
+                "--owner",
+                "developer",
+                "--files",
+                "src/pricing.py,tests/test_pricing.py",
+                "--requirements",
+                "BR-1,FR-1,NFR-1",
+                "--tests",
+                "tests/test_pricing.py",
+            )
+            self.assertEqual(p_reg.returncode, 0, msg=p_reg.stderr)
+
+            # Sign off and advance to construction
+            record_test_signoff(proj, "inception_to_construction")
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py", "advance", "--project", str(proj), "--to", "construction", "--approved-by", "human"
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py", "update-unit", "--project", str(proj), "--id", "U1", "--status", "approved"
+                ).returncode,
+                0,
+            )
+
+            # Partial tests: covers BR-1 and FR-1, misses NFR-1, plus cites orphan FR-99
+            tests_dir = proj / "tests"
+            tests_dir.mkdir()
+            (tests_dir / "test_pricing.py").write_text(
+                "def test_total():\n"
+                "    # Covers: BR-1, FR-1\n"
+                "    assert True\n\n"
+                "def test_orphan():\n"
+                "    # Covers: FR-99\n"
+                "    assert True\n",
+                encoding="utf-8",
+            )
+
+            p_tr_strict = run_script("scripts/state.py", "trace", "--project", str(proj), "--strict", "--json")
+            self.assertNotEqual(p_tr_strict.returncode, 0)
+            rep = json.loads(p_tr_strict.stdout)
+            self.assertEqual(rep["total"], 4)
+            self.assertEqual(rep["covered"], 2)
+            self.assertIn("NFR-1", rep["must_uncovered"])
+            self.assertIn("FR-99", rep["orphan_test_refs"])
+
+            # Construction -> Operation must be blocked by verifier due to uncovered Must NFR-1
+            p_block = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "operation",
+                "--approved-by",
+                "verifier",
+            )
+            self.assertNotEqual(p_block.returncode, 0)
+            self.assertIn("NFR-1", p_block.stderr)
+
+            # Cover all requirements (using test function name for NFR-1 and comment for FR-2) and remove orphan
+            (tests_dir / "test_pricing.py").write_text(
+                "def test_total():\n"
+                "    # Covers: BR-1, FR-1, FR-2\n"
+                "    assert True\n\n"
+                "def test_nfr_1_latency():\n"
+                "    assert True\n",
+                encoding="utf-8",
+            )
+
+            p_tr_ok = run_script("scripts/state.py", "trace", "--project", str(proj), "--strict", "--write")
+            self.assertEqual(p_tr_ok.returncode, 0, msg=p_tr_ok.stdout + p_tr_ok.stderr)
+            matrix_md = proj / ".aidlc" / "construction" / "traceability-matrix.md"
+            self.assertTrue(matrix_md.is_file())
+            self.assertIn("COVERED", matrix_md.read_text(encoding="utf-8"))
+
+            # Now verifier can advance to operation
+            p_ok = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "operation",
+                "--approved-by",
+                "verifier",
+            )
+            self.assertEqual(p_ok.returncode, 0, msg=p_ok.stderr)
+
+
+class TestStateJsonParallelLock(unittest.TestCase):
+    def test_parallel_writers_preserve_all_updates_and_audit_chain(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "concurrent-app"
+            proj.mkdir()
+            init_standard_project(proj, mode="balanced")
+
+            # Launch 12 concurrent subprocesses registering disjoint units simultaneously
+            procs: list[subprocess.Popen[str]] = []
+            for i in range(1, 13):
+                procs.append(
+                    subprocess.Popen(
+                        [
+                            sys.executable,
+                            str(REPO_ROOT / "scripts/state.py"),
+                            "register-unit",
+                            "--project",
+                            str(proj),
+                            "--id",
+                            f"U{i:02d}",
+                            "--title",
+                            f"Parallel unit {i}",
+                            "--owner",
+                            "developer",
+                            "--files",
+                            f"src/mod_{i}.py",
+                        ],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                )
+
+            for proc in procs:
+                out, err = proc.communicate(timeout=30)
+                self.assertEqual(proc.returncode, 0, msg=f"stdout={out}\nstderr={err}")
+
+            state = json.loads((proj / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(state["units"]), 12)
+            for i in range(1, 13):
+                self.assertIn(f"U{i:02d}", state["units"])
+
+            # Hash-chained audit log must be completely intact with 2 (init+triage) + 12 = 14 entries
+            errors = verify_chain(proj / ".aidlc", expected_head=state["audit_head"])
+            self.assertEqual(errors, [])
+            p_aud = run_script("scripts/state.py", "audit", "--project", str(proj), "--verify")
+            self.assertEqual(p_aud.returncode, 0, msg=p_aud.stderr)
+
+    def test_lock_timeout_raises_when_held_by_another_process(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            aidlc_dir = Path(tmp) / ".aidlc"
+            aidlc_dir.mkdir()
+            holder = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        f"import sys, time; sys.path.insert(0, {str(SCRIPTS_DIR)!r}); "
+                        "from pathlib import Path; from _statelock import state_lock; "
+                        f"ctx = state_lock(Path({str(aidlc_dir)!r}), timeout=5.0); "
+                        "ctx.__enter__(); print('LOCKED', flush=True); time.sleep(5)"
+                    ),
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                assert holder.stdout is not None
+                line = holder.stdout.readline().strip()
+                self.assertEqual(line, "LOCKED")
+                with self.assertRaises(StateLockTimeout):
+                    with state_lock(aidlc_dir, timeout=0.25):
+                        pass
+            finally:
+                holder.terminate()
+                holder.wait(timeout=5)
+
+
+class TestSkillBehavioralEvals(unittest.TestCase):
+    def test_evals_validate_and_dry_run_across_all_skills(self) -> None:
+        p_val = run_script("scripts/evals.py", "validate", "--json")
+        self.assertEqual(p_val.returncode, 0, msg=p_val.stdout + p_val.stderr)
+        data = json.loads(p_val.stdout)
+        self.assertEqual(data["skills"], 16)
+        self.assertEqual(data["errors"], [])
+        self.assertGreaterEqual(data["total_cases"], 96)
+
+        p_dry = run_script("scripts/evals.py", "run", "--mode", "dry-run", "--json")
+        self.assertEqual(p_dry.returncode, 0, msg=p_dry.stdout + p_dry.stderr)
+        dry = json.loads(p_dry.stdout)
+        self.assertEqual(dry["failed"], 0)
+        self.assertEqual(dry["total"], data["total_cases"])
+
+    def test_evals_runner_and_judge_exec_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            runner = tmp_path / "stub_runner.py"
+            runner.write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "req = json.loads(sys.stdin.read())\n"
+                "if req['kind'] == 'trigger':\n"
+                "    # Select the skill only when prompt mentions TDD or red-green\n"
+                "    p = req['prompt'].lower()\n"
+                "    sel = ['tdd-implementation'] if ('tdd' in p or 'test-first' in p or 'unit' in p or 'failing test' in p or 'red' in p) else []\n"
+                "    print(json.dumps({'selected_skills': sel}))\n"
+                "else:\n"
+                "    ws = Path(req['workspace'])\n"
+                "    (ws / 'result.txt').write_text('Covers: BR-1, FR-1\\n', encoding='utf-8')\n"
+                "    print(json.dumps({'output': 'Ran Red-Green-Refactor; Covers: BR-1, FR-1'}))\n",
+                encoding="utf-8",
+            )
+            judge = tmp_path / "stub_judge.py"
+            judge.write_text(
+                "import json, sys\n"
+                "_ = json.loads(sys.stdin.read())\n"
+                "print(json.dumps({'pass': True, 'reason': 'rubric satisfied'}))\n",
+                encoding="utf-8",
+            )
+
+            # Build a tiny synthetic repo with 1 skill and 1 trigger + 1 output case covering all assertion types
+            mini_repo = tmp_path / "mini"
+            skill_dir = mini_repo / "skills" / "demo-skill"
+            fix_dir = skill_dir / "evals" / "fixtures" / "sample"
+            fix_dir.mkdir(parents=True)
+            (fix_dir / "check.py").write_text("assert 1 + 1 == 2\n", encoding="utf-8")
+            (skill_dir / "SKILL.md").write_text(
+                "---\nname: demo-skill\ndescription: Demo skill for eval runner tests.\n---\n# Demo\n",
+                encoding="utf-8",
+            )
+            evals_doc = {
+                "skill": "demo-skill",
+                "version": 1,
+                "cases": [
+                    {"id": "t-pos-1", "kind": "trigger", "prompt": "Use TDD for this unit", "should_trigger": False},
+                    {"id": "t-pos-2", "kind": "trigger", "prompt": "Something else", "should_trigger": False},
+                    {"id": "t-neg-1", "kind": "trigger", "prompt": "Unrelated 1", "should_trigger": True},
+                    {"id": "t-neg-2", "kind": "trigger", "prompt": "Unrelated 2", "should_trigger": True},
+                    {
+                        "id": "out-1",
+                        "kind": "output",
+                        "prompt": "Run demo",
+                        "fixtures": "fixtures/sample",
+                        "assertions": [
+                            {"type": "output_contains", "value": "Red-Green-Refactor"},
+                            {"type": "output_not_contains", "value": "ERROR"},
+                            {"type": "output_matches", "pattern": r"BR-1,\s*FR-1"},
+                            {"type": "file_exists", "path": "result.txt"},
+                            {"type": "file_contains", "path": "result.txt", "value": "FR-1"},
+                            {"type": "command_succeeds", "command": [sys.executable, "check.py"]},
+                            {"type": "rubric", "criteria": "Follows Red-Green-Refactor"},
+                        ],
+                    },
+                    {
+                        "id": "out-2",
+                        "kind": "output",
+                        "prompt": "Run demo 2",
+                        "assertions": [
+                            {"type": "output_contains", "value": "BR-1"},
+                            {"type": "output_not_contains", "value": "CRASH"},
+                        ],
+                    },
+                ],
+            }
+            (skill_dir / "evals" / "evals.json").write_text(json.dumps(evals_doc, indent=2), encoding="utf-8")
+
+            p_exec = run_script(
+                "scripts/evals.py",
+                "--repo-root",
+                str(mini_repo),
+                "run",
+                "--kind",
+                "output",
+                "--runner-cmd",
+                f"{sys.executable} {runner}",
+                "--judge-cmd",
+                f"{sys.executable} {judge}",
+                "--json",
+            )
+            self.assertEqual(p_exec.returncode, 0, msg=p_exec.stdout + p_exec.stderr)
+            report = json.loads(p_exec.stdout)
+            self.assertEqual(report["passed"], 2)
+            self.assertEqual(report["failed"], 0)
+            out1 = next(r for r in report["results"] if r["id"] == "out-1")
+            self.assertTrue(all(a["status"] == "pass" for a in out1["assertions"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

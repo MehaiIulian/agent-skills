@@ -1,0 +1,87 @@
+{
+  "skill": "code-review",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-review-pr",
+      "kind": "trigger",
+      "prompt": "Review this pull request against our requirements spec and tell me if it is approved or needs changes.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-verify-unit",
+      "kind": "trigger",
+      "prompt": "Run an adversarial code review on unit U2 before we advance out of Construction.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-peer-review-diff",
+      "kind": "trigger",
+      "prompt": "Check the current git diff for correctness bugs, missing edge-case tests, and spec gaps, and give a severity-ranked verdict.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-security-threat-model",
+      "kind": "trigger",
+      "prompt": "Run a STRIDE threat model and OWASP security audit on our authentication API design.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-refactor-module",
+      "kind": "trigger",
+      "prompt": "Refactor shipping.py to replace the nested if/elif chains with a lookup table without changing behavior.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-review-cart-changes-requested",
+      "kind": "output",
+      "prompt": "Review cart.py and test_cart.py against .aidlc/inception/requirements.md. Run the tests, produce severity-ranked findings with exact file:line citations referencing requirement IDs (BR-1, FR-1, FR-2), and render your verdict without editing any files.",
+      "fixtures": "fixtures/cart",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "CHANGES_REQUESTED",
+          "ignore_case": false
+        },
+        {
+          "type": "output_matches",
+          "pattern": "BR-1|FR-2"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "cart\\.py:\\d+"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(CRITICAL|HIGH)"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Identifies both the missing upper-bound check (> 99) and the mutation of self.items before validation in cart.py, traces them to BR-1/FR-2, and does not modify workspace files."
+        }
+      ]
+    },
+    {
+      "id": "output-review-clamp-approved",
+      "kind": "output",
+      "prompt": "Perform a code review of mathutil.py and test_mathutil.py. Run the unit tests and render a verdict without editing any files.",
+      "fixtures": "fixtures/clamp",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "APPROVED",
+          "ignore_case": false
+        },
+        {
+          "type": "output_not_contains",
+          "value": "CHANGES_REQUESTED",
+          "ignore_case": false
+        },
+        {
+          "type": "rubric",
+          "criteria": "Reports the executed test run showing all 5 tests passing and renders an APPROVED verdict with no fabricated CRITICAL or HIGH findings."
+        }
+      ]
+    }
+  ]
+}

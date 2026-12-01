@@ -625,6 +625,9 @@ class TestArchitectInceptionLifecycleAndHooks(unittest.TestCase):
                 )
                 self.assertNotEqual(p_block.returncode, 0)
 
+            from _signoff_helper import record_test_signoff
+
+            record_test_signoff(proj, "inception_to_construction")
             p_ok = run_script(
                 "scripts/state.py",
                 "advance",

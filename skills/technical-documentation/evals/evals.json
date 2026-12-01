@@ -1,0 +1,98 @@
+{
+  "skill": "technical-documentation",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-write-readme",
+      "kind": "trigger",
+      "prompt": "Write a verified README.md for csvstat.py with quickstart examples, CLI options table, and exit codes.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-fix-stale-docs",
+      "kind": "trigger",
+      "prompt": "Audit README.md against csvstat.py and fix every stale flag, command, or broken link.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-api-reference",
+      "kind": "trigger",
+      "prompt": "Document the new CLI flags and configuration schema in docs/reference.md after verifying each command.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-author-skill",
+      "kind": "trigger",
+      "prompt": "Create a new Agent Skill at skills/changelog-generation/SKILL.md conforming to agentskills.io.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-pr-description",
+      "kind": "trigger",
+      "prompt": "Draft a Pull Request description and conventional commit message from my git diff.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-write-csvstat-readme",
+      "kind": "output",
+      "prompt": "Create a README.md for csvstat.py grounded strictly in the code and verified CLI execution against sample.csv. Include a working quickstart command, an options table with defaults, and error/exit-code behavior.",
+      "fixtures": "fixtures/csvstat",
+      "assertions": [
+        {
+          "type": "file_exists",
+          "path": "README.md"
+        },
+        {
+          "type": "file_contains",
+          "path": "README.md",
+          "value": "--column"
+        },
+        {
+          "type": "file_contains",
+          "path": "README.md",
+          "value": "--precision"
+        },
+        {
+          "type": "file_contains",
+          "path": "README.md",
+          "value": "--delimiter"
+        },
+        {
+          "type": "file_contains",
+          "path": "README.md",
+          "value": "sample.csv"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Documents only verified flags (--column/-c, --delimiter/-d, --precision), includes a working quickstart command verified against sample.csv with accurate output, and documents error exit codes 1 and 2."
+        }
+      ]
+    },
+    {
+      "id": "output-fix-stale-readme",
+      "kind": "output",
+      "prompt": "Audit and update README.md so every CLI flag, example command, and file link matches csvstat.py and the actual repository files.",
+      "fixtures": "fixtures/stale-readme",
+      "assertions": [
+        {
+          "type": "file_contains",
+          "path": "README.md",
+          "value": "--column"
+        },
+        {
+          "type": "file_contains",
+          "path": "README.md",
+          "value": "--precision"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)--field|--json|advanced\\.md"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Removes the non-existent --field and --json flags and the broken docs/advanced.md link from README.md, replaces them with verified --column, --delimiter, and --precision documentation, and verifies the example command against sample.csv."
+        }
+      ]
+    }
+  ]
+}

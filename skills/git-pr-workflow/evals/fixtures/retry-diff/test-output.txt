@@ -1,0 +1,7 @@
+$ python3 -m unittest discover -v
+test_retries_then_succeeds (tests.test_http_client.FetchRetryTest) ... ok
+test_gives_up_after_max_retries (tests.test_http_client.FetchRetryTest) ... ok
+----------------------------------------------------------------------
+Ran 14 tests in 0.031s
+
+OK

@@ -457,7 +457,11 @@ class TestOperatorOperationLifecycleAndHooks(unittest.TestCase):
             mode,
         )
         self.assertEqual(p_init.returncode, 0, p_init.stderr)
+        from _signoff_helper import record_test_signoff
+
         inc_approver = "auto" if mode == "autonomous" else "human"
+        if inc_approver == "human":
+            record_test_signoff(proj, "inception_to_construction")
         p_inc = run_script(
             "scripts/state.py",
             "advance",
@@ -496,6 +500,8 @@ class TestOperatorOperationLifecycleAndHooks(unittest.TestCase):
         )
         self.assertEqual(p_upd.returncode, 0, p_upd.stderr)
         con_approver = "human" if mode == "strict" else "verifier"
+        if con_approver == "human":
+            record_test_signoff(proj, "construction_to_operation")
         p_con = run_script(
             "scripts/state.py",
             "advance",
@@ -554,6 +560,9 @@ class TestOperatorOperationLifecycleAndHooks(unittest.TestCase):
                 self.assertNotEqual(p_reject.returncode, 0)
                 self.assertIn("operation_to_completed", p_reject.stderr)
 
+            from _signoff_helper import record_test_signoff
+
+            record_test_signoff(bal_proj, "operation_to_completed")
             p_done = run_script(
                 "scripts/state.py",
                 "advance",
@@ -586,6 +595,7 @@ class TestOperatorOperationLifecycleAndHooks(unittest.TestCase):
                 "auto",
             )
             self.assertNotEqual(p_strict_auto.returncode, 0)
+            record_test_signoff(strict_proj, "operation_to_completed")
             p_strict_human = run_script(
                 "scripts/state.py",
                 "advance",
@@ -797,6 +807,9 @@ class TestOperatorOperationLifecycleAndHooks(unittest.TestCase):
                 self.assertIn("Operation", out_ask.get("reason", ""))
 
             # Once completed, SessionStart injects nothing ({})
+            from _signoff_helper import record_test_signoff
+
+            record_test_signoff(proj, "operation_to_completed")
             run_script(
                 "scripts/state.py",
                 "advance",

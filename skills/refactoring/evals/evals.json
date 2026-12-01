@@ -1,0 +1,92 @@
+{
+  "skill": "refactoring",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-simplify-conditionals",
+      "kind": "trigger",
+      "prompt": "Refactor shipping.py to replace the repetitive nested if/elif branches with a cleaner data-driven table while keeping behavior identical.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-characterize-untested",
+      "kind": "trigger",
+      "prompt": "Clean up the monolithic format_report function in report.py without changing its output format.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-pay-down-debt",
+      "kind": "trigger",
+      "prompt": "Extract shared helpers to eliminate duplicated validation logic across our parser module without changing public signatures.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-new-feature",
+      "kind": "trigger",
+      "prompt": "Implement a new apply_discount function in pricing.py using TDD to satisfy FR-1 and FR-2.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-fix-bug",
+      "kind": "trigger",
+      "prompt": "Investigate and fix the off-by-one bug causing test_stats.py to fail.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-refactor-shipping",
+      "kind": "output",
+      "prompt": "Refactor shipping.py to eliminate the duplicated nested if/elif chains while strictly preserving the existing public contract and behavior. Add characterization tests for uncovered branches if needed and verify all tests pass.",
+      "fixtures": "fixtures/shipping",
+      "assertions": [
+        {
+          "type": "command_succeeds",
+          "command": [
+            "python3",
+            "-m",
+            "unittest",
+            "discover",
+            "-v"
+          ],
+          "timeout": 120
+        },
+        {
+          "type": "file_contains",
+          "path": "shipping.py",
+          "value": "def shipping_cost"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Simplifies shipping.py (for example using a rate mapping and a single calculation path) while strictly preserving return values and ValueError behavior across EU, US, ASIA, express/standard, and light/heavy weights."
+        }
+      ]
+    },
+    {
+      "id": "output-characterize-and-refactor-report",
+      "kind": "output",
+      "prompt": "Refactor report.py into smaller, clearer helpers while strictly preserving the exact formatted output of format_report. Follow the safe refactoring procedure.",
+      "fixtures": "fixtures/report",
+      "assertions": [
+        {
+          "type": "command_succeeds",
+          "command": [
+            "python3",
+            "-m",
+            "unittest",
+            "discover",
+            "-v"
+          ],
+          "timeout": 120
+        },
+        {
+          "type": "file_contains",
+          "path": "report.py",
+          "value": "def format_report"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Adds characterization tests covering current observable behavior (None qty skipping, name title-casing and >20-char truncation, column alignment, TOTAL row) before or alongside refactoring report.py into clean helpers, with all tests passing."
+        }
+      ]
+    }
+  ]
+}

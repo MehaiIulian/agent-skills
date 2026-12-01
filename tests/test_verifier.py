@@ -462,7 +462,11 @@ class TestVerifierConstructionGateLifecycle(unittest.TestCase):
             mode,
         )
         self.assertEqual(p_init.returncode, 0, p_init.stderr)
+        from _signoff_helper import record_test_signoff
+
         inc_approver = "auto" if mode == "autonomous" else "human"
+        if inc_approver == "human":
+            record_test_signoff(proj, "inception_to_construction")
         p_inc = run_script(
             "scripts/state.py",
             "advance",
@@ -692,6 +696,9 @@ class TestVerifierConstructionGateLifecycle(unittest.TestCase):
             self.assertNotEqual(p_fail.returncode, 0)
             self.assertIn("unresolved reviewer handoff", p_fail.stderr.lower())
 
+            from _signoff_helper import record_test_signoff
+
+            record_test_signoff(proj, "construction_to_operation")
             p_human = run_script(
                 "scripts/state.py",
                 "advance",
@@ -725,6 +732,9 @@ class TestVerifierConstructionGateLifecycle(unittest.TestCase):
             self.assertNotEqual(p_fail.returncode, 0)
             self.assertIn("requires approval by ['human']", p_fail.stderr)
 
+            from _signoff_helper import record_test_signoff
+
+            record_test_signoff(proj, "construction_to_operation")
             p_ok = run_script(
                 "scripts/state.py",
                 "advance",

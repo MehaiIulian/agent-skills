@@ -18,9 +18,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate skills, agents, and config sync
+      - name: Validate skills, evals, agents, and config sync
         run: |
           python3 scripts/validate.py
+          python3 scripts/evals.py validate
           python3 scripts/tune.py apply --check
 
       - name: Run unit test suite
