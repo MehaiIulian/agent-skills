@@ -31,19 +31,18 @@ flowchart LR
 
 ## Quickstart
 
-### 1. Install into Google Antigravity
-
-Install into your global Antigravity plugins directory (`~/.gemini/config/plugins/agent-skills`) or project scope (`.agents/plugins/agent-skills`):
+Clone the repository first:
 
 ```bash
-# User-wide plugin install (copy or symlink)
-python3 scripts/install.py antigravity --scope user --method symlink
-
-# Or project-local plugin install
-python3 scripts/install.py antigravity --scope project --project /path/to/your/repo
+git clone https://github.com/MehaiIulian/agent-skills.git
+cd agent-skills
 ```
 
-### 2. Export to Other Coding Agents (Optional)
+### 1. General Installation (Other AI Platforms)
+
+#### Built-in Exporters (`scripts/install.py`)
+
+For supported coding agents, use the cross-tool installer to export skills, rules, and agent definitions:
 
 ```bash
 # Claude Code (skills, translated agents, and rules)
@@ -54,6 +53,30 @@ python3 scripts/install.py cursor --project /path/to/your/repo
 
 # Codex (skills and managed AGENTS.md block)
 python3 scripts/install.py codex --scope user
+```
+
+#### Manual Setup (Any Other AI Platform)
+
+Because the skills follow the portable `agentskills.io` (`SKILL.md`) specification and the rules/agents are plain Markdown, you can use this repository with any AI coding platform (e.g., Windsurf, GitHub Copilot, Cline, Roo Code, OpenCode, or custom agents):
+
+1. **Skills**: Copy or symlink the directories under `skills/` (each containing a `SKILL.md`) into your platform's skills directory (for example `.agents/skills/` or your tool's configured skills path).
+2. **Rules & Gates**: Include `rules/AGENTS.md` and `rules/gates.md` in your platform's global or project-level instructions file (e.g., `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, or system rules).
+3. **Specialist Agents (Optional)**: Import or reference the role prompts in `agents/*.md` if your platform supports custom agents or subagents.
+4. **State & Tuning CLIs**: The helper scripts in `scripts/` (`state.py`, `tune.py`, `validate.py`, `evals.py`) only require Python 3 and work independently of the AI platform.
+
+> [!NOTE]
+> **Compatibility Notice:** This repository has been tested **only in Google Antigravity**. The built-in exporters and manual setup instructions for other AI platforms are provided for portability and may require minor platform-specific adjustments.
+
+### 2. Install into Google Antigravity
+
+Install into your global Antigravity plugins directory (`~/.gemini/config/plugins/agent-skills`) or project scope (`.agents/plugins/agent-skills`):
+
+```bash
+# User-wide plugin install (copy or symlink)
+python3 scripts/install.py antigravity --scope user --method symlink
+
+# Or project-local plugin install
+python3 scripts/install.py antigravity --scope project --project /path/to/your/repo
 ```
 
 ### 3. Start an AI-DLC Workflow in a Project
