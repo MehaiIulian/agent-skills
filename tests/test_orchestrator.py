@@ -51,7 +51,9 @@ DEFAULTS_FILE = REPO_ROOT / "config" / "defaults.json"
 SCHEMA_FILE = REPO_ROOT / "config" / "config.schema.json"
 PIPELINE_FILE = REPO_ROOT / "workflows" / "pipeline.py"
 
-FORBIDDEN_TOOLS = {"schedule"}
+# `swarm` is unregistered for plugin subagents (only available when /swarm is active),
+# so listing it in frontmatter breaks spawning `orchestrator`.
+FORBIDDEN_TOOLS = {"schedule", "swarm"}
 REQUIRED_TOOLS = {
     "read_file",
     "edit_file",
@@ -65,7 +67,6 @@ REQUIRED_TOOLS = {
     "send_message",
     "manage_subagents",
     "run_workflow",
-    "swarm",
 }
 REQUIRED_SKILLS = (
     "workflow",
@@ -214,7 +215,7 @@ class TestOrchestratorTools(OrchestratorTestBase):
     def test_forbidden_tools_absent(self) -> None:
         self.assertFalse(
             FORBIDDEN_TOOLS & set(self.fm["tools"]),
-            "orchestrator should not include schedule tool by default",
+            "orchestrator should not include schedule or unregistered swarm tools",
         )
 
     def test_dynamic_spawning_enabled_with_cap(self) -> None:

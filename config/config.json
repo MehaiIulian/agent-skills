@@ -96,8 +96,7 @@
         "invoke_subagent",
         "send_message",
         "manage_subagents",
-        "run_workflow",
-        "swarm"
+        "run_workflow"
       ],
       "skills": [
         "workflow",

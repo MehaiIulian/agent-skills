@@ -170,7 +170,6 @@
               "send_message",
               "manage_subagents",
               "run_workflow",
-              "swarm",
               "schedule"
             ]
           }

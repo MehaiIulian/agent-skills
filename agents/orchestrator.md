@@ -22,7 +22,6 @@ tools:
   - send_message
   - manage_subagents
   - run_workflow
-  - swarm
 skills:
   - skills/workflow
   - skills/subagent-orchestration

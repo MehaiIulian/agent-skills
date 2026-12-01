@@ -20,7 +20,6 @@ VALID_ANTIGRAVITY_TOOLS = (
     "send_message",
     "manage_subagents",
     "run_workflow",
-    "swarm",
     "schedule",
 )
 VALID_ANTIGRAVITY_TOOLS_SET = set(VALID_ANTIGRAVITY_TOOLS)
