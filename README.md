@@ -21,7 +21,7 @@ flowchart LR
     Triage["1. Adaptive Triage\n(fast-track | standard | deep)"] --> Inception["2. Inception\nresearcher + architect"]
     Triage -. "fast-track (balanced/auto)" .-> Construction
     Inception --> Gate1{"Gate: Inception -> Construction\n(human in strict/balanced)"}
-    Gate1 --> Construction["3. Construction\ndeveloper + dynamic subagents\n(subagents / swarm / run_workflow)"]
+    Gate1 --> Construction["3. Construction\ndeveloper + dynamic subagents\n(subagents / run_workflow / user /swarm)"]
     Construction --> PeerLoop["Peer Verification Loop\nverifier <-> security"]
     PeerLoop -- "CHANGES_REQUESTED" --> Construction
     PeerLoop -- "APPROVED" --> Gate2{"Gate: Construction -> Operation\n(verifier or human)"}
@@ -211,6 +211,7 @@ python3 scripts/tune.py reset
 1. **Pre-Defined & Dynamic Creation**: Agents with `can_spawn_subagents: true` (`orchestrator`, `architect`, `developer`) can both invoke pre-defined specialists (`invoke_subagent`) and create new task-specific subagents automatically (`define_subagent`) — assigning explicit `skills/<name>/SKILL.md` runbooks and least-privilege tool grants within `max_nesting_depth` and `max_parallel_subagents`.
 2. **Inter-Agent Handoff Envelope**: Peer prompts via `send_message` follow [handoff-protocol.md](skills/subagent-orchestration/references/handoff-protocol.md) (`READY` -> `NEEDS_REVIEW` -> `CHANGES_REQUESTED` <-> `APPROVED` / `BLOCKED`) and are persistently logged to `.aidlc/handoffs/` via `scripts/state.py record-handoff`.
 3. **Parallel Isolation**: Concurrent authors run in `workspace: "share"` with disjoint file ownership enforced at registration time (`state.py register-unit`), while `verifier` and `security` run read/test checks on `inherit`.
+4. **User-Invoked Swarm (`/swarm`)**: Shared Swarm boards are available when the user explicitly invokes `/swarm` on the main Antigravity session. Spawned plugin subagents (including `orchestrator`) do not receive the `swarm` tool and instead coordinate Construction via `invoke_subagent`, `define_subagent`, `send_message`, and `run_workflow`.
 
 ---
 

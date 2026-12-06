@@ -14,7 +14,7 @@ metadata:
 
 # Subagent Orchestration & Inter-Agent Prompting
 
-Agents collaborate through a **hybrid orchestration model**: pre-defined specialist agents, dynamically created subagents (`define_subagent`), direct peer prompting (`send_message`), shared Swarm boards (`swarm`), and scripted workflows (`run_workflow`).
+Agents collaborate through a **hybrid orchestration model**: pre-defined specialist agents, dynamically created subagents (`define_subagent`), direct peer prompting (`send_message`), user-invoked Swarm boards (`/swarm` on the main session), and scripted workflows (`run_workflow`).
 
 ## 1. Check Configured Guardrails First
 
@@ -62,7 +62,7 @@ Agents communicate cleanly without flooding parent context by following [handoff
 
 ## 5. Mode D — Parallel Swarm Board (`swarm`) & Pipelines (`run_workflow`)
 
-- **Swarm (`swarm`)**: Use when 3+ disjoint work units or independent review tracks run concurrently. Create named workers (`u1-dev`, `u2-dev`, `verifier`, `security`) with `workspace: "share"` for authors and `inherit` for verifiers. Instruct peers to `@mention` only the next actor (never CC `@coordinator` until `[done]` or blocked) and refer to earlier reports by board sequence number (`#4`).
+- **Swarm (`swarm`)**: Only available when the user explicitly invokes `/swarm` on the main session (or the session already has an active swarm). Plugin subagents cannot call `swarm` and should use `invoke_subagent` / `define_subagent` / `run_workflow` instead. When `/swarm` is active for 3+ disjoint work units or independent review tracks, create named workers (`u1-dev`, `u2-dev`, `verifier`, `security`) with `workspace: "share"` for authors and `inherit` for verifiers. Instruct peers to `@mention` only the next actor (never CC `@coordinator` until `[done]` or blocked) and refer to earlier reports by board sequence number (`#4`).
 - **Dynamic Workflow (`run_workflow`)**: Run `workflows/pipeline.py` when deterministic Inception -> parallel Construction -> Verifier/Security loop -> Operation orchestration in Python is preferred.
 
 ## 6. 50% Context Rotation & Fresh-Subagent Protocol (Anti-Context-Rot)

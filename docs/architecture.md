@@ -17,7 +17,7 @@ flowchart TD
 3. **Layer 3 — Hybrid Orchestration & State (`scripts/state.py`, `workflows/`, `rules/`)**:
    - **Direct Delegation (`invoke_subagent`)**: Parent invokes tuned specialists for scoped steps.
    - **Dynamic Subagent Spawning (`define_subagent`)**: Parent or authorized specialist creates bespoke child agents on the fly with explicit `SKILL.md` instructions, bounded by `max_nesting_depth` and `max_subagents`.
-   - **Peer-to-Peer Loops (`send_message` / `swarm`)**: Authors and verifiers exchange Handoff Envelopes directly up to `max_review_rounds` before escalating.
+   - **Peer-to-Peer Loops (`send_message` / user `/swarm`)**: Spawned subagents exchange Handoff Envelopes directly via `send_message` up to `max_review_rounds` before escalating; when the user explicitly invokes `/swarm` on the main session, the coordinator can run the same loop on a Swarm board.
    - **Scripted Pipelines (`workflows/pipeline.py`)**: Deterministic `run_workflow` script using `phase`, `agent`, `parallel`, and `pipeline`.
 
 ## Adaptive Depth & Governance Gate Matrix

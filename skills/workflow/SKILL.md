@@ -57,7 +57,7 @@ Record the triage decision:
 
 Choose the execution topology matching unit count and `orchestration.protocol`:
 - **Single unit / sequential**: Invoke `developer` via `invoke_subagent` using `tdd-implementation`.
-- **Multiple disjoint units (parallel)**: Either launch a `swarm` board (`workspace: "share"` for authors + `verifier` peer), spawn parallel `developer` subagents in `share` workspaces, or run `workflows/pipeline.py` via `run_workflow`.
+- **Multiple disjoint units (parallel)**: Spawn parallel `developer` subagents in `share` workspaces, run `workflows/pipeline.py` via `run_workflow`, or—when the user explicitly invokes `/swarm` on the main session—launch a `swarm` board (`workspace: "share"` for authors + `verifier` peer; spawned `orchestrator` subagents do not have the `swarm` tool).
 
 Mandatory verification loop before leaving Construction:
 1. Author marks unit `in_review` (`state.py update-unit`) and records handoff `NEEDS_REVIEW` (`state.py record-handoff`).
