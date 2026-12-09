@@ -50,6 +50,7 @@ Use `python3 scripts/state.py advance --project <dir> --to <phase> --approved-by
 - **Default Dynamic Subagent Model**: `inherit`
 - **Require Verifier For Code Changes**: `yes`
 - **Require Security Audit For Sensitive Changes**: `yes`
+- **Fast-Track Conductor Authoring**: `enabled` (on `fast-track` depth only, `orchestrator` may author the change itself instead of spawning `developer`; it must still register the unit, run the tests, and obtain an independent `verifier` `APPROVED` — never for `standard`/`deep` work or security-sensitive files)
 - **Max Review Rounds**: `3` (escalate to human if unresolved)
 - **Parallel Author Workspace Mode**: `share`
 

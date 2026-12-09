@@ -56,6 +56,7 @@ Record the triage decision:
 `orchestrator` acts strictly as conductor (delegating code/test authoring to `developer` and never forging approvals) and integrates each unit's `unit/<id>-<slug>` branch after verifying its Alignment Line against `.aidlc/inception/` specs and assigned file ownership.
 
 Choose the execution topology matching unit count and `orchestration.protocol`:
+- **Fast-track, conductor-authored** (only if `orchestration.fast_track_conductor_may_author` is `true`): `orchestrator` registers one unit (`--owner orchestrator`), implements it itself on the task branch following `tdd-implementation`, then runs the same mandatory verification loop below with a fresh `verifier`. Re-triage to `standard` and delegate to `developer` the moment the change exceeds fast-track criteria.
 - **Single unit / sequential**: Invoke `developer` via `invoke_subagent` using `tdd-implementation`.
 - **Multiple disjoint units (parallel)**: Spawn parallel `developer` subagents in `share` workspaces, run `workflows/pipeline.py` via `run_workflow`, or—when the user explicitly invokes `/swarm` on the main session—launch a `swarm` board (`workspace: "share"` for authors + `verifier` peer; spawned `orchestrator` subagents do not have the `swarm` tool).
 

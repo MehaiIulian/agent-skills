@@ -206,6 +206,8 @@ def validate_agents_and_config(
     max_steps = orch.get("max_steps_before_handoff")
     if not isinstance(max_steps, int) or not (5 <= max_steps <= 100):
         report.error("config/config.json", "orchestration.max_steps_before_handoff must be an integer in [5, 100].")
+    if not isinstance(orch.get("fast_track_conductor_may_author", False), bool):
+        report.error("config/config.json", "orchestration.fast_track_conductor_may_author must be boolean.")
     lock_timeout = orch.get("state_lock_timeout_seconds", 30)
     if not isinstance(lock_timeout, int) or not (1 <= lock_timeout <= 300):
         report.error("config/config.json", "orchestration.state_lock_timeout_seconds must be an integer in [1, 300].")

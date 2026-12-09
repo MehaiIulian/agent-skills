@@ -63,6 +63,7 @@
     "default_dynamic_subagent_model": "inherit",
     "require_verifier_for_code_changes": true,
     "require_security_audit_for_sensitive_changes": true,
+    "fast_track_conductor_may_author": true,
     "require_traceability_for_operation": true,
     "max_review_rounds": 3,
     "workspace_isolation_for_parallel_authors": "share",

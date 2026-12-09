@@ -86,6 +86,7 @@
         "max_steps_before_handoff": { "type": "integer", "minimum": 5, "maximum": 100 },
         "context_window_token_budget": { "type": "integer", "minimum": 16000, "maximum": 2000000 },
         "fresh_subagent_per_unit": { "type": "boolean" },
+        "fast_track_conductor_may_author": { "type": "boolean" },
         "handoff_max_tokens": { "type": "integer", "minimum": 300, "maximum": 8000 }
       }
     },

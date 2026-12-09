@@ -234,6 +234,12 @@ def render_gates_rule(cfg: dict[str, Any]) -> str:
             f"- **Default Dynamic Subagent Model**: `{orch['default_dynamic_subagent_model']}`",
             f"- **Require Verifier For Code Changes**: `{'yes' if orch['require_verifier_for_code_changes'] else 'no'}`",
             f"- **Require Security Audit For Sensitive Changes**: `{'yes' if orch['require_security_audit_for_sensitive_changes'] else 'no'}`",
+            (
+                f"- **Fast-Track Conductor Authoring**: `{'enabled' if orch.get('fast_track_conductor_may_author', False) else 'disabled'}` "
+                "(on `fast-track` depth only, `orchestrator` may author the change itself instead of spawning `developer`; "
+                "it must still register the unit, run the tests, and obtain an independent `verifier` `APPROVED` — "
+                "never for `standard`/`deep` work or security-sensitive files)"
+            ),
             f"- **Max Review Rounds**: `{orch['max_review_rounds']}` (escalate to human if unresolved)",
             f"- **Parallel Author Workspace Mode**: `{orch['workspace_isolation_for_parallel_authors']}`",
             "",
@@ -260,10 +266,12 @@ def apply_config(
     changed: list[str] = []
 
     agents_dir = repo_root / "agents"
+    rendered_agents: dict[str, str] = {}
     for name, spec in cfg["agents"].items():
         agent_file = agents_dir / f"{name}.md"
         existing = agent_file.read_text(encoding="utf-8") if agent_file.is_file() else None
         rendered = render_agent_document(name, spec, cfg, existing_text=existing)
+        rendered_agents[name] = rendered
         if existing != rendered:
             rel = str(agent_file.relative_to(repo_root))
             changed.append(rel)
@@ -281,7 +289,43 @@ def apply_config(
             gates_file.parent.mkdir(parents=True, exist_ok=True)
             gates_file.write_text(gates_rendered, encoding="utf-8")
 
+    changed.extend(
+        _sync_claude_agents(repo_root, cfg, rendered_agents, write=not (dry_run or check))
+    )
+
     return len(changed) == 0, changed
+
+
+def _sync_claude_agents(
+    repo_root: Path, cfg: dict[str, Any], rendered_agents: dict[str, str], write: bool
+) -> list[str]:
+    """Keep a repo-local `.claude/agents/` (Claude Code role install) in sync, if present.
+
+    Only files named after agents in `config/config.json` are managed; any other Claude
+    agent files in that directory are left untouched. Other harnesses are unaffected.
+    """
+    claude_dir = repo_root / ".claude" / "agents"
+    if not claude_dir.is_dir():
+        return []
+    from install import render_claude_agent  # local import: install imports _frontmatter only
+
+    changed: list[str] = []
+    for name in cfg["agents"]:
+        dst = claude_dir / f"{name}.md"
+        existing = dst.read_text(encoding="utf-8") if dst.is_file() else None
+        fm, body = parse_frontmatter(rendered_agents[name])
+        enabled = not (fm.get("mainAgent") is False and fm.get("subagent") is False)
+        agent_file = repo_root / "agents" / f"{name}.md"
+        wanted = render_claude_agent(agent_file, fm, body) if enabled else None
+        if existing == wanted:
+            continue
+        changed.append(str(dst.relative_to(repo_root)))
+        if write:
+            if wanted is None:
+                dst.unlink()
+            else:
+                dst.write_text(wanted, encoding="utf-8")
+    return changed
 
 
 def cmd_show(repo_root: Path, args: argparse.Namespace) -> int:
@@ -311,7 +355,8 @@ def cmd_show(repo_root: Path, args: argparse.Namespace) -> int:
         f"Verification    : require_verifier={orch['require_verifier_for_code_changes']}, "
         f"require_security={orch['require_security_audit_for_sensitive_changes']}, "
         f"max_review_rounds={orch['max_review_rounds']}, "
-        f"author_workspace={orch['workspace_isolation_for_parallel_authors']}"
+        f"author_workspace={orch['workspace_isolation_for_parallel_authors']}, "
+        f"fast_track_conductor_may_author={orch.get('fast_track_conductor_may_author', False)}"
     )
     print(
         f"Context Guard   : rotate_at={orch.get('context_rotation_threshold_pct', 50)}%, "
@@ -398,6 +443,8 @@ def cmd_set_orchestration(repo_root: Path, args: argparse.Namespace) -> int:
         orch["max_steps_before_handoff"] = args.max_steps_handoff
     if args.fresh_per_unit is not None:
         orch["fresh_subagent_per_unit"] = args.fresh_per_unit
+    if args.fast_track_self_author is not None:
+        orch["fast_track_conductor_may_author"] = args.fast_track_self_author
 
     save_json(cfg_path, cfg)
     _, changed = apply_config(repo_root)
@@ -605,6 +652,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_orch.add_argument("--context-threshold-pct", type=int)
     p_orch.add_argument("--max-steps-handoff", type=int)
     p_orch.add_argument("--fresh-per-unit", type=parse_bool_flag)
+    p_orch.add_argument(
+        "--fast-track-self-author",
+        type=parse_bool_flag,
+        help="Allow orchestrator to author fast-track changes itself (verifier still required).",
+    )
 
     p_agent = sub.add_parser("tune-agent", help="Tune an individual agent.")
     p_agent.add_argument("name", help="Agent identifier (e.g. developer).")
