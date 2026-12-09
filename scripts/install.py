@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -24,19 +25,120 @@ from _frontmatter import (
 )
 
 PLUGIN_NAME = "agent-skills"
-PLUGIN_IGNORED_ENTRIES = {".git", "__pycache__", ".aidlc", "tests", ".pytest_cache"}
+# Claude Code-only files (".claude", "CLAUDE.md") never ship inside the Antigravity plugin copy.
+PLUGIN_IGNORED_ENTRIES = {".git", "__pycache__", ".aidlc", "tests", ".pytest_cache", ".claude", "CLAUDE.md"}
 
-CLAUDE_TOOL_MAP: dict[str, list[str]] = {
-    "read_file": ["Read", "Glob", "Grep"],
-    "edit_file": ["Edit"],
-    "write_file": ["Write"],
-    "run_command": ["Bash"],
-    "manage_task": ["Bash"],
-    "search_web": ["WebSearch"],
-    "ask_question": ["AskUserQuestion"],
-    "define_subagent": ["Agent"],
-    "invoke_subagent": ["Agent"],
+# ---------------------------------------------------------------------------
+# Per-harness tool & model handling
+# ---------------------------------------------------------------------------
+# Agents and skills are written against the native Antigravity tool names
+# (`read_file`, `invoke_subagent`, `send_message`, ...). Each exported harness
+# gets (a) a translated tool allowlist where the harness supports one, and
+# (b) a "Harness Tool Mapping" section appended to the exported agent body so
+# the prose stays actionable. An empty list means the harness has no native
+# equivalent; the note explains how the flow is carried out instead.
+HARNESS_LABELS: dict[str, str] = {
+    "claude-code": "Claude Code",
+    "cursor": "Cursor",
+    "codex": "Codex",
 }
+
+HARNESS_TOOL_MAPS: dict[str, dict[str, tuple[list[str], str]]] = {
+    "claude-code": {
+        "read_file": (["Read", "Glob", "Grep"], ""),
+        "edit_file": (["Edit"], ""),
+        "write_file": (["Write"], ""),
+        "run_command": (["Bash"], ""),
+        "manage_task": (["Bash"], "background or long-running commands"),
+        "search_web": (["WebSearch"], ""),
+        "ask_question": (["AskUserQuestion"], ""),
+        "define_subagent": (
+            ["Agent"],
+            "main session only: general-purpose agent with a bespoke role prompt. As a subagent you "
+            "cannot spawn: return `READY`/`BLOCKED` asking the parent to spawn the helper",
+        ),
+        "invoke_subagent": (
+            ["Agent"],
+            "main session only: installed role as `subagent_type`. As a subagent you cannot spawn: "
+            "return `READY`/`BLOCKED` asking the parent to spawn it",
+        ),
+        "send_message": (
+            [],
+            "return the Handoff Envelope as your final response; the parent session relays it "
+            "(subagents cannot message peers directly)",
+        ),
+        "manage_subagents": ([], "the parent session stops stalled agents"),
+        "run_workflow": ([], "not available; the parent runs the same phases with `Agent` calls"),
+        "schedule": ([], "not available inside a subagent"),
+    },
+    "cursor": {
+        "read_file": (["file read / codebase search"], ""),
+        "edit_file": (["file edit"], ""),
+        "write_file": (["file create"], ""),
+        "run_command": (["terminal"], ""),
+        "manage_task": (["terminal"], ""),
+        "search_web": (["web search"], ""),
+        "ask_question": (["ask the user in chat"], ""),
+        "define_subagent": ([], "delegate to a Cursor subagent if available, else run the role inline"),
+        "invoke_subagent": ([], "delegate to a Cursor subagent if available, else run the role inline"),
+        "send_message": ([], "write the Handoff Envelope in your response"),
+        "manage_subagents": ([], "not available"),
+        "run_workflow": ([], "not available; run the phases sequentially"),
+        "schedule": ([], "not available"),
+    },
+    "codex": {
+        "read_file": (["shell (cat, rg)"], ""),
+        "edit_file": (["apply_patch"], ""),
+        "write_file": (["apply_patch"], ""),
+        "run_command": (["shell"], ""),
+        "manage_task": (["shell"], ""),
+        "search_web": (["web_search (if enabled)"], ""),
+        "ask_question": (["ask the user in chat"], ""),
+        "define_subagent": ([], "not available; play the role inline, one role at a time"),
+        "invoke_subagent": ([], "not available; play the role inline, one role at a time"),
+        "send_message": ([], "write the Handoff Envelope in your response"),
+        "manage_subagents": ([], "not available"),
+        "run_workflow": ([], "not available; run the phases sequentially"),
+        "schedule": ([], "not available"),
+    },
+}
+
+# Backwards-compatible alias: the Claude Code tool allowlist translation.
+CLAUDE_TOOL_MAP: dict[str, list[str]] = {
+    tool: names for tool, (names, _) in HARNESS_TOOL_MAPS["claude-code"].items() if names
+}
+
+# Antigravity model tiers -> Claude Code agent `model` values.
+CLAUDE_MODEL_MAP: dict[str, str] = {
+    "inherit": "inherit",
+    "flash_lite": "haiku",
+    "flash": "haiku",
+    "pro": "opus",
+}
+
+CLAUDE_HOOK_MARKER = "scripts/hooks/gate_guard.py"
+CLAUDE_HOOK_FILE_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"
+INSTALL_COMPONENTS = ("skills", "agents", "rules", "hooks")
+DEFAULT_COMPONENTS = frozenset({"skills", "agents", "rules"})
+
+
+def render_harness_tool_notes(harness: str, tools: list[Any]) -> str:
+    """Render a Markdown section mapping an agent's Antigravity tools to `harness`."""
+    tool_map = HARNESS_TOOL_MAPS[harness]
+    label = HARNESS_LABELS[harness]
+    lines = [
+        f"## Harness Tool Mapping ({label})",
+        "",
+        f"This role was written for Antigravity tool names. In {label} use:",
+        "",
+        "| Flow tool | Use in " + label + " | Notes |",
+        "| :--- | :--- | :--- |",
+    ]
+    for tool in tools:
+        names, note = tool_map.get(str(tool), ([], "no mapping; ask the parent session"))
+        target = ", ".join(f"`{n}`" for n in names) if names else "_none_"
+        lines.append(f"| `{tool}` | {target} | {note} |")
+    return "\n".join(lines) + "\n"
 
 
 def _copy_filtered_tree(src: Path, dst: Path) -> None:
@@ -126,6 +228,7 @@ def install_antigravity(
     dry_run: bool,
     uninstall: bool,
     force: bool,
+    components: frozenset[str] | None = None,
 ) -> list[str]:
     if target_dir is not None:
         base = target_dir
@@ -157,6 +260,136 @@ def _translate_claude_tools(tools: list[Any]) -> list[str]:
     return sorted(mapped)
 
 
+def render_claude_agent(agent_file: Path, fm: dict[str, Any], body: str) -> str:
+    """Translate one `agents/<name>.md` into a Claude Code agent definition."""
+    claude_fm: dict[str, Any] = {
+        "name": fm.get("name", agent_file.stem),
+        "description": fm.get("description", ""),
+        "tools": _translate_claude_tools(fm.get("tools", [])),
+    }
+    model = CLAUDE_MODEL_MAP.get(str(fm.get("model", "inherit")), "inherit")
+    if model != "inherit":
+        claude_fm["model"] = model
+    notes = render_harness_tool_notes("claude-code", list(fm.get("tools", [])))
+    return f"{dump_frontmatter(claude_fm)}\n{body.strip()}\n\n{notes}"
+
+
+def render_claude_agents(repo_root: Path) -> dict[str, str]:
+    """Rendered Claude Code agent files keyed by file name, for enabled agents only."""
+    return {
+        agent_file.name: render_claude_agent(agent_file, fm, body)
+        for agent_file, fm, body in _iter_enabled_agents(repo_root)
+    }
+
+
+def _claude_hook_entries(command: str) -> dict[str, list[dict[str, Any]]]:
+    hook = {"type": "command", "command": command, "timeout": 10}
+    return {
+        "SessionStart": [{"hooks": [dict(hook)]}],
+        "PreToolUse": [{"matcher": CLAUDE_HOOK_FILE_MATCHER, "hooks": [dict(hook)]}],
+    }
+
+
+def _strip_aidlc_hooks(hooks: dict[str, Any]) -> dict[str, Any]:
+    cleaned: dict[str, Any] = {}
+    for event, groups in hooks.items():
+        if not isinstance(groups, list):
+            cleaned[event] = groups
+            continue
+        kept_groups = []
+        for group in groups:
+            if not isinstance(group, dict):
+                kept_groups.append(group)
+                continue
+            original = group.get("hooks")
+            if not isinstance(original, list):
+                kept_groups.append(group)
+                continue
+            inner = [
+                h
+                for h in original
+                if not (isinstance(h, dict) and CLAUDE_HOOK_MARKER in str(h.get("command", "")))
+            ]
+            # Drop a group only when we emptied it; keep groups the user left empty.
+            if inner or not original:
+                kept_groups.append({**group, "hooks": inner})
+        if kept_groups:
+            cleaned[event] = kept_groups
+    return cleaned
+
+
+def merge_claude_hooks(settings: dict[str, Any], command: str | None) -> dict[str, Any]:
+    """Return `settings` with AI-DLC gate_guard hooks replaced (or removed when command is None).
+
+    Hooks that do not invoke `gate_guard.py` are preserved untouched.
+    """
+    out = dict(settings)
+    hooks = _strip_aidlc_hooks(dict(out.get("hooks", {}) or {}))
+    if command is not None:
+        for event, groups in _claude_hook_entries(command).items():
+            hooks.setdefault(event, [])
+            hooks[event] = list(hooks[event]) + groups
+    if hooks:
+        out["hooks"] = hooks
+    else:
+        out.pop("hooks", None)
+    return out
+
+
+def claude_hook_command(
+    repo_root: Path,
+    project: Path | None,
+    scope: str = "project",
+    target_dir: Path | None = None,
+) -> str:
+    """Hook command for Claude Code settings.
+
+    Uses `$CLAUDE_PROJECT_DIR` only for a project-scope install into this repository itself
+    (no `--target-dir`), so the committed settings stay portable. Every other install
+    (user scope, other projects, explicit target dirs) gets the absolute script path, which
+    resolves in any project.
+    """
+    if (
+        scope == "project"
+        and target_dir is None
+        and project is not None
+        and project.resolve() == repo_root.resolve()
+    ):
+        return f'python3 "$CLAUDE_PROJECT_DIR"/{CLAUDE_HOOK_MARKER}'
+    return f'python3 "{(repo_root / CLAUDE_HOOK_MARKER).resolve()}"'
+
+
+def _load_claude_settings(path: Path) -> dict[str, Any] | None:
+    """Parse `settings.json`; None if absent. Raises ValueError if unusable (nothing is written)."""
+    if not path.is_file():
+        return None
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path} is not valid JSON ({exc}); fix it before installing hooks.")
+    if not isinstance(loaded, dict):
+        raise ValueError(f"{path} must contain a JSON object; fix it before installing hooks.")
+    return loaded
+
+
+def _write_claude_settings(path: Path, command: str | None, dry_run: bool) -> str | None:
+    loaded = _load_claude_settings(path)
+    if loaded is None and command is None:
+        return None
+    existing: dict[str, Any] = loaded or {}
+    updated = merge_claude_hooks(existing, command)
+    if updated == existing:
+        return None
+    if dry_run:
+        return f"[dry-run] {'install' if command else 'remove'} gate_guard hooks in {path}"
+    if not updated and command is None:
+        path.unlink()
+        return f"removed empty: {path}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(updated, indent=2) + "\n", encoding="utf-8")
+    return f"{'installed' if command else 'removed'} gate_guard hooks: {path}"
+
+
 def install_claude_code(
     repo_root: Path,
     scope: str,
@@ -166,7 +399,13 @@ def install_claude_code(
     dry_run: bool,
     uninstall: bool,
     force: bool,
+    components: frozenset[str] | None = None,
 ) -> list[str]:
+    """Export to Claude Code.
+
+    Components: `skills`, `agents`, `rules` (default) and opt-in `hooks`, which merges
+    the gate_guard SessionStart/PreToolUse hooks into `<base>/settings.json`.
+    """
     if target_dir is not None:
         base = target_dir
     elif scope == "user":
@@ -176,54 +415,69 @@ def install_claude_code(
             raise ValueError("--project is required for project scope.")
         base = project / ".claude"
 
+    comps = DEFAULT_COMPONENTS if components is None else components
+    settings_path = base / "settings.json"
+    if "hooks" in comps:
+        # Fail before writing anything else, so a bad settings.json never leaves a partial install.
+        _load_claude_settings(settings_path)
     logs: list[str] = []
     skills = _iter_skills(repo_root)
     agents = _iter_enabled_agents(repo_root)
     rule_dst = base / "rules" / "aidlc.md"
 
     if uninstall:
-        for s in skills:
-            res = _remove_path(base / "skills" / s.name, dry_run)
+        if "skills" in comps:
+            for s in skills:
+                res = _remove_path(base / "skills" / s.name, dry_run)
+                if res:
+                    logs.append(res)
+        if "agents" in comps:
+            for agent_file, _, _ in agents:
+                res = _remove_path(base / "agents" / agent_file.name, dry_run)
+                if res:
+                    logs.append(res)
+        if "rules" in comps:
+            res = _remove_path(rule_dst, dry_run)
             if res:
                 logs.append(res)
-        for agent_file, _, _ in agents:
-            res = _remove_path(base / "agents" / agent_file.name, dry_run)
+        if "hooks" in comps:
+            res = _write_claude_settings(settings_path, None, dry_run)
             if res:
                 logs.append(res)
-        res = _remove_path(rule_dst, dry_run)
-        if res:
-            logs.append(res)
         return logs or [f"nothing to uninstall in {base}"]
 
-    for s in skills:
-        logs.append(_install_dir_entry(s, base / "skills" / s.name, method, dry_run, force))
+    if "skills" in comps:
+        for s in skills:
+            logs.append(_install_dir_entry(s, base / "skills" / s.name, method, dry_run, force))
 
-    for agent_file, fm, body in agents:
-        claude_fm = {
-            "name": fm.get("name", agent_file.stem),
-            "description": fm.get("description", ""),
-            "tools": _translate_claude_tools(fm.get("tools", [])),
-        }
-        content = f"{dump_frontmatter(claude_fm)}\n{body.lstrip()}"
-        dst = base / "agents" / agent_file.name
+    if "agents" in comps:
+        for name, content in render_claude_agents(repo_root).items():
+            dst = base / "agents" / name
+            if dry_run:
+                logs.append(f"[dry-run] write {dst}")
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(content, encoding="utf-8")
+                logs.append(f"wrote: {dst}")
+
+    if "rules" in comps:
+        agents_rule = (repo_root / "rules" / "AGENTS.md").read_text(encoding="utf-8")
+        _, gates_body = parse_frontmatter(
+            (repo_root / "rules" / "gates.md").read_text(encoding="utf-8")
+        )
+        combined_rule = f"{agents_rule.rstrip()}\n\n---\n\n{gates_body.lstrip()}"
         if dry_run:
-            logs.append(f"[dry-run] write {dst}")
+            logs.append(f"[dry-run] write {rule_dst}")
         else:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_text(content, encoding="utf-8")
-            logs.append(f"wrote: {dst}")
+            rule_dst.parent.mkdir(parents=True, exist_ok=True)
+            rule_dst.write_text(combined_rule, encoding="utf-8")
+            logs.append(f"wrote: {rule_dst}")
 
-    agents_rule = (repo_root / "rules" / "AGENTS.md").read_text(encoding="utf-8")
-    _, gates_body = parse_frontmatter(
-        (repo_root / "rules" / "gates.md").read_text(encoding="utf-8")
-    )
-    combined_rule = f"{agents_rule.rstrip()}\n\n---\n\n{gates_body.lstrip()}"
-    if dry_run:
-        logs.append(f"[dry-run] write {rule_dst}")
-    else:
-        rule_dst.parent.mkdir(parents=True, exist_ok=True)
-        rule_dst.write_text(combined_rule, encoding="utf-8")
-        logs.append(f"wrote: {rule_dst}")
+    if "hooks" in comps:
+        res = _write_claude_settings(
+            settings_path, claude_hook_command(repo_root, project, scope, target_dir), dry_run
+        )
+        logs.append(res or f"gate_guard hooks already up to date: {settings_path}")
 
     return logs
 
@@ -237,6 +491,7 @@ def install_cursor(
     dry_run: bool,
     uninstall: bool,
     force: bool,
+    components: frozenset[str] | None = None,
 ) -> list[str]:
     if target_dir is not None:
         base = target_dir
@@ -295,7 +550,8 @@ def install_cursor(
             "description": fm.get("description", ""),
         }
         dst = base / "agents" / agent_file.name
-        content = f"{dump_frontmatter(cursor_fm)}\n{body.lstrip()}"
+        notes = render_harness_tool_notes("cursor", list(fm.get("tools", [])))
+        content = f"{dump_frontmatter(cursor_fm)}\n{body.strip()}\n\n{notes}"
         if dry_run:
             logs.append(f"[dry-run] write {dst}")
         else:
@@ -315,6 +571,7 @@ def install_codex(
     dry_run: bool,
     uninstall: bool,
     force: bool,
+    components: frozenset[str] | None = None,
 ) -> list[str]:
     if target_dir is not None:
         base = target_dir
@@ -355,7 +612,9 @@ def install_codex(
     _, gates_body = parse_frontmatter(
         (repo_root / "rules" / "gates.md").read_text(encoding="utf-8")
     )
-    managed_inner = f"{core_rules}\n\n{gates_body.strip()}"
+    all_tools = sorted({str(t) for _, fm, _ in _iter_enabled_agents(repo_root) for t in fm.get("tools", [])})
+    codex_notes = render_harness_tool_notes("codex", all_tools).strip()
+    managed_inner = f"{core_rules}\n\n{gates_body.strip()}\n\n{codex_notes}"
     existing = agents_md.read_text(encoding="utf-8") if agents_md.is_file() else ""
     updated = replace_managed_block(
         existing, CODEX_START_MARKER, CODEX_END_MARKER, managed_inner
@@ -389,6 +648,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--uninstall", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument(
+        "--only",
+        help=(
+            "claude-code only: comma-separated components to install/uninstall "
+            f"({', '.join(INSTALL_COMPONENTS)}). Default: skills,agents,rules."
+        ),
+    )
+    parser.add_argument(
+        "--with-hooks",
+        action="store_true",
+        help="claude-code only: also merge the gate_guard hooks into <base>/settings.json.",
+    )
+    parser.add_argument(
         "--repo-root",
         default=str(SCRIPT_DIR.parent),
         help="Path to the agent-skills repository root.",
@@ -411,6 +682,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.target == "all" and target_dir is not None:
         print("Error: --target-dir cannot be combined with 'all'.", file=sys.stderr)
+        return 1
+
+    components: frozenset[str] | None = None
+    if args.only:
+        requested = {c.strip() for c in args.only.split(",") if c.strip()}
+        unknown = requested - set(INSTALL_COMPONENTS)
+        if unknown:
+            print(f"Error: unknown --only component(s): {', '.join(sorted(unknown))}.", file=sys.stderr)
+            return 1
+        components = frozenset(requested)
+    if args.with_hooks:
+        components = (components or DEFAULT_COMPONENTS) | {"hooks"}
+    if components is not None and args.target != "claude-code":
+        print("Error: --only/--with-hooks are only supported for the claude-code target.", file=sys.stderr)
         return 1
 
     dispatch = {
@@ -437,6 +722,7 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
                 uninstall=args.uninstall,
                 force=args.force,
+                components=components,
             )
         except ValueError as exc:
             print(f"Error ({t}): {exc}", file=sys.stderr)
