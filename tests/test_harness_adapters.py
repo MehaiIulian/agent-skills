@@ -179,7 +179,13 @@ class TestClaudeComponentsAndHooks(unittest.TestCase):
             self.assertNotIn("$CLAUDE_PROJECT_DIR", text)
 
     def test_bad_settings_fail_before_any_write(self) -> None:
-        for bad in ("{not json", "[1, 2]"):
+        for bad in (
+            "{not json",
+            "[1, 2]",
+            '{"hooks": [1]}',
+            '{"hooks": "x"}',
+            '{"hooks": {"PreToolUse": {"a": 1}}}',
+        ):
             with tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp) / "claude"
                 base.mkdir()
@@ -189,16 +195,46 @@ class TestClaudeComponentsAndHooks(unittest.TestCase):
                 self.assertEqual(sorted(x.name for x in base.iterdir()), ["settings.json"], msg=bad)
                 self.assertEqual((base / "settings.json").read_text(encoding="utf-8"), bad)
 
+    def test_project_flag_defaults_to_project_scope_not_home(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            proj = Path(tmp) / "proj"
+            home.mkdir()
+            proj.mkdir()
+            env = {**os.environ, "HOME": str(home)}
+            p = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "scripts" / "install.py"), "claude-code",
+                 "--project", str(proj), "--only", "hooks"],
+                cwd=str(REPO_ROOT), env=env, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(p.returncode, 0, msg=p.stderr)
+            self.assertTrue((proj / ".claude" / "settings.json").is_file())
+            self.assertFalse((home / ".claude").exists())
+
+            # An explicit --scope user still wins.
+            p_user = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "scripts" / "install.py"), "claude-code",
+                 "--scope", "user", "--project", str(proj), "--only", "hooks"],
+                cwd=str(REPO_ROOT), env=env, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(p_user.returncode, 0, msg=p_user.stderr)
+            self.assertTrue((home / ".claude" / "settings.json").is_file())
+
     def test_merge_tolerates_odd_user_groups(self) -> None:
         settings = {"hooks": {"PreToolUse": [
             {"matcher": "Bash", "hooks": None},
             {"matcher": "Read", "hooks": []},
-        ]}}
+        ], "SessionStart": None}}
         merged = install.merge_claude_hooks(settings, "python3 /x/scripts/hooks/gate_guard.py")
         self.assertIn({"matcher": "Bash", "hooks": None}, merged["hooks"]["PreToolUse"])
         self.assertIn({"matcher": "Read", "hooks": []}, merged["hooks"]["PreToolUse"])
+        self.assertEqual(len(merged["hooks"]["SessionStart"]), 1)
         removed = install.merge_claude_hooks(merged, None)
-        self.assertEqual(removed, settings)
+        # User groups survive intact; a null event we filled and then emptied is dropped (same meaning).
+        self.assertEqual(removed["hooks"]["PreToolUse"], settings["hooks"]["PreToolUse"])
+        self.assertNotIn("gate_guard", json.dumps(removed))
 
     def test_spawning_roles_are_told_they_cannot_nest(self) -> None:
         for name in ("developer.md", "architect.md", "orchestrator.md"):

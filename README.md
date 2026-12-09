@@ -62,6 +62,8 @@ python3 scripts/install.py cursor --project /path/to/your/repo
 python3 scripts/install.py codex --scope user
 ```
 
+`--scope` defaults to `project` when `--project` is given and to `user` otherwise; pass `--scope user` explicitly to install user-wide.
+
 #### How Tools Are Handled per Harness
 
 Agents and skills are written with Antigravity tool names (`read_file`, `invoke_subagent`, `send_message`, ...). Each exporter translates them for its harness (`HARNESS_TOOL_MAPS` in `scripts/install.py`):

@@ -327,8 +327,7 @@ def merge_claude_hooks(settings: dict[str, Any], command: str | None) -> dict[st
     hooks = _strip_aidlc_hooks(dict(out.get("hooks", {}) or {}))
     if command is not None:
         for event, groups in _claude_hook_entries(command).items():
-            hooks.setdefault(event, [])
-            hooks[event] = list(hooks[event]) + groups
+            hooks[event] = list(hooks.get(event) or []) + groups
     if hooks:
         out["hooks"] = hooks
     else:
@@ -369,6 +368,14 @@ def _load_claude_settings(path: Path) -> dict[str, Any] | None:
         raise ValueError(f"{path} is not valid JSON ({exc}); fix it before installing hooks.")
     if not isinstance(loaded, dict):
         raise ValueError(f"{path} must contain a JSON object; fix it before installing hooks.")
+    hooks = loaded.get("hooks")
+    if hooks is not None and not isinstance(hooks, dict):
+        raise ValueError(f"{path}: 'hooks' must be an object; fix it before installing hooks.")
+    for event, groups in (hooks or {}).items():
+        if groups is not None and not isinstance(groups, list):
+            raise ValueError(
+                f"{path}: 'hooks.{event}' must be a list; fix it before installing hooks."
+            )
     return loaded
 
 
@@ -637,7 +644,12 @@ def build_parser() -> argparse.ArgumentParser:
         "target",
         choices=["antigravity", "claude-code", "cursor", "codex", "all"],
     )
-    parser.add_argument("--scope", choices=["user", "project"], default="user")
+    parser.add_argument(
+        "--scope",
+        choices=["user", "project"],
+        default=None,
+        help="Install scope. Default: 'project' when --project is given, otherwise 'user'.",
+    )
     parser.add_argument("--project", help="Target project directory (for project scope / cursor).")
     parser.add_argument(
         "--target-dir",
@@ -673,6 +685,10 @@ def main(argv: list[str] | None = None) -> int:
 
     repo_root = Path(args.repo_root).resolve()
     project = Path(args.project).resolve() if args.project else None
+    # Passing --project means "install into that project" unless --scope user is explicit,
+    # so a project-targeted install can never silently land in the user's home config.
+    if args.scope is None:
+        args.scope = "project" if project is not None else "user"
     target_dir = Path(args.target_dir).resolve() if args.target_dir else None
 
     targets = (
