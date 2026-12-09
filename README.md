@@ -11,6 +11,7 @@ This repository packages the **AI-DLC** methodology as a reusable plugin. It con
 - `rules/` and `hooks.json` – verification gates and a guard hook enforcing them.
 - `config/` – a single JSON config (with schema) that drives agent models, skills and gate strictness.
 - `scripts/` – CLIs to install, tune, validate, and track workflow state.
+- `CLAUDE.md` and `.claude/` – Claude Code adaptation: working rules for Claude Code in this repo, the 7 roles installed as Claude Code agents (generated), and the `gate_guard` hook wiring.
 - `workflows/pipeline.py` – scripted pipeline for `run_workflow`.
 - `tests/` and `docs/` – unit tests plus architecture and customization guides.
 
@@ -19,7 +20,7 @@ This repository packages the **AI-DLC** methodology as a reusable plugin. It con
 ```mermaid
 flowchart LR
     Triage["1. Adaptive Triage\n(fast-track | standard | deep)"] --> Inception["2. Inception\nresearcher + architect"]
-    Triage -. "fast-track (balanced/auto)" .-> Construction
+    Triage -. "fast-track (balanced/auto)\norchestrator may author" .-> Construction
     Inception --> Gate1{"Gate: Inception -> Construction\n(human in strict/balanced)"}
     Gate1 --> Construction["3. Construction\ndeveloper + dynamic subagents\n(subagents / run_workflow / user /swarm)"]
     Construction --> PeerLoop["Peer Verification Loop\nverifier <-> security"]
@@ -48,12 +49,31 @@ For supported coding agents, use the cross-tool installer to export skills, rule
 # Claude Code (skills, translated agents, and rules)
 python3 scripts/install.py claude-code --scope user
 
+# Claude Code: pick components and opt in to the gate_guard hooks (merged into settings.json)
+python3 scripts/install.py claude-code --scope project --project /path/to/your/repo --only agents,rules --with-hooks
+
+# Hooks are opt-in: a plain --uninstall keeps them; remove them explicitly
+python3 scripts/install.py claude-code --scope project --project /path/to/your/repo --only hooks --uninstall
+
 # Cursor (project skills, .mdc rules, and agent guides)
 python3 scripts/install.py cursor --project /path/to/your/repo
 
 # Codex (skills and managed AGENTS.md block)
 python3 scripts/install.py codex --scope user
 ```
+
+#### How Tools Are Handled per Harness
+
+Agents and skills are written with Antigravity tool names (`read_file`, `invoke_subagent`, `send_message`, ...). Each exporter translates them for its harness (`HARNESS_TOOL_MAPS` in `scripts/install.py`):
+
+| Harness | Tool allowlist | Model tiers | Appended to each agent |
+| :--- | :--- | :--- | :--- |
+| Antigravity | Native (unchanged) | Native | — |
+| Claude Code | Translated (`invoke_subagent` → `Agent`, `ask_question` → `AskUserQuestion`, `run_command` → `Bash`, ...) | `pro` → `opus`, `flash`/`flash_lite` → `haiku`, `inherit` kept | "Harness Tool Mapping (Claude Code)" table |
+| Cursor | Not set (Cursor has no per-agent allowlist in the export) | Not set | "Harness Tool Mapping (Cursor)" table |
+| Codex | Not set (no agent files) | Not set | One mapping table inside the managed `AGENTS.md` block |
+
+Tools with no equivalent (for example `run_workflow`, or peer-to-peer `send_message` in Claude Code) are listed with how the flow is carried out instead.
 
 #### Manual Setup (Any Other AI Platform)
 
@@ -65,7 +85,23 @@ Because the skills follow the portable `agentskills.io` (`SKILL.md`) specificati
 4. **State & Tuning CLIs**: The helper scripts in `scripts/` (`state.py`, `tune.py`, `validate.py`, `evals.py`) only require Python 3 and work independently of the AI platform.
 
 > [!NOTE]
-> **Compatibility Notice:** This repository has been tested **only in Google Antigravity**. The built-in exporters and manual setup instructions for other AI platforms are provided for portability and may require minor platform-specific adjustments.
+> **Compatibility Notice:** End-to-end use has been in **Google Antigravity**. The **Claude Code** adaptation (installed roles, hooks, `CLAUDE.md`) is covered by unit tests but has had limited end-to-end use. The Cursor and Codex exporters and the manual setup instructions are provided for portability and may require minor platform-specific adjustments.
+
+### Working on This Repository with Claude Code
+
+Open the repository in Claude Code and it picks up:
+
+- [CLAUDE.md](CLAUDE.md) – how Claude Code follows the AI-DLC flow here (main session = `orchestrator`, tool mapping, gates, git rules, CI checks).
+- `.claude/agents/` – the 7 roles as Claude Code agent types. Generated from `agents/*.md`; `python3 scripts/tune.py apply` keeps them in sync and `scripts/validate.py` reports drift.
+- [.claude/settings.json](.claude/settings.json) – the `gate_guard` hook (SessionStart + PreToolUse on file edits), using `$CLAUDE_PROJECT_DIR`.
+
+Reinstall them with:
+
+```bash
+python3 scripts/install.py claude-code --scope project --project . --only agents --with-hooks
+```
+
+None of this changes the Antigravity plugin: `.claude/` and `CLAUDE.md` are excluded from the Antigravity copy install.
 
 ### 2. Install into Google Antigravity
 
@@ -167,7 +203,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 ### Operation & Collaboration Skills
 | Skill | Purpose |
 | :--- | :--- |
-| [git-pr-workflow](skills/git-pr-workflow/SKILL.md) | Safe branching, conventional commits, secret/diff self-audits, and evidence-backed PR summaries |
+| [git-pr-workflow](skills/git-pr-workflow/SKILL.md) | Branch strategy by depth (`<type>/<slug>` task branches, `unit/<id>-<slug>` unit branches, never on `main`), conventional commits, secret/diff self-audits, base syncing, evidence-backed PR summaries, and post-merge cleanup |
 | [technical-documentation](skills/technical-documentation/SKILL.md) | Keep READMEs, API docs, architecture diagrams, and runbooks truthful to verified code & commands |
 | [release-operations](skills/release-operations/SKILL.md) | Pre-release gate verification, migration/rollback safety, observability checks, and release checklists |
 | [incident-postmortem](skills/incident-postmortem/SKILL.md) | Mitigation-first incident triage, timeline reconstruction, blameless analysis, and Inception follow-ups |
@@ -176,7 +212,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 
 ## Manual Tuning (`scripts/tune.py`)
 
-Adjust gate strictness, subagent caps, models, bound skills, tools, or custom instructions from one CLI — changes sync directly to `agents/*.md` and [rules/gates.md](rules/gates.md):
+Adjust gate strictness, subagent caps, models, bound skills, tools, or custom instructions from one CLI — changes sync directly to `agents/*.md`, [rules/gates.md](rules/gates.md), and (when present) the Claude Code roles in `.claude/agents/`:
 
 ```bash
 # Inspect active governance mode, orchestration caps, and all agents
@@ -187,6 +223,9 @@ python3 scripts/tune.py set-mode strict
 
 # Tune orchestration limits for dynamic subagents
 python3 scripts/tune.py set-orchestration --max-depth 2 --max-parallel 3 --default-model flash
+
+# Allow (or forbid) orchestrator to author fast-track changes itself; verifier approval is still required
+python3 scripts/tune.py set-orchestration --fast-track-self-author true
 
 # Tune an individual agent (model, skills, instructions, tools)
 python3 scripts/tune.py tune-agent developer \
@@ -211,7 +250,8 @@ python3 scripts/tune.py reset
 1. **Pre-Defined & Dynamic Creation**: Agents with `can_spawn_subagents: true` (`orchestrator`, `architect`, `developer`) can both invoke pre-defined specialists (`invoke_subagent`) and create new task-specific subagents automatically (`define_subagent`) — assigning explicit `skills/<name>/SKILL.md` runbooks and least-privilege tool grants within `max_nesting_depth` and `max_parallel_subagents`.
 2. **Inter-Agent Handoff Envelope**: Peer prompts via `send_message` follow [handoff-protocol.md](skills/subagent-orchestration/references/handoff-protocol.md) (`READY` -> `NEEDS_REVIEW` -> `CHANGES_REQUESTED` <-> `APPROVED` / `BLOCKED`) and are persistently logged to `.aidlc/handoffs/` via `scripts/state.py record-handoff`.
 3. **Parallel Isolation**: Concurrent authors run in `workspace: "share"` with disjoint file ownership enforced at registration time (`state.py register-unit`), while `verifier` and `security` run read/test checks on `inherit`.
-4. **User-Invoked Swarm (`/swarm`)**: Shared Swarm boards are available when the user explicitly invokes `/swarm` on the main Antigravity session. Spawned plugin subagents (including `orchestrator`) do not receive the `swarm` tool and instead coordinate Construction via `invoke_subagent`, `define_subagent`, `send_message`, and `run_workflow`.
+4. **Fast-Track Exception**: With `orchestration.fast_track_conductor_may_author` enabled (default), `orchestrator` may author a `fast-track` change itself (≤ 2 files, no API/schema/security impact) instead of spawning `developer`. This works the same on Antigravity (Gemini) and Claude Code. The unit is still registered and still needs an independent `verifier` `APPROVED`.
+5. **User-Invoked Swarm (`/swarm`)**: Shared Swarm boards are available when the user explicitly invokes `/swarm` on the main Antigravity session. Spawned plugin subagents (including `orchestrator`) do not receive the `swarm` tool and instead coordinate Construction via `invoke_subagent`, `define_subagent`, `send_message`, and `run_workflow`.
 
 ---
 

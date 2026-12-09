@@ -1,6 +1,6 @@
 # CLAUDE.md — Working on `agent-skills` with Claude Code
 
-This repository is the **AI-DLC (AI-Driven Development Life Cycle)** plugin: 7 specialist agents (`agents/`), 16 portable skills (`skills/`), governance gates (`rules/`, `config/`), and stdlib-only Python CLIs (`scripts/`, `workflows/`). It was built and tested for **Google Antigravity**. This file adapts *how Claude Code works inside it*. It does **not** change the flow: the flow is defined by the files below, and they always win over this file.
+This repository is the **AI-DLC (AI-Driven Development Life Cycle)** plugin: 7 specialist agents (`agents/`), 16 portable skills (`skills/`), governance gates (`rules/`, `config/`), and stdlib-only Python CLIs (`scripts/`, `workflows/`). It was built for **Google Antigravity** and is adapted for Claude Code. This file says *how Claude Code works inside it*. It does **not** change the flow: the flow is defined by the files below, and they always win over this file.
 
 ## 0. Sources of truth (read before acting, never contradict)
 
@@ -9,11 +9,11 @@ This repository is the **AI-DLC (AI-Driven Development Life Cycle)** plugin: 7 s
 | Core operating principles | [rules/AGENTS.md](rules/AGENTS.md) |
 | Active gates, depth triage, subagent caps, context rotation | [rules/gates.md](rules/gates.md) (generated) |
 | Lifecycle runbook (Triage → Inception → Construction → Operation, rollback) | [skills/workflow/SKILL.md](skills/workflow/SKILL.md), [phases-and-gates.md](skills/workflow/references/phases-and-gates.md) |
-| Role boundaries | `agents/<role>.md` |
+| Role boundaries | `agents/<role>.md` (installed for Claude Code as `.claude/agents/<role>.md`) |
 | Handoff Envelope + status transitions | [handoff-protocol.md](skills/subagent-orchestration/references/handoff-protocol.md) |
 | All tunables | [config/config.json](config/config.json) (schema: `config/config.schema.json`, factory: `config/defaults.json`) |
 
-Active profile today: mode `balanced`, depth `auto`, protocol `hybrid`, max parallel subagents `4`, max review rounds `3`, verifier required for code, security required for sensitive changes, traceability required, interactive sign-off required. Re-check with `python3 scripts/tune.py show` — do not trust this line if config changed.
+Active profile today: mode `balanced`, depth `auto`, protocol `hybrid`, max parallel subagents `4`, max review rounds `3`, verifier required for code, security required for sensitive changes, traceability required, interactive sign-off required, fast-track conductor authoring enabled. Re-check with `python3 scripts/tune.py show` — do not trust this line if config changed.
 
 **Do not change the flow.** No edits to gate policy, modes, agent roles, skill procedures, or `state.py` enforcement unless the user explicitly asks for that specific change.
 
@@ -22,42 +22,46 @@ Active profile today: mode `balanced`, depth `auto`, protocol `hybrid`, max para
 I follow [agents/orchestrator.md](agents/orchestrator.md):
 
 - **Conductor only.** I write files only inside `.aidlc/` (state, handoffs, rollbacks, persisted reports) and `config/config.json` *via* `scripts/tune.py`. Production code, tests, skills, docs and agent prose are authored by the role that owns them (developer / architect / operator), spawned as subagents.
-- **Triage first**, every task, against [rules/gates.md](rules/gates.md): `fast-track` (≤ 2 files, no API/schema/security impact), `standard`, or `deep`. Never force Inception ceremony on a 1-file fix; never skip design/security on risky changes.
+- **Fast-track exception** (`orchestration.fast_track_conductor_may_author: true`): for a run triaged `fast-track` (≤ 2 files, no API/schema/security impact) I may author the change myself on a task branch — test first for code, unit registered with `--owner orchestrator` — but a fresh `verifier` must still return `APPROVED`. I never approve my own work. If it outgrows fast-track, I re-triage to `standard` and delegate to `developer`.
+- **Triage first**, every task, against [rules/gates.md](rules/gates.md): `fast-track`, `standard`, or `deep`. Never force Inception ceremony on a 1-file fix; never skip design/security on risky changes.
 - **Own `.aidlc/state.json`** via `scripts/state.py` (`init`, `triage`, `status`, `register-unit`, `update-unit`, `record-handoff`, `trace`, `advance`, `rollback`, `ack-rollback`, `audit`).
 - For work **on this repo itself**, the project is the repo root: `--project .` (root `/.aidlc/` is gitignored; `skills/*/evals/fixtures/**/.aidlc/` are tracked fixtures — never touch them as runtime state).
+- If the user explicitly says their request is the approved spec, I may skip the `.aidlc/` run for that request, but I still use a task branch, an independent `verifier` review, and the CI checks in §8.
 
 Only answer directly (no lifecycle) for pure questions, reads, and explanations that change no files.
 
 ## 2. Antigravity → Claude Code mapping
 
-The flow names Antigravity tools. In Claude Code I use these equivalents; the *rule attached to the tool still applies*.
+The flow names Antigravity tools. In Claude Code I use these equivalents; the *rule attached to the tool still applies*. Each installed role in `.claude/agents/` ends with the same table for its own tools (generated from `HARNESS_TOOL_MAPS` in `scripts/install.py`).
 
 | Flow says | In Claude Code | Notes |
 | :--- | :--- | :--- |
-| `invoke_subagent` / `define_subagent` | `Agent` tool | Pre-defined role → see §3 prompt contract. Dynamic role → same, with a bespoke role prompt from [dynamic-subagent-templates.md](skills/subagent-orchestration/references/dynamic-subagent-templates.md). |
-| `send_message` (peer loop) | `SendMessage` to the existing agent, relayed by me | Subagents cannot message each other directly; I relay Handoff Envelopes (`NEEDS_REVIEW` ↔ `CHANGES_REQUESTED`) and count rounds. |
-| `ask_question` | `AskUserQuestion` | Used at every human gate and every rollback. |
+| `invoke_subagent` | `Agent` with `subagent_type: "<role>"` | Roles are installed in `.claude/agents/` (§3). |
+| `define_subagent` | `Agent` (general-purpose) with a bespoke role prompt | From [dynamic-subagent-templates.md](skills/subagent-orchestration/references/dynamic-subagent-templates.md). |
+| `send_message` (peer loop) | Subagent's final response, relayed by me with `SendMessage` | Subagents cannot message each other; I relay Handoff Envelopes (`NEEDS_REVIEW` ↔ `CHANGES_REQUESTED`) and count rounds. |
+| `ask_question` | `AskUserQuestion` | Every human gate and every rollback. |
 | `run_command` / `manage_task` | `Bash` | |
 | `read_file` / `edit_file` / `write_file` | `Read`+`Grep`/`Glob` / `Edit` / `Write` | |
-| `search_web` | `WebSearch` / web-fetch agent | |
-| `run_workflow` (`workflows/pipeline.py`) | **Not available** | Run the same phases manually with `Agent` calls (parallel only for disjoint units). |
-| `/swarm` board | **Not available** | Use parallel `Agent` calls, ≤ `max_parallel_subagents`. |
+| `search_web` | `WebSearch` | |
+| `run_workflow` (`workflows/pipeline.py`) | **Not available** | Run the same phases with `Agent` calls (parallel only for disjoint units). |
+| `/swarm` board | **Not available** | Parallel `Agent` calls, ≤ `max_parallel_subagents`. |
 | `manage_subagents` | `TaskStop` for stalled background agents | |
-| `gate_guard` hook (`hooks.json`) | **Not active** (Antigravity hook format, disabled) | I enforce its rules myself: in `strict` + `inception`, ask before editing outside `.aidlc/`; rotate context per §6. |
-| Model tiers `flash` / `pro` / `inherit` | `haiku` / `opus` / omit | Only pass `model` when config says non-`inherit`. |
+| `gate_guard` hook | **Active** via [.claude/settings.json](.claude/settings.json) (SessionStart + PreToolUse on `Edit\|Write\|MultiEdit\|NotebookEdit`) | Same script as Antigravity's `hooks.json`; it injects `.aidlc` state and asks before out-of-phase edits. Context rotation is not hooked in Claude Code (§6). `Bash` writes are not intercepted — I respect the phase rules there myself. |
+| Model tiers `flash_lite` / `flash` / `pro` / `inherit` | `haiku` / `haiku` / `opus` / inherit | Set in the installed role files. |
 
-## 3. Spawning a role (subagent prompt contract)
+## 3. Spawning a role
 
-The AI-DLC agents are **not installed** as Claude Code agent types here, so I spawn them with the `Agent` tool (general-purpose) and this prompt skeleton (per [subagent-orchestration](skills/subagent-orchestration/SKILL.md) §2):
+The seven roles are installed as Claude Code agent types in `.claude/agents/` — **generated files**: never hand-edit them. They are regenerated by `python3 scripts/tune.py apply` (and by any `tune.py` command), and checked for drift by `validate.py`. To reinstall from scratch:
+
+```bash
+python3 scripts/install.py claude-code --scope project --project . --only agents --with-hooks
+```
+
+Prompt contract for every spawn (per [subagent-orchestration](skills/subagent-orchestration/SKILL.md) §2):
 
 ```text
-You are the AI-DLC `<role>` agent. First read agents/<role>.md and follow it exactly
-(including its tuning block), then read these skills before acting:
-  skills/<skill>/SKILL.md, ...
-Tool boundary: <read-only: do NOT edit/write files or mutate git — verifier, security, researcher> |
-               <may edit ONLY: <owned files> — developer/architect/operator>
 Scope: unit <ID> (<BR/FR/NFR IDs>), files owned: <list>; files NOT to touch: <list>.
-Project state: .aidlc/ (run `python3 scripts/state.py status --project <dir>`).
+Read first: skills/<skill>/SKILL.md, ...   Project state: .aidlc/ (state.py status --project <dir>).
 Done when: <exact completion condition>.
 Return a Handoff Envelope (skills/subagent-orchestration/references/handoff-protocol.md),
 ≤ 1,500 tokens, context pointers only (paths, SHAs, commands + counts), no raw logs.
@@ -65,9 +69,9 @@ Return a Handoff Envelope (skills/subagent-orchestration/references/handoff-prot
 
 Rules I keep:
 - **Fresh subagent per unit and per review round** (`fresh_subagent_per_unit: true`); never reuse a developer across `U1 → U2`.
-- **Read-only roles stay read-only.** general-purpose has write tools, so the boundary lives in the prompt; I check `git status` after every read-only agent returns and treat any mutation as a `CRITICAL` finding.
-- **Parallel authors** only on disjoint files already accepted by `state.py register-unit`; use `isolation: "worktree"` for parallel developers so each works on its own `unit/<id>-<slug>` branch.
-- **Nesting**: Claude Code subagents generally cannot spawn subagents. A developer that needs a helper returns `READY`/`BLOCKED` to me and I spawn it (counts toward caps).
+- **Read-only roles stay read-only.** `researcher` has no write/shell tools at all; `verifier` and `security` have `Bash`, so I check `git status` after they return and treat any mutation as a `CRITICAL` finding.
+- **Parallel authors** only on disjoint files already accepted by `state.py register-unit`, each with `isolation: "worktree"` on its own `unit/<id>-<slug>` branch.
+- **Nesting**: subagents cannot spawn subagents in Claude Code. A developer that needs a helper returns `READY`/`BLOCKED` to me and I spawn it (counts toward caps).
 - **Persist** every significant envelope with `state.py record-handoff`, and the verifier's report to `.aidlc/construction/verification-report.md` (template: `skills/workflow/assets/verification-report-template.md`).
 
 ### Skill-name collisions — always use the repo's runbooks
@@ -85,23 +89,24 @@ Claude Code ships its own `/code-review`, `/security-review`, `/simplify`. In th
 - `--approved-by verifier` only with an independent verifier `APPROVED` envelope (+ security `APPROVED` when sensitive) and the persisted verification report; all units `approved`; `state.py trace --write --strict` clean.
 - **Rollback safeguard** (review rounds > 3, `CRITICAL` contradiction, integration conflict, `BLOCKED` operation): run `state.py rollback ...`, stop in **every** mode, show the user all changed files/diffs and `.aidlc/rollbacks/<id>.md`, ask with `AskUserQuestion`, unlock only with `ack-rollback --approved-by human`.
 
-## 5. Git rules (from [git-pr-workflow](skills/git-pr-workflow/SKILL.md))
+## 5. Git rules ([git-pr-workflow](skills/git-pr-workflow/SKILL.md))
 
-- Branches: `feat|fix|refactor|docs/<slug>` for the task, `unit/<id>-<slug>` per unit, branched from the updated task branch. Don't work directly on `main` for flow-driven work.
-- Conventional commits, matching history: `<type>(<scope>): <imperative summary>` — `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `ci`. One atomic commit per unit.
+- Never commit to `main`. Branch by depth: fast-track → one `<type>/<slug>` task branch; standard/deep → task branch + `unit/<id>-<slug>` per unit, cut after prior units are integrated.
+- Conventional Commits, matching history: `<type>(<scope>): <imperative summary>`. Generated files go in the same commit as the config change that produced them.
 - Before staging: `git status` + `git diff`, scan for secrets / absolute user paths / stray `.aidlc/` runtime files.
-- I commit only when the user asks. Never `git push`, `git tag`, `reset --hard`, `push --force`, `clean -fd` without explicit authorization. Reverts are non-destructive (`git revert --no-edit` via `state.py rollback --git-revert`).
-- Integration: record the task-branch SHA before merging each unit, verify the developer's **Alignment Line** (`<branch> (<sha>) | <unit-id> | <BR/FR IDs> | <summary> | <alignment>`) against `.aidlc/inception/` and file ownership.
+- I commit only when the user asks. Never `git push`, `git tag`, `reset --hard`, `push --force`, `clean -fd`, `branch -D` without explicit authorization. Reverts are non-destructive (`git revert --no-edit` via `state.py rollback --git-revert`).
+- Integration: record the task-branch SHA before merging each unit, verify the developer's **Alignment Line** against `.aidlc/inception/` and file ownership.
 
 ## 6. Context rotation (Claude Code form)
 
-At ~50% context or ≥ 25 tool steps in one subagent: stop, write a ≤ 1,500-token Context-Pointer Handoff (`state.py record-handoff`), spawn a fresh agent from it. On the main thread, keep heavy reading/implementation in subagents and suggest `/compact` to the user when the conversation grows long.
+At ~50% context or ≥ 25 tool steps in one subagent: stop, write a ≤ 1,500-token Context-Pointer Handoff (`state.py record-handoff`), spawn a fresh agent from it. On the main thread, keep heavy reading/implementation in subagents and suggest `/compact` to the user when the conversation grows long. (Antigravity enforces this with the `PreInvocation` hook; Claude Code has no equivalent event, so this is on me.)
 
 ## 7. Repo conventions when changing this repo
 
-- **Generated content — never hand-edit**: `rules/gates.md` and the `<!-- AIDLC:TUNING:START/END -->` blocks + frontmatter in `agents/*.md`. Change `config/config.json` through `python3 scripts/tune.py ...`, then `apply`. Hand-written prose outside the markers is preserved.
+- **Generated content — never hand-edit**: `rules/gates.md`, the `<!-- AIDLC:TUNING:START/END -->` blocks + frontmatter in `agents/*.md`, and `.claude/agents/*.md`. Change `config/config.json` through `python3 scripts/tune.py ...`, then `apply`. Hand-written prose outside the markers is preserved.
+- **Harness isolation**: Claude-only files (`.claude/`, `CLAUDE.md`) are excluded from the Antigravity plugin copy; `.claude/settings.local.json`, `.claude/skills/`, `.claude/rules/` are gitignored. Changes for one harness must not alter another's output.
 - **Skills**: `skills/<name>/SKILL.md`, one level deep, `name` = directory, kebab-case ≤ 64 chars, `description` ≤ 1024 chars (what + when). Bulk goes to `references/` / `assets/`. Every skill needs `evals/evals.json` (+ fixtures under `evals/fixtures/`). Follow [skill-authoring](skills/skill-authoring/SKILL.md).
-- **Python**: stdlib only, Python 3.12 (CI). Tests are `unittest` in `tests/` (one file per agent + `test_repo.py`, `test_governance_hardening.py`).
+- **Python**: stdlib only, Python 3.12 (CI). Tests are `unittest` in `tests/` (one file per agent + `test_repo.py`, `test_governance_hardening.py`, `test_harness_adapters.py`).
 - `README.md` / `docs/` must stay truthful to verified commands ([technical-documentation](skills/technical-documentation/SKILL.md)).
 
 ## 8. Verification (CI parity — run all after the last edit, report exact counts)
@@ -113,4 +118,4 @@ python3 scripts/tune.py apply --check
 python3 -m unittest discover -s tests -v
 ```
 
-Baseline on 2026-12-09: 16 skills / 7 agents, 0 errors; 118 eval cases, 0 errors; config in sync; 304 tests OK. Never claim "passing" without running these after the final change.
+Baseline on 2026-12-09: 16 skills / 7 agents, 0 errors; 120 eval cases, 0 errors; config in sync; 325 tests OK. Never claim "passing" without running these after the final change.

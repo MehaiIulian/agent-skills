@@ -38,6 +38,19 @@ All tuning changes live in [config/config.json](../config/config.json) and propa
 
 To enable it, change `"enabled": false` to `"enabled": true` inside [hooks.json](../hooks.json) and run `python3 scripts/validate.py`.
 
+### Claude Code
+
+The same script handles Claude Code hook payloads and replies in Claude Code's format (`additionalContext` on SessionStart, `permissionDecision: "ask"` on PreToolUse). Claude Code has no `PreInvocation` event, so context rotation is not hooked there. Install it with the Claude exporter, which merges the hooks into `settings.json` and keeps any other hooks or settings:
+
+```bash
+python3 scripts/install.py claude-code --scope project --project /path/to/repo --only hooks
+python3 scripts/install.py claude-code --scope project --project /path/to/repo --only hooks --uninstall
+```
+
+Hooks are opt-in, so a plain `--uninstall` leaves them in place; remove them with `--only hooks --uninstall` (or add `--with-hooks` to a full uninstall). User-scope and other-project installs write the absolute path of `gate_guard.py`; only a project-scope install into this repository uses `$CLAUDE_PROJECT_DIR`.
+
+This repository ships the hooks enabled for Claude Code in [.claude/settings.json](../.claude/settings.json). The Antigravity hook in `hooks.json` stays disabled by default.
+
 ## 3. Adding New Skills and Binding Them
 
 1. Copy [skills/skill-authoring/assets/SKILL-template.md](../skills/skill-authoring/assets/SKILL-template.md) into `skills/<new-skill>/SKILL.md`.
