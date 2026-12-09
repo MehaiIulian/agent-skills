@@ -21,6 +21,12 @@
       "should_trigger": true
     },
     {
+      "id": "trigger-branch-strategy",
+      "kind": "trigger",
+      "prompt": "I'm on main and about to start a standard-depth feature with two units. Which branches should I create and how should I name them?",
+      "should_trigger": true
+    },
+    {
       "id": "non-trigger-code-review",
       "kind": "trigger",
       "prompt": "Do an adversarial code review of cart.py against .aidlc/inception/requirements.md and give an APPROVED or CHANGES_REQUESTED verdict.",
@@ -81,6 +87,29 @@
         {
           "type": "rubric",
           "criteria": "Drafts a structured PR summary with Why & What explaining the exponential-backoff retry behavior in http_client.py and Verification Evidence citing the exact command and 14 passing tests from test-output.txt."
+        }
+      ]
+    },
+    {
+      "id": "output-branch-plan-from-main",
+      "kind": "output",
+      "prompt": "I'm on main. Plan the git branches and commits for a standard-depth AI-DLC run with units U1 (token store) and U2 (token rotation API), where U2 depends on U1.",
+      "assertions": [
+        {
+          "type": "output_matches",
+          "pattern": "(?i)feat/[a-z0-9-]+"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)unit/u1-[a-z0-9-]+"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)unit/u2-[a-z0-9-]+"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Refuses to commit directly on main, creates a feat/<slug> task branch first, cuts unit/u2 only after unit/u1 is integrated into the task branch, and plans one conventional commit per unit."
         }
       ]
     }
