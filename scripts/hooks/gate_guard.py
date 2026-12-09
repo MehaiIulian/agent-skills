@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-"""Optional Antigravity lifecycle hook guarding phases, injecting state, and enforcing 50% context rotation."""
+"""Optional AI-DLC lifecycle hook guarding phases, injecting state, and enforcing 50% context rotation.
+
+Works with two harnesses, detected from the payload shape:
+
+* **Antigravity** (`hooks.json`): camelCase payload (`hookEventName`, `toolCall.args`,
+  `workspacePaths`, `initialNumSteps`, `transcriptPath`). Replies with `injectSteps` /
+  `{"decision": "ask"}`. Events: SessionStart, PreInvocation, PreToolUse.
+* **Claude Code** (`.claude/settings.json`): snake_case payload (`hook_event_name`,
+  `tool_name`, `tool_input`, `cwd`). Replies with `hookSpecificOutput`
+  (`additionalContext` / `permissionDecision: "ask"`). Events: SessionStart, PreToolUse.
+  Context rotation is left to Claude Code's own context management (no PreInvocation event).
+"""
 
 from __future__ import annotations
 
@@ -60,12 +71,13 @@ def _extract_target_path(payload: dict[str, Any]) -> str:
     if isinstance(tool_call, dict):
         sources.append(tool_call.get("args"))
     sources.append(payload.get("toolInput"))
+    sources.append(payload.get("tool_input"))
     sources.append(payload.get("args"))
 
     for src in sources:
         if not isinstance(src, dict):
             continue
-        for key in ("Path", "path", "TargetFile", "targetFile", "file_path"):
+        for key in ("Path", "path", "TargetFile", "targetFile", "file_path", "notebook_path"):
             val = src.get(key)
             if isinstance(val, str) and val.strip():
                 return val.strip()
@@ -118,6 +130,19 @@ def _is_operation_doc_path(target_path: str, project_root: Path | None) -> bool:
     if name.startswith(("readme", "changelog", "license", "release")):
         return True
     return False
+
+
+def detect_harness(payload: dict[str, Any]) -> str:
+    """Return 'claude-code' for Claude Code hook payloads, else 'antigravity'."""
+    if "hook_event_name" in payload or "tool_input" in payload or "tool_name" in payload:
+        return "claude-code"
+    return "antigravity"
+
+
+HARNESS_TERMS: dict[str, dict[str, str]] = {
+    "antigravity": {"ask": "ask_question"},
+    "claude-code": {"ask": "AskUserQuestion"},
+}
 
 
 def _inception_requires_approval(mode: str) -> bool:
@@ -175,7 +200,47 @@ def _check_context_rotation(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def handle_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    event = payload.get("hookEventName", "")
+    """Evaluate a hook payload and reply in the calling harness's output format."""
+    harness = detect_harness(payload)
+    event = payload.get("hookEventName") or payload.get("hook_event_name") or ""
+    result = _evaluate(payload, event, HARNESS_TERMS[harness])
+    if harness == "claude-code":
+        return _to_claude_output(event, result)
+    return result
+
+
+def _to_claude_output(event: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Translate the Antigravity-shaped decision into Claude Code hook JSON."""
+    if not result:
+        return {}
+    if result.get("decision") == "ask":
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": event or "PreToolUse",
+                "permissionDecision": "ask",
+                "permissionDecisionReason": result.get("reason", ""),
+            }
+        }
+    texts: list[str] = []
+    for step in result.get("injectSteps", []):
+        if not isinstance(step, dict):
+            continue
+        if isinstance(step.get("userMessage"), str):
+            texts.append(step["userMessage"])
+        sys_msg = step.get("systemMessage")
+        if isinstance(sys_msg, dict) and isinstance(sys_msg.get("systemMessage"), str):
+            texts.append(sys_msg["systemMessage"])
+    if texts:
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": event or "SessionStart",
+                "additionalContext": "\n".join(texts),
+            }
+        }
+    return {}
+
+
+def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dict[str, Any]:
 
     if event == "PreInvocation":
         return _check_context_rotation(payload)
@@ -209,7 +274,7 @@ def handle_payload(payload: dict[str, Any]) -> dict[str, Any]:
                 f" [ROLLBACK REVIEW REQUIRED: {pending_rb.get('id', 'rollback')}] "
                 f"({pending_rb.get('from_phase')} -> {pending_rb.get('to_phase')}: "
                 f"{pending_rb.get('reason', '')}). Notify user, present "
-                f"{pending_rb.get('artifact', '.aidlc/rollbacks/')}, call ask_question, "
+                f"{pending_rb.get('artifact', '.aidlc/rollbacks/')}, call {terms['ask']}, "
                 f"and run scripts/state.py signoff --gate rollback_review + ack-rollback --approved-by human."
             )
         if project_root is not None and state.get("audit_head"):
@@ -238,7 +303,7 @@ def handle_payload(payload: dict[str, Any]) -> dict[str, Any]:
                     "reason": (
                         f"AI-DLC Rollback Safeguard ({pending_rb.get('id', 'rollback')}): "
                         f"changes were rolled back ({pending_rb.get('from_phase')} -> {pending_rb.get('to_phase')}: "
-                        f"{pending_rb.get('reason', '')}). Notify the user, review all changes via ask_question, "
+                        f"{pending_rb.get('reason', '')}). Notify the user, review all changes via {terms['ask']}, "
                         "and run 'scripts/state.py ack-rollback --approved-by human' before modifying files outside .aidlc/."
                     ),
                 }
