@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -388,24 +389,37 @@ def claude_hook_command(
     return f"{command} --user-scope" if scope == "user" else command
 
 
-def _load_claude_settings(path: Path) -> dict[str, Any] | None:
-    """Parse `settings.json`; None if absent. Raises ValueError if unusable (nothing is written)."""
+def _load_claude_settings(
+    path: Path, purpose: str = "installing hooks", check_permissions: bool = False
+) -> dict[str, Any] | None:
+    """Parse `settings.json`; None if absent. Raises ValueError if unusable (nothing is written).
+
+    `check_permissions` also validates `permissions` (object) and `permissions.deny` (list),
+    which the project deny rules merge into.
+    """
     if not path.is_file():
         return None
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        raise ValueError(f"{path} is not valid JSON ({exc}); fix it before installing hooks.")
+        raise ValueError(f"{path} is not valid JSON ({exc}); fix it before {purpose}.")
     if not isinstance(loaded, dict):
-        raise ValueError(f"{path} must contain a JSON object; fix it before installing hooks.")
+        raise ValueError(f"{path} must contain a JSON object; fix it before {purpose}.")
     hooks = loaded.get("hooks")
     if hooks is not None and not isinstance(hooks, dict):
-        raise ValueError(f"{path}: 'hooks' must be an object; fix it before installing hooks.")
+        raise ValueError(f"{path}: 'hooks' must be an object; fix it before {purpose}.")
     for event, groups in (hooks or {}).items():
         if groups is not None and not isinstance(groups, list):
             raise ValueError(
-                f"{path}: 'hooks.{event}' must be a list; fix it before installing hooks."
+                f"{path}: 'hooks.{event}' must be a list; fix it before {purpose}."
             )
+    if check_permissions:
+        perms = loaded.get("permissions")
+        if perms is not None and not isinstance(perms, dict):
+            raise ValueError(f"{path}: 'permissions' must be an object; fix it before {purpose}.")
+        deny = (perms or {}).get("deny")
+        if deny is not None and not isinstance(deny, list):
+            raise ValueError(f"{path}: 'permissions.deny' must be a list; fix it before {purpose}.")
     return loaded
 
 
@@ -427,6 +441,540 @@ def _write_claude_settings(path: Path, command: str | None, dry_run: bool) -> st
     return f"{'installed' if command else 'removed'} gate_guard hooks: {path}"
 
 
+# ---------------------------------------------------------------------------
+# Project-aware Claude Code install (per-project tuning, `--skills`, deny rules)
+# ---------------------------------------------------------------------------
+# Only project-scope claude-code installs with a project dir read `<project>/.aidlc/tuning.json`.
+# Without tuning, `--skills` or a manifest from an earlier tuned install, the plain install
+# path below runs unchanged (BR-1).
+MANIFEST_FILE = "aidlc-managed.json"
+MANIFEST_VERSION = 1
+SKILLS_SOURCES = ("cli", "tuning", "all")
+SETTINGS_PURPOSE = "installing AI-DLC project settings"
+SYNCED_HEADING = "## Active Tuning Profile (Synced from `config/config.json`)"
+TUNED_HEADING = (
+    "## Active Tuning Profile (Synced from `config/config.json` + `<project>/.aidlc/tuning.json`)"
+)
+_DENY_COMPONENT = {"Agent(": "agents", "Skill(": "skills"}
+SELF_INSTALL_NOTE = (
+    "note: project tuning is not applied to the AI-DLC home itself; tune it with tune.py (global)"
+)
+COMPONENT_DIRS = ("skills", "agents", "rules")
+
+
+def _deny_component(entry: str) -> str | None:
+    for prefix, comp in _DENY_COMPONENT.items():
+        if entry.startswith(prefix):
+            return comp
+    return None
+
+
+def _is_str_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _load_manifest(base: Path) -> dict[str, Any] | None:
+    """Read `<base>/aidlc-managed.json`; None if absent. ValueError if malformed (nothing written)."""
+    path = base / MANIFEST_FILE
+    if not _present(path):
+        return None
+    if not path.is_file():
+        raise ValueError(f"{path} is not a regular file; fix or delete it before installing.")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{path} could not be read ({exc}); fix or delete it before installing.")
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path} is not valid JSON ({exc}); fix or delete it before installing.")
+    problems: list[str] = []
+    if not isinstance(data, dict):
+        problems.append("must contain a JSON object")
+    else:
+        for key in ("components", "skills", "agents", "deny"):
+            if key in data and not _is_str_list(data[key]):
+                problems.append(f"'{key}' must be a list of strings")
+        components = data.get("components") if _is_str_list(data.get("components")) else []
+        unknown = set(components) - set(INSTALL_COMPONENTS)
+        if unknown:
+            problems.append(f"unknown component(s): {', '.join(sorted(unknown))}")
+        if data.get("skills_source", "all") not in SKILLS_SOURCES:
+            problems.append(f"'skills_source' must be one of: {', '.join(SKILLS_SOURCES)}")
+        if data.get("method", "copy") not in ("copy", "symlink"):
+            problems.append("'method' must be copy or symlink")
+    if problems:
+        raise ValueError(f"{path}: {'; '.join(problems)}; fix or delete it before installing.")
+    return data
+
+
+def merge_claude_deny(
+    settings: dict[str, Any], remove: list[str], desired: list[str]
+) -> tuple[dict[str, Any], list[str]]:
+    """Return (settings with managed deny entries replaced, entries actually added).
+
+    Removes one occurrence of each previously managed entry in `remove`, then appends each
+    `desired` entry not already present (a matching user-written entry stays the user's and
+    is not reported as added). Other keys and user entries are untouched; `permissions` /
+    `permissions.deny` are dropped only when this call emptied them.
+    """
+    out = dict(settings)
+    had_perms = isinstance(out.get("permissions"), dict)
+    perms = dict(out["permissions"]) if had_perms else {}
+    original = perms.get("deny")
+    deny = list(original or [])
+    for entry in remove:
+        if entry in deny:
+            deny.remove(entry)
+    added = [entry for entry in desired if entry not in deny]
+    deny.extend(added)
+    if deny:
+        perms["deny"] = deny
+    elif original:
+        perms.pop("deny", None)
+    if perms:
+        out["permissions"] = perms
+    elif had_perms and settings["permissions"]:
+        out.pop("permissions", None)
+    return out, added
+
+
+def _render_project_tuning_section(tuning: dict[str, Any]) -> str:
+    """`## Project Tuning` section appended to the project rule when tuning is present."""
+    from _tuning import describe_tuning, overridden_fields
+
+    lines = [
+        "## Project Tuning",
+        "",
+        f"{describe_tuning(tuning)}.",
+        "",
+        "Source: `<project>/.aidlc/tuning.json`. These overrides replace the global settings above "
+        "for this project only; locked verification settings stay global.",
+        "",
+        "Overridden fields:",
+        "",
+    ]
+    fields = overridden_fields(tuning)
+    for section in sorted(fields):
+        names = ", ".join(f"`{name}`" for name in sorted(fields[section]))
+        lines.append(f"- `{section}`: {names}" if names else f"- `{section}`: _(empty)_")
+    if not fields:
+        lines.append("- _(none)_")
+    return "\n".join(lines) + "\n"
+
+
+def _within(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def _present(path: Path) -> bool:
+    """Anything (even a broken symlink) at `path`; ValueError (TuningError) if it cannot be checked."""
+    from _tuning import path_present
+
+    return path_present(path)
+
+
+def _guard(path: Path, base: Path, follow: bool) -> None:
+    """NFR-2: raise ValueError unless `path` stays inside the resolved `base`.
+
+    `follow=True` (file writes) resolves `path` itself, so a symlinked file pointing outside is
+    refused; `follow=False` (directory installs and removals, which unlink a symlink instead of
+    following it) only resolves the parent.
+    """
+    target = path if follow else path.parent
+    if not _within(target, base):
+        raise ValueError(
+            f"refusing to write or remove {path}: {target} is a symlink (or path) outside {base}."
+        )
+
+
+def _check_project_base(project: Path, base: Path) -> None:
+    """No `--target-dir`: `<project>/.claude` must be a real directory inside the project."""
+    if base.is_symlink() or not _within(base, project.resolve()):
+        raise ValueError(
+            f"refusing to install into {base}: it is a symlink or resolves outside {project}. "
+            "Use a real .claude directory (or an explicit --target-dir)."
+        )
+
+
+def _check_component_dirs(base: Path) -> None:
+    """`<base>/skills|agents|rules` must not be symlinks resolving outside the resolved `base`."""
+    for name in COMPONENT_DIRS:
+        path = base / name
+        if path.is_symlink() and not _within(path, base):
+            raise ValueError(f"refusing to install: {path} is a symlink outside {base}.")
+
+
+def _trusted_deny(repo_root: Path) -> set[str]:
+    """Manifest deny entries we may remove: exactly `Agent(<repo agent>)` / `Skill(<repo skill>)`."""
+    agents = {p.stem for p in (repo_root / "agents").glob("*.md")}
+    return {f"Agent({a})" for a in agents} | {f"Skill({p.name})" for p in _iter_skills(repo_root)}
+
+
+def _copy_ignore(src: Path) -> Any:
+    """The ignore filter `_install_dir_entry` uses when it copies `src`."""
+    if (src / "plugin.json").is_file():
+        return shutil.ignore_patterns(*PLUGIN_IGNORED_ENTRIES, "*.pyc")
+    return shutil.ignore_patterns("__pycache__", "*.pyc")
+
+
+def _tree_hashes(root: Path, ignore: Any) -> dict[str, str]:
+    """Relative path -> sha256 of every file under `root` (not following directory symlinks)."""
+    out: dict[str, str] = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        ignored = ignore(dirpath, dirnames + filenames)
+        dirnames[:] = sorted(d for d in dirnames if d not in ignored)
+        for name in filenames:
+            if name in ignored:
+                continue
+            path = Path(dirpath) / name
+            out[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return out
+
+
+def _skill_drift(src: Path, dst: Path, method: str) -> str | None:
+    """Why the installed skill `dst` differs from what installing `src` would produce, or None."""
+    if not _present(dst):
+        return "missing"
+    if method == "symlink":
+        if not dst.is_symlink():
+            return "not a symlink"
+        return None if dst.resolve() == src.resolve() else "wrong symlink target"
+    if dst.is_symlink() or not dst.is_dir():
+        return "not a copied directory"
+    ignore = _copy_ignore(src)
+    return None if _tree_hashes(dst, ignore) == _tree_hashes(src, ignore) else "changed"
+
+
+class _ProjectPlan:
+    """Everything a project-aware install will write or remove, computed before any write."""
+
+    def __init__(self, base: Path, project: Path, comps: frozenset[str], method: str) -> None:
+        self.base = base
+        self.project = project
+        self.comps = comps
+        self.method = method
+        self.skill_dirs: list[Path] = []  # repo skill dirs to install
+        self.files: dict[Path, str] = {}  # agents + rule
+        self.prune: list[Path] = []
+        self.settings_path = base / "settings.json"
+        self.settings_old: dict[str, Any] | None = None
+        self.settings_new: dict[str, Any] | None = None  # None = settings.json untouched
+        self.manifest: dict[str, Any] = {}
+        self.manifest_old: dict[str, Any] | None = None
+
+    def rel(self, path: Path) -> str:
+        try:
+            return str(path.relative_to(self.project))
+        except ValueError:
+            return str(path)
+
+
+def _plan_project_install(
+    repo_root: Path,
+    project: Path,
+    base: Path,
+    comps: frozenset[str],
+    method: str,
+    skills: list[str] | None,
+    home: Path | None,
+    hook_command: str | None,
+    check_project_base: bool = True,
+) -> _ProjectPlan:
+    """Validate everything and compute the project install; raises ValueError, writes nothing.
+
+    `check_project_base` (no `--target-dir`) refuses a `<project>/.claude` that is a symlink or
+    resolves outside the project. Every write/removal destination must stay inside `base`.
+    """
+    from _tuning import effective_skills, load_effective  # TuningError is a ValueError
+    from tune import render_agent_document, render_gates_rule
+
+    if check_project_base:
+        _check_project_base(project, base)
+    base, project = base.resolve(), project.resolve()
+    _check_component_dirs(base)
+    plan = _ProjectPlan(base, project, comps, method)
+    repo_skills = {p.name: p for p in _iter_skills(repo_root)}
+    repo_agent_names = {p.stem for p in (repo_root / "agents").glob("*.md")}
+
+    if skills is not None:
+        unknown = sorted(set(skills) - set(repo_skills))
+        if unknown:
+            raise ValueError(f"unknown --skills skill(s): {', '.join(unknown)}.")
+        if "skills" not in comps:
+            raise ValueError("--skills needs the 'skills' component (see --only).")
+
+    cfg = json.loads((repo_root / "config" / "config.json").read_text(encoding="utf-8"))
+    cfg_eff, tuning = load_effective(project, cfg, repo_root)
+    plan.manifest_old = _load_manifest(base)
+    old = plan.manifest_old or {}
+
+    if skills is not None:
+        selected, source = sorted(set(skills)), "cli"
+    elif "skills" not in comps and old:
+        selected, source = list(old.get("skills") or []), old.get("skills_source", "all")
+    else:
+        selected = effective_skills(tuning, set(repo_skills))
+        source = "tuning" if tuning is not None and isinstance(tuning.get("skills"), list) else "all"
+
+    enabled: list[str] = []
+    disabled: list[str] = []
+    missing: list[str] = []
+    for name, spec in cfg_eff["agents"].items():
+        agent_file = repo_root / "agents" / f"{name}.md"
+        existing = agent_file.read_text(encoding="utf-8") if agent_file.is_file() else None
+        fm, body = parse_frontmatter(render_agent_document(name, spec, cfg_eff, existing_text=existing))
+        if fm.get("mainAgent") is False and fm.get("subagent") is False:
+            disabled.append(name)
+            continue
+        enabled.append(name)
+        if source == "cli":
+            missing.extend(
+                f"'{s}' bound to enabled agent '{name}'" for s in spec.get("skills") or [] if s not in selected
+            )
+        if "agents" in comps:
+            if tuning is not None:
+                body = body.replace(SYNCED_HEADING, TUNED_HEADING)
+            plan.files[base / "agents" / agent_file.name] = render_claude_agent(agent_file, fm, body, home)
+    if missing:
+        raise ValueError(
+            "--skills omits " + "; ".join(missing) + " (add the skill, or disable the agent for this project)."
+        )
+
+    if "rules" in comps:
+        agents_rule = (repo_root / "rules" / "AGENTS.md").read_text(encoding="utf-8")
+        _, gates_body = parse_frontmatter(render_gates_rule(cfg_eff))
+        rule = f"{agents_rule.rstrip()}\n\n---\n\n{gates_body.lstrip()}"
+        if tuning is not None:
+            rule = f"{rule.rstrip()}\n\n{_render_project_tuning_section(tuning)}"
+        if home is not None:
+            rule = f"{rule.rstrip()}\n\n---\n\n{render_home_note(home)}"
+        plan.files[base / "rules" / "aidlc.md"] = rule
+
+    desired: list[str] = []
+    if "agents" in comps:
+        for name in sorted(n for n in disabled if n in repo_agent_names):
+            desired.append(f"Agent({name})")
+            plan.prune.append(base / "agents" / f"{name}.md")
+    if "skills" in comps:
+        plan.skill_dirs = [repo_skills[n] for n in selected]
+        for name in sorted(set(repo_skills) - set(selected)):
+            desired.append(f"Skill({name})")
+            plan.prune.append(base / "skills" / name)
+    plan.prune = [p for p in plan.prune if _present(p)]
+
+    trusted = _trusted_deny(repo_root)  # a tampered manifest never removes user-written rules
+    old_managed = [d for d in old.get("deny") or [] if d in trusted]
+    remove = [d for d in old_managed if _deny_component(d) in comps]
+    kept = [d for d in old_managed if _deny_component(d) not in comps]
+    added: list[str] = []
+    if remove or desired or "hooks" in comps:
+        plan.settings_old = _load_claude_settings(plan.settings_path, SETTINGS_PURPOSE, check_permissions=True)
+        plan.settings_new, added = merge_claude_deny(plan.settings_old or {}, remove, desired)
+        if "hooks" in comps:
+            plan.settings_new = merge_claude_hooks(plan.settings_new, hook_command)
+
+    plan.manifest = {
+        "version": MANIFEST_VERSION,
+        "components": sorted(set(old.get("components") or []) | comps),
+        "method": method,
+        "skills_source": source,
+        "skills": selected,
+        "agents": sorted(enabled),
+        "deny": sorted(set(kept) | set(added)),
+    }
+    _check_plan_destinations(plan)
+    return plan
+
+
+def _check_plan_destinations(plan: _ProjectPlan) -> None:
+    """NFR-2: every write/removal destination of `plan` stays inside `plan.base`."""
+    for src in plan.skill_dirs:
+        _guard(plan.base / "skills" / src.name, plan.base, follow=False)
+    for path in plan.prune:
+        _guard(path, plan.base, follow=False)
+    for path in plan.files:
+        _guard(path, plan.base, follow=True)
+    if _settings_changed(plan):
+        _guard(plan.settings_path, plan.base, follow=True)
+    _guard(plan.base / MANIFEST_FILE, plan.base, follow=True)
+
+
+def _manifest_text(manifest: dict[str, Any]) -> str:
+    return json.dumps(manifest, indent=2) + "\n"
+
+
+def _settings_changed(plan: _ProjectPlan) -> bool:
+    return plan.settings_new is not None and plan.settings_new != (plan.settings_old or {})
+
+
+def _plan_drift(plan: _ProjectPlan) -> list[str]:
+    """Project-relative paths whose content differs from what `plan` would install."""
+    drift: list[str] = []
+    for path, text in plan.files.items():
+        if not path.is_file() or path.read_text(encoding="utf-8") != text:
+            drift.append(plan.rel(path))
+    for src in plan.skill_dirs:
+        dst = plan.base / "skills" / src.name
+        reason = _skill_drift(src, dst, plan.method)
+        if reason:
+            drift.append(f"{plan.rel(dst)} ({reason})")
+    drift.extend(f"{plan.rel(p)} (not selected)" for p in plan.prune)
+    if _settings_changed(plan):
+        drift.append(plan.rel(plan.settings_path))
+    manifest_path = plan.base / MANIFEST_FILE
+    if not manifest_path.is_file() or manifest_path.read_text(encoding="utf-8") != _manifest_text(plan.manifest):
+        drift.append(plan.rel(manifest_path))
+    return drift
+
+
+def _apply_plan(plan: _ProjectPlan, dry_run: bool, force: bool) -> list[str]:
+    """Write `plan`; containment is re-checked right before each write/removal (TOCTOU, NFR-2)."""
+    logs: list[str] = []
+    base = plan.base
+    for src in plan.skill_dirs:
+        dst = base / "skills" / src.name
+        _guard(dst, base, follow=False)
+        logs.append(_install_dir_entry(src, dst, plan.method, dry_run, force))
+    for path in plan.prune:
+        _guard(path, base, follow=False)
+        res = _remove_path(path, dry_run)
+        if res:
+            logs.append(res)
+    for path, text in plan.files.items():
+        if dry_run:
+            logs.append(f"[dry-run] write {path}")
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _guard(path, base, follow=True)
+        path.write_text(text, encoding="utf-8")
+        logs.append(f"wrote: {path}")
+    if _settings_changed(plan):
+        if dry_run:
+            logs.append(f"[dry-run] update {plan.settings_path}")
+        elif not plan.settings_new:
+            _guard(plan.settings_path, base, follow=True)
+            plan.settings_path.unlink()
+            logs.append(f"removed empty: {plan.settings_path}")
+        else:
+            plan.settings_path.parent.mkdir(parents=True, exist_ok=True)
+            _guard(plan.settings_path, base, follow=True)
+            plan.settings_path.write_text(json.dumps(plan.settings_new, indent=2) + "\n", encoding="utf-8")
+            logs.append(f"updated (permissions.deny / hooks): {plan.settings_path}")
+    elif plan.settings_new is not None:
+        logs.append(f"settings already up to date: {plan.settings_path}")
+    manifest_path = plan.base / MANIFEST_FILE
+    if dry_run:
+        logs.append(f"[dry-run] write {manifest_path}")
+    else:
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        _guard(manifest_path, base, follow=True)
+        manifest_path.write_text(_manifest_text(plan.manifest), encoding="utf-8")
+        logs.append(f"wrote: {manifest_path}")
+    return logs
+
+
+def _uninstall_manifest(
+    repo_root: Path, base: Path, comps: frozenset[str], dry_run: bool, project: Path | None
+) -> Any:
+    """Validate now (nothing written) and return a callable that drops the managed deny
+    entries of `comps` and updates/removes the manifest; None when there is no manifest.
+
+    Only trusted entries (`_trusted_deny`) are removed. `project` (no `--target-dir`) also
+    refuses a symlinked/outside `<project>/.claude`; settings and manifest must stay in `base`.
+    """
+    if not _present(base / MANIFEST_FILE):
+        return None
+    if project is not None:
+        _check_project_base(project, base)
+    manifest = _load_manifest(base)
+    if manifest is None:
+        return None
+    root = base.resolve()
+    settings_path = base / "settings.json"
+    manifest_path = base / MANIFEST_FILE
+    trusted = [d for d in manifest.get("deny") or [] if d in _trusted_deny(repo_root)]
+    remove = [d for d in trusted if _deny_component(d) in comps]
+    if remove:
+        _guard(settings_path, root, follow=True)
+        _load_claude_settings(settings_path, SETTINGS_PURPOSE, check_permissions=True)
+    _guard(manifest_path, root, follow=True)
+
+    def run() -> list[str]:
+        logs: list[str] = []
+        settings_old = (
+            _load_claude_settings(settings_path, SETTINGS_PURPOSE, check_permissions=True) if remove else None
+        )
+        if settings_old is not None:
+            new, _ = merge_claude_deny(settings_old, remove, [])
+            if new != settings_old:
+                _guard(settings_path, root, follow=True)
+                if dry_run:
+                    logs.append(f"[dry-run] remove managed permissions.deny entries in {settings_path}")
+                elif not new:
+                    settings_path.unlink()
+                    logs.append(f"removed empty: {settings_path}")
+                else:
+                    settings_path.write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")
+                    logs.append(f"removed managed permissions.deny entries: {settings_path}")
+        remaining = sorted(set(manifest.get("components") or []) - comps)
+        _guard(manifest_path, root, follow=True)
+        if dry_run:
+            logs.append(f"[dry-run] {'update' if remaining else 'remove'} {manifest_path}")
+        elif remaining:
+            updated = {
+                **manifest,
+                "components": remaining,
+                "deny": sorted(d for d in trusted if d not in remove),
+            }
+            manifest_path.write_text(_manifest_text(updated), encoding="utf-8")
+            logs.append(f"updated: {manifest_path}")
+        else:
+            manifest_path.unlink()
+            logs.append(f"removed: {manifest_path}")
+        return logs
+
+    return run
+
+
+def sync_project_install(
+    repo_root: Path, project: Path, check: bool = False, dry_run: bool = False
+) -> tuple[bool, list[str]]:
+    """Re-run the project's Claude Code install from `<project>/.claude/aidlc-managed.json`.
+
+    Uses the recorded components, method and (when they came from `--skills`) skill
+    selection. Returns `(in_sync, changed)`: `changed` lists project-relative paths that
+    differ (skill trees are compared by content, symlink installs by target). `check`/`dry_run`
+    write nothing; otherwise drifted installs are rewritten. The AI-DLC home itself returns
+    `(True, [SELF_INSTALL_NOTE])`. Raises ValueError for invalid tuning, manifest or settings,
+    or a symlinked/outside `<project>/.claude`.
+    """
+    project = project.resolve()
+    base = project / ".claude"
+    if is_self_install(repo_root, project, "project", None):
+        return True, [SELF_INSTALL_NOTE]
+    _check_project_base(project, base)
+    manifest = _load_manifest(base)
+    if manifest is None:
+        return True, [
+            f"no AI-DLC project install manifest at {base / MANIFEST_FILE}; "
+            f"run install.py claude-code --project {project}"
+        ]
+    comps = frozenset(manifest.get("components") or DEFAULT_COMPONENTS)
+    skills = list(manifest.get("skills") or []) if manifest.get("skills_source") == "cli" else None
+    plan = _plan_project_install(
+        repo_root, project, base, comps, manifest.get("method", "copy"), skills,
+        repo_root, claude_hook_command(repo_root, project, "project", None),
+    )
+    drift = _plan_drift(plan)
+    if check or dry_run or not drift:
+        return not drift, drift
+    _apply_plan(plan, dry_run=False, force=True)
+    return False, drift
+
+
 def install_claude_code(
     repo_root: Path,
     scope: str,
@@ -437,11 +985,20 @@ def install_claude_code(
     uninstall: bool,
     force: bool,
     components: frozenset[str] | None = None,
+    skills: list[str] | None = None,
 ) -> list[str]:
     """Export to Claude Code.
 
     Components: `skills`, `agents`, `rules` (default) and opt-in `hooks`, which merges
     the gate_guard SessionStart/PreToolUse hooks into `<base>/settings.json`.
+
+    Project scope with a project dir is project-aware: `<project>/.aidlc/tuning.json`
+    (merged over `config/config.json`) drives agents, the rule and the skill allow-list;
+    `skills` (`--skills`) overrides the allow-list. Hidden AI-DLC agents/skills are pruned
+    and denied in `<base>/settings.json`, tracked by `<base>/aidlc-managed.json`. Without
+    tuning, `skills` or that manifest the output is unchanged. A self-install (the AI-DLC home
+    itself) ignores project tuning and the manifest, prints a note when tuning exists and
+    rejects `skills`.
     """
     if target_dir is not None:
         base = target_dir
@@ -453,18 +1010,53 @@ def install_claude_code(
         base = project / ".claude"
 
     comps = DEFAULT_COMPONENTS if components is None else components
+    project_aware = scope == "project" and project is not None
+    if skills is not None and not project_aware:
+        raise ValueError("--skills applies only to project-scope installs (--project <dir>).")
+    if skills is not None and uninstall:
+        raise ValueError("--skills cannot be combined with --uninstall.")
+    self_install = is_self_install(repo_root, project, scope, target_dir)
+    self_note: str | None = None
+    if project_aware and not uninstall:
+        from _tuning import TuningError, tuning_present
+
+        if self_install:
+            # BR-2: the AI-DLC home is tuned with global tune.py; install it exactly as before.
+            if skills is not None:
+                raise ValueError(
+                    "--skills does not apply to the AI-DLC home itself; tune it with tune.py (global)."
+                )
+            try:
+                tuned = tuning_present(project)
+            except TuningError:
+                tuned = True  # ignored anyway; still tell the user it is not applied
+            self_note = SELF_INSTALL_NOTE if tuned else None
+        # Present (even a directory or broken symlink) means tuned: load_tuning then fails loudly.
+        # An uncheckable tuning.json or manifest raises (BR-6: never a silently untuned install).
+        elif skills is not None or tuning_present(project) or _present(base / MANIFEST_FILE):
+            plan = _plan_project_install(
+                repo_root, project, base, comps, method, skills, repo_root,
+                claude_hook_command(repo_root, project, scope, target_dir),
+                check_project_base=target_dir is None,
+            )
+            return _apply_plan(plan, dry_run, force)
+
     settings_path = base / "settings.json"
     if "hooks" in comps:
         # Fail before writing anything else, so a bad settings.json never leaves a partial install.
         _load_claude_settings(settings_path)
     logs: list[str] = []
-    skills = _iter_skills(repo_root)
+    skills_dirs = _iter_skills(repo_root)
     agents = _iter_enabled_agents(repo_root)
     rule_dst = base / "rules" / "aidlc.md"
 
     if uninstall:
+        # Managed deny entries/manifest from a project-aware install (validated before removing).
+        manifest_cleanup = None if self_install else _uninstall_manifest(
+            repo_root, base, comps, dry_run, project if project_aware and target_dir is None else None
+        )
         if "skills" in comps:
-            for s in skills:
+            for s in skills_dirs:
                 res = _remove_path(base / "skills" / s.name, dry_run)
                 if res:
                     logs.append(res)
@@ -477,6 +1069,8 @@ def install_claude_code(
             res = _remove_path(rule_dst, dry_run)
             if res:
                 logs.append(res)
+        if manifest_cleanup is not None:
+            logs.extend(manifest_cleanup())
         if "hooks" in comps:
             res = _write_claude_settings(settings_path, None, dry_run)
             if res:
@@ -484,10 +1078,10 @@ def install_claude_code(
         return logs or [f"nothing to uninstall in {base}"]
 
     if "skills" in comps:
-        for s in skills:
+        for s in skills_dirs:
             logs.append(_install_dir_entry(s, base / "skills" / s.name, method, dry_run, force))
 
-    home = None if is_self_install(repo_root, project, scope, target_dir) else repo_root
+    home = None if self_install else repo_root
     if "agents" in comps:
         for name, content in render_claude_agents(repo_root, home).items():
             dst = base / "agents" / name
@@ -519,6 +1113,8 @@ def install_claude_code(
         )
         logs.append(res or f"gate_guard hooks already up to date: {settings_path}")
 
+    if self_note is not None:
+        logs.insert(0, self_note)
     return logs
 
 
@@ -711,6 +1307,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="claude-code only: also merge the gate_guard hooks into <base>/settings.json.",
     )
     parser.add_argument(
+        "--skills",
+        help=(
+            "claude-code project installs only: comma-separated AI-DLC skills to install. "
+            "Overrides the project's tuning allow-list; every skill bound to an enabled agent "
+            "must be listed. Unselected AI-DLC skills are removed and denied for the project."
+        ),
+    )
+    parser.add_argument(
         "--repo-root",
         default=str(SCRIPT_DIR.parent),
         help="Path to the agent-skills repository root.",
@@ -752,6 +1356,15 @@ def main(argv: list[str] | None = None) -> int:
     if components is not None and args.target != "claude-code":
         print("Error: --only/--with-hooks are only supported for the claude-code target.", file=sys.stderr)
         return 1
+    skills: list[str] | None = None
+    if args.skills is not None:
+        if args.target != "claude-code":
+            print("Error: --skills is only supported for the claude-code target.", file=sys.stderr)
+            return 1
+        skills = [s.strip() for s in args.skills.split(",") if s.strip()]
+        if not skills:
+            print("Error: --skills needs at least one skill name.", file=sys.stderr)
+            return 1
 
     dispatch = {
         "antigravity": install_antigravity,
@@ -767,6 +1380,7 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
+        extra: dict[str, Any] = {"skills": skills} if skills is not None else {}
         try:
             logs = dispatch[t](
                 repo_root=repo_root,
@@ -778,6 +1392,7 @@ def main(argv: list[str] | None = None) -> int:
                 uninstall=args.uninstall,
                 force=args.force,
                 components=components,
+                **extra,
             )
         except ValueError as exc:
             print(f"Error ({t}): {exc}", file=sys.stderr)
