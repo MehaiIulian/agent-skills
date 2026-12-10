@@ -1,6 +1,10 @@
 # AI-DLC Agent Skills (`agent-skills`)
 
-A **plugin** and **portable Agent Skills (`SKILL.md`) suite** built to ease day-to-day software development with AI coding agents, implementing the **AI-Driven Development Life Cycle (AI-DLC)** — complete with tunable specialist agents, automatic dynamic subagent spawning, peer-to-peer handoffs, Swarm & `run_workflow` orchestration, adaptive human verification gates, and cross-tool exporters (Claude Code, Cursor, Codex).
+A **plugin** and **portable Agent Skills (`SKILL.md`) suite** built to ease day-to-day software development with AI coding agents, implementing the **AI-Driven Development Life Cycle (AI-DLC)** — complete with tunable specialist agents, automatic dynamic subagent spawning, peer-to-peer handoffs, Swarm & `run_workflow` orchestration, adaptive human verification gates, and installers for Antigravity, Claude Code, Cursor and Codex.
+
+- **Install once, use everywhere**: a user-wide install puts the skills, roles and rules in your home directory, so every project on the machine can use them; the `gate_guard` hook is opt-in (`--with-hooks` for Claude Code, `"enabled": true` in `hooks.json` for Antigravity) ([Workspace-Wide Install](#workspace-wide-install-every-project-on-this-machine)).
+- **Turn it up or down per project**: a volume from `0` (off) to `4` (max) sets how much process each project gets ([Per-Project Volume](#per-project-volume-statepy-volume)).
+- **Same flow on every harness**: canonical tool names are translated for each harness that does not use them natively, and the same guard hook runs in Antigravity and Claude Code once enabled.
 
 ## About This Repository
 
@@ -8,9 +12,9 @@ This repository packages the **AI-DLC** methodology as a reusable plugin. It con
 
 - `agents/` – 7 specialist agents, one per role in the lifecycle.
 - `skills/` – 16 portable `SKILL.md` runbooks the agents are bound to.
-- `rules/` and `hooks.json` – verification gates and a guard hook enforcing them.
+- `rules/` and `hooks.json` – verification gates and the `gate_guard` hook enforcing them (Antigravity via `hooks.json`, Claude Code via `settings.json`).
 - `config/` – a single JSON config (with schema) that drives agent models, skills and gate strictness.
-- `scripts/` – CLIs to install, tune, validate, and track workflow state.
+- `scripts/` – CLIs to install, tune, validate, and track workflow state, including the per-project volume (`state.py volume`).
 - `CLAUDE.md` and `.claude/` – Claude Code adaptation: working rules for Claude Code in this repo, the 7 roles installed as Claude Code agents (generated), and the `gate_guard` hook wiring.
 - `workflows/pipeline.py` – scripted pipeline for `run_workflow`.
 - `tests/` and `docs/` – unit tests plus architecture and customization guides.
@@ -41,6 +45,8 @@ cd agent-skills
 
 ### 1. Install into Your Coding Agent
 
+Fastest start: install once for every project on this machine with the [Workspace-Wide Install](#workspace-wide-install-every-project-on-this-machine) commands, then set a [volume](#per-project-volume-statepy-volume) in the projects where you want AI-DLC.
+
 #### Built-in Exporters (`scripts/install.py`)
 
 For supported coding agents, use the cross-tool installer to export skills, rules, and agent definitions:
@@ -66,7 +72,7 @@ python3 scripts/install.py codex --scope user
 
 #### Workspace-Wide Install (Every Project on This Machine)
 
-Install once into your home directory so every project sees the skills, roles, rules and hook:
+Install once into your home directory so every project sees the skills, roles and rules (the hook only with `--with-hooks` for Claude Code, or `"enabled": true` in `hooks.json` for Antigravity):
 
 ```bash
 # Claude Code: ~/.claude/{skills,agents,rules/aidlc.md,settings.json}; skills symlinked to this repo
@@ -285,7 +291,7 @@ python3 scripts/state.py volume --project /path/to/project --list   # show the l
 - What is enforced: `state.py init` applies the level's mode and default depth and refuses to start at `0`. The level's subagent cap and security-audit scope are instructions to the agents (shown by the hook and `state.py volume`), not enforced by `state.py` or the hook.
 - Changing the volume never loosens an active run: `init` records the level's settings in `.aidlc/state.json`, the run keeps its mode, gates and recorded settings until it completes, and the new level applies to the next `init`. Turning a project to `0` does not silence the hook while a run is still active.
 - A level lower than the project's current level, one that turns AI-DLC off, or one that runs a less strict mode than the global `governance.mode` prints a warning and is written only with `--yes`; raising the volume needs no confirmation. Agents change a project's volume only when the user asks.
-- The hook reads state and volume from one project root. From the working directory it walks up to the nearest directory holding `.aidlc/state.json` or `.aidlc/profile.json`, bounded by `$CLAUDE_PROJECT_DIR` when the working directory is inside it (no marker found: `$CLAUDE_PROJECT_DIR`), otherwise by the nearest `.git` directory (no marker found: that directory; no `.git` at all: the working directory itself). A working directory outside `$CLAUDE_PROJECT_DIR` is resolved on its own; without a working directory `$CLAUDE_PROJECT_DIR` is used. The walk never climbs into `$HOME` or above, but a session whose project or working directory is `$HOME` itself uses `$HOME/.aidlc`. Any Antigravity `workspacePaths` follow as given; with several roots the hook's messages name the root they describe. A `.aidlc/` above the resolved root never applies.
+- The hook reads state and volume from one project root. From the working directory it walks up to the nearest directory holding `.aidlc/state.json` or `.aidlc/profile.json`, bounded by `$CLAUDE_PROJECT_DIR` when the working directory is inside it (no marker found: `$CLAUDE_PROJECT_DIR`), otherwise by the nearest `.git` directory (no marker found: that directory; no `.git` at all: the working directory itself). A working directory outside `$CLAUDE_PROJECT_DIR` is resolved on its own; without a working directory `$CLAUDE_PROJECT_DIR` is used. The walk never climbs into `$HOME` or above, but a session whose project or working directory is `$HOME` itself uses `$HOME/.aidlc`. Any Antigravity `workspacePaths` follow as given; with several roots the hook's volume and active-session messages name the root they describe. A `.aidlc/` above the resolved root never applies.
 - Every change is kept in `profile.json` (`history`: from, to, set_by, at; last 50) and, while a run exists, in the audit trail.
 
 ## Dynamic Subagents & Peer-to-Peer Prompting
@@ -300,9 +306,12 @@ python3 scripts/state.py volume --project /path/to/project --list   # show the l
 
 ## Validation & Tests
 
+These are the checks CI runs:
+
 ```bash
-python3 scripts/tune.py apply --check
 python3 scripts/validate.py
+python3 scripts/evals.py validate
+python3 scripts/tune.py apply --check
 python3 -m unittest discover -s tests -v
 ```
 

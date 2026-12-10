@@ -3,7 +3,7 @@
   "name": "agent-skills",
   "displayName": "AI-DLC Agent Skills",
   "version": "1.0.0",
-  "description": "AI-Driven Development Life Cycle (AI-DLC) skills, tunable specialist agents, dynamic subagent orchestration, and cross-tool installers.",
+  "description": "AI-Driven Development Life Cycle (AI-DLC) skills, tunable specialist agents and verification gates for Antigravity, Claude Code, Cursor and Codex, with a per-project volume (0 off to 4 max) and a workspace-wide install.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Start an AI-DLC workflow to design, implement, and verify a new feature",
