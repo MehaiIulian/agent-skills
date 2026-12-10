@@ -122,6 +122,33 @@ INSTALL_COMPONENTS = ("skills", "agents", "rules", "hooks")
 DEFAULT_COMPONENTS = frozenset({"skills", "agents", "rules"})
 
 
+def is_self_install(
+    repo_root: Path, project: Path | None, scope: str, target_dir: Path | None
+) -> bool:
+    """True for a project-scope install into this repository itself (no explicit target dir)."""
+    return (
+        scope == "project"
+        and target_dir is None
+        and project is not None
+        and project.resolve() == repo_root.resolve()
+    )
+
+
+def render_home_note(repo_root: Path) -> str:
+    """Section telling agents where AI-DLC lives when it is used from another project."""
+    root = repo_root.resolve()
+    return (
+        "## AI-DLC Home\n\n"
+        f"AI-DLC is installed from `{root}`. Paths in AI-DLC rules, roles and skills such as "
+        "`scripts/state.py`, `config/config.json`, `rules/gates.md`, `skills/<name>/SKILL.md`, "
+        "`agents/<role>.md` and `workflows/pipeline.py` are relative to that directory, not to the "
+        "project you are working in. Run the CLIs by absolute path and point `--project` at the "
+        f"current project, e.g. `python3 {root}/scripts/state.py volume --project <current project>`.\n\n"
+        "Check the project's volume before starting AI-DLC work: level 0 means AI-DLC is off for "
+        "that project; levels 1-4 set its gate mode, default depth and subagent caps.\n"
+    )
+
+
 def render_harness_tool_notes(harness: str, tools: list[Any]) -> str:
     """Render a Markdown section mapping an agent's Antigravity tools to `harness`."""
     tool_map = HARNESS_TOOL_MAPS[harness]
@@ -260,8 +287,13 @@ def _translate_claude_tools(tools: list[Any]) -> list[str]:
     return sorted(mapped)
 
 
-def render_claude_agent(agent_file: Path, fm: dict[str, Any], body: str) -> str:
-    """Translate one `agents/<name>.md` into a Claude Code agent definition."""
+def render_claude_agent(
+    agent_file: Path, fm: dict[str, Any], body: str, home: Path | None = None
+) -> str:
+    """Translate one `agents/<name>.md` into a Claude Code agent definition.
+
+    `home` (the repo root) appends an AI-DLC Home section for installs used outside this repo.
+    """
     claude_fm: dict[str, Any] = {
         "name": fm.get("name", agent_file.stem),
         "description": fm.get("description", ""),
@@ -271,13 +303,14 @@ def render_claude_agent(agent_file: Path, fm: dict[str, Any], body: str) -> str:
     if model != "inherit":
         claude_fm["model"] = model
     notes = render_harness_tool_notes("claude-code", list(fm.get("tools", [])))
-    return f"{dump_frontmatter(claude_fm)}\n{body.strip()}\n\n{notes}"
+    home_note = f"\n{render_home_note(home)}" if home is not None else ""
+    return f"{dump_frontmatter(claude_fm)}\n{body.strip()}\n\n{notes}{home_note}"
 
 
-def render_claude_agents(repo_root: Path) -> dict[str, str]:
+def render_claude_agents(repo_root: Path, home: Path | None = None) -> dict[str, str]:
     """Rendered Claude Code agent files keyed by file name, for enabled agents only."""
     return {
-        agent_file.name: render_claude_agent(agent_file, fm, body)
+        agent_file.name: render_claude_agent(agent_file, fm, body, home)
         for agent_file, fm, body in _iter_enabled_agents(repo_root)
     }
 
@@ -348,14 +381,11 @@ def claude_hook_command(
     (user scope, other projects, explicit target dirs) gets the absolute script path, which
     resolves in any project.
     """
-    if (
-        scope == "project"
-        and target_dir is None
-        and project is not None
-        and project.resolve() == repo_root.resolve()
-    ):
+    if is_self_install(repo_root, project, scope, target_dir):
         return f'python3 "$CLAUDE_PROJECT_DIR"/{CLAUDE_HOOK_MARKER}'
-    return f'python3 "{(repo_root / CLAUDE_HOOK_MARKER).resolve()}"'
+    command = f'python3 "{(repo_root / CLAUDE_HOOK_MARKER).resolve()}"'
+    # The user-level copy stays silent in projects that already run their own gate_guard.
+    return f"{command} --user-scope" if scope == "user" else command
 
 
 def _load_claude_settings(path: Path) -> dict[str, Any] | None:
@@ -457,8 +487,9 @@ def install_claude_code(
         for s in skills:
             logs.append(_install_dir_entry(s, base / "skills" / s.name, method, dry_run, force))
 
+    home = None if is_self_install(repo_root, project, scope, target_dir) else repo_root
     if "agents" in comps:
-        for name, content in render_claude_agents(repo_root).items():
+        for name, content in render_claude_agents(repo_root, home).items():
             dst = base / "agents" / name
             if dry_run:
                 logs.append(f"[dry-run] write {dst}")
@@ -473,6 +504,8 @@ def install_claude_code(
             (repo_root / "rules" / "gates.md").read_text(encoding="utf-8")
         )
         combined_rule = f"{agents_rule.rstrip()}\n\n---\n\n{gates_body.lstrip()}"
+        if home is not None:
+            combined_rule = f"{combined_rule.rstrip()}\n\n---\n\n{render_home_note(home)}"
         if dry_run:
             logs.append(f"[dry-run] write {rule_dst}")
         else:
@@ -531,7 +564,10 @@ def install_cursor(
     for s in skills:
         logs.append(_install_dir_entry(s, base / "skills" / s.name, method, dry_run, force))
 
+    cursor_home = None if is_self_install(repo_root, project, "project", target_dir) else repo_root
     core_body = (repo_root / "rules" / "AGENTS.md").read_text(encoding="utf-8")
+    if cursor_home is not None:
+        core_body = f"{core_body.rstrip()}\n\n{render_home_note(cursor_home)}"
     core_content = (
         f"{dump_frontmatter({'description': 'AI-DLC Agent Skills core guidelines', 'alwaysApply': True})}\n"
         f"{core_body.lstrip()}"
@@ -558,7 +594,8 @@ def install_cursor(
         }
         dst = base / "agents" / agent_file.name
         notes = render_harness_tool_notes("cursor", list(fm.get("tools", [])))
-        content = f"{dump_frontmatter(cursor_fm)}\n{body.strip()}\n\n{notes}"
+        home_note = f"\n{render_home_note(cursor_home)}" if cursor_home is not None else ""
+        content = f"{dump_frontmatter(cursor_fm)}\n{body.strip()}\n\n{notes}{home_note}"
         if dry_run:
             logs.append(f"[dry-run] write {dst}")
         else:
@@ -622,6 +659,8 @@ def install_codex(
     all_tools = sorted({str(t) for _, fm, _ in _iter_enabled_agents(repo_root) for t in fm.get("tools", [])})
     codex_notes = render_harness_tool_notes("codex", all_tools).strip()
     managed_inner = f"{core_rules}\n\n{gates_body.strip()}\n\n{codex_notes}"
+    if not is_self_install(repo_root, project, scope, target_dir):
+        managed_inner = f"{managed_inner}\n\n{render_home_note(repo_root).strip()}"
     existing = agents_md.read_text(encoding="utf-8") if agents_md.is_file() else ""
     updated = replace_managed_block(
         existing, CODEX_START_MARKER, CODEX_END_MARKER, managed_inner
