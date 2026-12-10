@@ -1,6 +1,6 @@
 # CLAUDE.md — Working on `agent-skills` with Claude Code
 
-This repository is the **AI-DLC (AI-Driven Development Life Cycle)** plugin: 7 specialist agents (`agents/`), 16 portable skills (`skills/`), governance gates (`rules/`, `config/`), and stdlib-only Python CLIs (`scripts/`, `workflows/`). It was built for **Google Antigravity** and is adapted for Claude Code. This file says *how Claude Code works inside it*. It does **not** change the flow: the flow is defined by the files below, and they always win over this file.
+This repository is the **AI-DLC (AI-Driven Development Life Cycle)** plugin: 7 specialist agents (`agents/`), 16 portable skills (`skills/`), governance gates (`rules/`, `config/`), and stdlib-only Python CLIs (`scripts/`, `workflows/`). It is built to ease AI-assisted development work and runs on several harnesses (Claude Code, Antigravity, Cursor, Codex). This file says *how Claude Code works inside it*. It does **not** change the flow: the flow is defined by the files below, and they always win over this file.
 
 ## 0. Sources of truth (read before acting, never contradict)
 
@@ -30,9 +30,9 @@ I follow [agents/orchestrator.md](agents/orchestrator.md):
 
 Only answer directly (no lifecycle) for pure questions, reads, and explanations that change no files.
 
-## 2. Antigravity → Claude Code mapping
+## 2. Flow tools → Claude Code mapping
 
-The flow names Antigravity tools. In Claude Code I use these equivalents; the *rule attached to the tool still applies*. Each installed role in `.claude/agents/` ends with the same table for its own tools (generated from `HARNESS_TOOL_MAPS` in `scripts/install.py`).
+The flow uses canonical tool names (`invoke_subagent`, `ask_question`, ...). In Claude Code I use these equivalents; the *rule attached to the tool still applies*. Each installed role in `.claude/agents/` ends with the same table for its own tools (generated from `HARNESS_TOOL_MAPS` in `scripts/install.py`).
 
 | Flow says | In Claude Code | Notes |
 | :--- | :--- | :--- |

@@ -61,7 +61,7 @@ You are a strict **read-only** exploration and discovery specialist for AI-DLC I
 
 ## Harness Tool Mapping (Claude Code)
 
-This role was written for Antigravity tool names. In Claude Code use:
+This role uses canonical flow tool names. In Claude Code use:
 
 | Flow tool | Use in Claude Code | Notes |
 | :--- | :--- | :--- |

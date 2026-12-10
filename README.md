@@ -1,6 +1,6 @@
 # AI-DLC Agent Skills (`agent-skills`)
 
-An **Antigravity-first plugin** and **portable Agent Skills (`SKILL.md`) suite** implementing the **AI-Driven Development Life Cycle (AI-DLC)** — complete with tunable specialist agents, automatic dynamic subagent spawning, peer-to-peer handoffs, Swarm & `run_workflow` orchestration, adaptive human verification gates, and cross-tool exporters (Claude Code, Cursor, Codex).
+A **plugin** and **portable Agent Skills (`SKILL.md`) suite** built to ease day-to-day software development with AI coding agents, implementing the **AI-Driven Development Life Cycle (AI-DLC)** — complete with tunable specialist agents, automatic dynamic subagent spawning, peer-to-peer handoffs, Swarm & `run_workflow` orchestration, adaptive human verification gates, and cross-tool exporters (Claude Code, Cursor, Codex).
 
 ## About This Repository
 
@@ -39,7 +39,7 @@ git clone https://github.com/MehaiIulian/agent-skills.git
 cd agent-skills
 ```
 
-### 1. General Installation (Other AI Platforms)
+### 1. Install into Your Coding Agent
 
 #### Built-in Exporters (`scripts/install.py`)
 
@@ -66,7 +66,7 @@ python3 scripts/install.py codex --scope user
 
 #### How Tools Are Handled per Harness
 
-Agents and skills are written with Antigravity tool names (`read_file`, `invoke_subagent`, `send_message`, ...). Each exporter translates them for its harness (`HARNESS_TOOL_MAPS` in `scripts/install.py`):
+Agents and skills use canonical tool names (`read_file`, `invoke_subagent`, `send_message`, ...). Each exporter translates them for its harness (`HARNESS_TOOL_MAPS` in `scripts/install.py`):
 
 | Harness | Tool allowlist | Model tiers | Appended to each agent |
 | :--- | :--- | :--- | :--- |
@@ -77,7 +77,7 @@ Agents and skills are written with Antigravity tool names (`read_file`, `invoke_
 
 Tools with no equivalent (for example `run_workflow`, or peer-to-peer `send_message` in Claude Code) are listed with how the flow is carried out instead.
 
-#### Manual Setup (Any Other AI Platform)
+#### Manual Setup (Any AI Platform)
 
 Because the skills follow the portable `agentskills.io` (`SKILL.md`) specification and the rules/agents are plain Markdown, you can use this repository with any AI coding platform (e.g., Windsurf, GitHub Copilot, Cline, Roo Code, OpenCode, or custom agents):
 
@@ -87,7 +87,7 @@ Because the skills follow the portable `agentskills.io` (`SKILL.md`) specificati
 4. **State & Tuning CLIs**: The helper scripts in `scripts/` (`state.py`, `tune.py`, `validate.py`, `evals.py`) only require Python 3 and work independently of the AI platform.
 
 > [!NOTE]
-> **Compatibility Notice:** End-to-end use has been in **Google Antigravity**. The **Claude Code** adaptation (installed roles, hooks, `CLAUDE.md`) is covered by unit tests but has had limited end-to-end use. The Cursor and Codex exporters and the manual setup instructions are provided for portability and may require minor platform-specific adjustments.
+> **Compatibility Notice:** Antigravity, Claude Code, Cursor and Codex are supported through `scripts/install.py`, and the exporters are covered by unit tests. Each platform evolves on its own, so an install may need minor platform-specific adjustments.
 
 ### Working on This Repository with Claude Code
 
@@ -105,7 +105,7 @@ python3 scripts/install.py claude-code --scope project --project . --only agents
 
 None of this changes the Antigravity plugin: `.claude/` and `CLAUDE.md` are excluded from the Antigravity copy install.
 
-### 2. Install into Google Antigravity
+### 2. Install into Antigravity
 
 Install into your global Antigravity plugins directory (`~/.gemini/config/plugins/agent-skills`) or project scope (`.agents/plugins/agent-skills`):
 
@@ -252,7 +252,7 @@ python3 scripts/tune.py reset
 1. **Pre-Defined & Dynamic Creation**: Agents with `can_spawn_subagents: true` (`orchestrator`, `architect`, `developer`) can both invoke pre-defined specialists (`invoke_subagent`) and create new task-specific subagents automatically (`define_subagent`) — assigning explicit `skills/<name>/SKILL.md` runbooks and least-privilege tool grants within `max_nesting_depth` and `max_parallel_subagents`.
 2. **Inter-Agent Handoff Envelope**: Peer prompts via `send_message` follow [handoff-protocol.md](skills/subagent-orchestration/references/handoff-protocol.md) (`READY` -> `NEEDS_REVIEW` -> `CHANGES_REQUESTED` <-> `APPROVED` / `BLOCKED`) and are persistently logged to `.aidlc/handoffs/` via `scripts/state.py record-handoff`.
 3. **Parallel Isolation**: Concurrent authors run in `workspace: "share"` with disjoint file ownership enforced at registration time (`state.py register-unit`), while `verifier` and `security` run read/test checks on `inherit`.
-4. **Fast-Track Exception**: With `orchestration.fast_track_conductor_may_author` enabled (default), `orchestrator` may author a `fast-track` change itself (≤ 2 files, no API/schema/security impact) instead of spawning `developer`. This works the same on Antigravity (Gemini) and Claude Code. The unit is still registered and still needs an independent `verifier` `APPROVED`.
+4. **Fast-Track Exception**: With `orchestration.fast_track_conductor_may_author` enabled (default), `orchestrator` may author a `fast-track` change itself (≤ 2 files, no API/schema/security impact) instead of spawning `developer`. This works the same on every supported harness. The unit is still registered and still needs an independent `verifier` `APPROVED`.
 5. **User-Invoked Swarm (`/swarm`)**: Shared Swarm boards are available when the user explicitly invokes `/swarm` on the main Antigravity session. Spawned plugin subagents (including `orchestrator`) do not receive the `swarm` tool and instead coordinate Construction via `invoke_subagent`, `define_subagent`, `send_message`, and `run_workflow`.
 
 ---

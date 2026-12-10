@@ -43,7 +43,7 @@ Review active governance mode, gate approvers, subagent nesting/concurrency caps
 
 ## Step 3: Tune Existing Specialist Agents
 
-Modify model tiers, skills, native Antigravity tools, execution policy, spawn limits, or persistent tuning instructions:
+Modify model tiers, skills, tools, execution policy, spawn limits, or persistent tuning instructions:
 
 ```bash
 python3 scripts/tune.py tune-agent developer \
@@ -58,7 +58,7 @@ Common tuning actions:
 - Clear or replace custom instructions: `--clear-instructions --instruction "..."`.
 - Update execution policy: `--exec-policy off|auto|eager|sandbox`.
 
-> **Guardrail**: `tune.py` validates every tool against the verified Antigravity 2.0 native tool set so misspelled tool names cannot hang subagents.
+> **Guardrail**: `tune.py` validates every tool against the canonical tool set so misspelled tool names cannot hang subagents.
 
 ## Step 4: Create a New Persistent Specialist Agent
 

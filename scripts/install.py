@@ -31,7 +31,7 @@ PLUGIN_IGNORED_ENTRIES = {".git", "__pycache__", ".aidlc", "tests", ".pytest_cac
 # ---------------------------------------------------------------------------
 # Per-harness tool & model handling
 # ---------------------------------------------------------------------------
-# Agents and skills are written against the native Antigravity tool names
+# Agents and skills use canonical tool names
 # (`read_file`, `invoke_subagent`, `send_message`, ...). Each exported harness
 # gets (a) a translated tool allowlist where the harness supports one, and
 # (b) a "Harness Tool Mapping" section appended to the exported agent body so
@@ -129,7 +129,7 @@ def render_harness_tool_notes(harness: str, tools: list[Any]) -> str:
     lines = [
         f"## Harness Tool Mapping ({label})",
         "",
-        f"This role was written for Antigravity tool names. In {label} use:",
+        f"This role uses canonical flow tool names. In {label} use:",
         "",
         "| Flow tool | Use in " + label + " | Notes |",
         "| :--- | :--- | :--- |",

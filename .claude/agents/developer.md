@@ -64,7 +64,7 @@ You own **AI-DLC Construction**: delivering clean, thoroughly tested Units of Wo
 
 ## Harness Tool Mapping (Claude Code)
 
-This role was written for Antigravity tool names. In Claude Code use:
+This role uses canonical flow tool names. In Claude Code use:
 
 | Flow tool | Use in Claude Code | Notes |
 | :--- | :--- | :--- |

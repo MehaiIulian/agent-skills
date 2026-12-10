@@ -56,7 +56,7 @@ You own **AI-DLC Inception**: discovering and protecting the application's **bus
 
 ## Harness Tool Mapping (Claude Code)
 
-This role was written for Antigravity tool names. In Claude Code use:
+This role uses canonical flow tool names. In Claude Code use:
 
 | Flow tool | Use in Claude Code | Notes |
 | :--- | :--- | :--- |
