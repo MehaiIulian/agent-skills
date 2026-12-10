@@ -288,6 +288,45 @@ python3 scripts/state.py volume --project /path/to/project --list   # show the l
 - The hook reads state and volume from one project root: `$CLAUDE_PROJECT_DIR` if set, else the nearest directory at or above the session's working directory that contains `.git`, never `$HOME` or above (no `.git` found: the working directory itself), then any Antigravity `workspacePaths` as given. A `.aidlc/` above that project root never applies.
 - Every change is kept in `profile.json` (`history`: from, to, set_by, at; last 50) and, while a run exists, in the audit trail.
 
+## Per-Project Tuning (`tune.py --project`)
+
+Tune agents, skills and orchestration limits for one project without touching the global `config/config.json`, `agents/*.md` or `rules/gates.md`. Overrides live in `<project>/.aidlc/tuning.json` and are sparse: only the fields you set are stored, everything else keeps following the global config. Volume and tuning split the work: `state.py volume` owns the gate mode, default depth and security-audit scope; tuning owns agents, skills and orchestration limits.
+
+```bash
+# Effective config for the project; overridden fields are marked *
+python3 scripts/tune.py show --project /path/to/project
+
+# Agent overrides
+python3 scripts/tune.py tune-agent developer --project /path/to/project --model pro --instruction "Run mypy before NEEDS_REVIEW."
+python3 scripts/tune.py tune-agent operator --project /path/to/project --disable
+
+# Orchestration limits
+python3 scripts/tune.py set-orchestration --project /path/to/project --max-parallel 2
+
+# Skill allow-list (every skill bound to an enabled agent must be listed); --all clears it
+python3 scripts/tune.py set-skills --project /path/to/project \
+  --skills workflow,subagent-orchestration,agent-tuning,task-decomposition,requirements-discovery,architecture-ddd,tdd-implementation,systematic-debugging,refactoring,git-pr-workflow,code-review,security-audit
+python3 scripts/tune.py set-skills --project /path/to/project --all
+
+# Install the project's Claude Code files from the effective config and check them for drift
+python3 scripts/install.py claude-code --project /path/to/project
+python3 scripts/tune.py apply --project /path/to/project --check   # exit 1 on drift; --dry-run lists what would change
+
+# Drop one agent's overrides, or all of them (deletes tuning.json)
+python3 scripts/tune.py tune-agent operator --project /path/to/project --reset
+python3 scripts/tune.py reset --project /path/to/project --yes
+```
+
+- **What can be tuned per project**: per agent `--enable`/`--disable`, `--model`, `--add-tool`/`--remove-tool`, `--add-skill`/`--remove-skill`, `--instruction`/`--clear-instructions`, `--can-spawn`, `--max-subagents`; the `set-orchestration` flags `--protocol`, `--dynamic-subagents`, `--max-depth`, `--max-parallel`, `--default-model`, `--max-review-rounds`, `--workspace-isolation`, `--context-threshold-pct`, `--max-steps-handoff`, `--fresh-per-unit` (same ranges as the global command); and the skill allow-list.
+- **Locked (global-only)**: verification settings (`--require-verifier`, `--require-security`, `--fast-track-self-author`, and `require_traceability_for_operation` in the file), disabling `orchestrator` or `verifier`, and giving `edit_file`/`write_file` to the read-only roles `researcher`, `verifier`, `security`. `set-mode` (use `state.py volume`), `create-agent`, and `tune-agent --exec-policy`/`--main-agent`/`--subagent`/`--description` are global-only too. A rejected change exits 1 and writes nothing.
+- **Lists replace**: a list you set (an agent's tools, skills or custom instructions, or the skill allow-list) is stored whole and replaces the global list, so later global additions to that list do not reach the project. `--add-skill` with `--project` copies the effective list, adds to it and stores the result.
+- **Allow-list consistency**: with an allow-list set, every skill bound to an enabled agent must be in it. To re-enable an agent whose skills are not listed, add them (or run `set-skills --all`) first.
+- **Subagent cap precedence**: tuning `max_parallel_subagents` > volume level > global.
+- **What the installer writes** (Claude Code, project scope): `.claude/agents/` for enabled agents only (their tuning heading names `<project>/.aidlc/tuning.json`), `.claude/rules/aidlc.md` with a `## Project Tuning` section, and only the allow-listed skills (`--skills a,b,c` replaces the allow-list for that install). AI-DLC agents and skills that are not selected are removed from `<project>/.claude/` (only names that exist in this repository) and denied in `<project>/.claude/settings.json` `permissions.deny` as `Agent(<name>)` / `Skill(<name>)`. Claude Code prefers a user-scope `~/.claude/skills/<name>` over the project's copy, so a deny rule is the only way to hide a user-wide install; it applies in that project only. The managed entries are tracked in `.claude/aidlc-managed.json`: a reinstall replaces only those, your own deny entries are kept, and `--uninstall` removes the managed entries and the manifest (it leaves `.aidlc/tuning.json`).
+- **Sync**: after a `tune.py ... --project` write, a project with `.claude/aidlc-managed.json` is re-synced at once; otherwise the command prints the `install.py` line to run. A plain `install.py claude-code --project <dir>` with no `tuning.json` and no `--skills` records no manifest (untuned installs stay as before), so tuning such a project prints "AI-DLC files in `<dir>/.claude` are not tracked by an install manifest; re-run `python3 <repo>/scripts/install.py claude-code --project <dir>` to apply the project tuning." and, while a `tuning.json` exists, `tune.py apply --project <dir> --check` exits 1; re-running `install.py` records the manifest and later changes re-sync automatically. If the sync after `reset --project --yes` fails, the error says the tuning was removed. A `--skills` selection is kept by `tune.py apply --project` and that re-sync, but a plain `install.py claude-code --project <dir>` goes back to the tuning allow-list.
+- **Scope**: only Claude Code project installs read `tuning.json`; user-scope installs and the Antigravity, Cursor and Codex exporters use the global config. A project install into the AI-DLC home itself ignores project tuning (`--skills` is refused there) and prints a note; tune the home with global `tune.py`.
+- **Runs**: `state.py init` refuses an invalid `tuning.json` (exit 1) and records a snapshot in `.aidlc/state.json` (`tuning`: digest, summary, effective subagent cap). `state.py status` prints a `Tuning :` line and the hook adds `[Project tuning: ...]` at session start; both add "applies to next run" when the file changed after `init`. An invalid file makes `tune.py`, `install.py` and `init` exit 1; the hook only reports it and never blocks.
+
 ## Dynamic Subagents & Peer-to-Peer Prompting
 
 1. **Pre-Defined & Dynamic Creation**: Agents with `can_spawn_subagents: true` (`orchestrator`, `architect`, `developer`) can both invoke pre-defined specialists (`invoke_subagent`) and create new task-specific subagents automatically (`define_subagent`) — assigning explicit `skills/<name>/SKILL.md` runbooks and least-privilege tool grants within `max_nesting_depth` and `max_parallel_subagents`.

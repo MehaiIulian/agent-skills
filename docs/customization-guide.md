@@ -38,7 +38,30 @@ Only the mode and default depth (applied by `state.py init`) and the level-0 `in
 
 The hook reads a project's state and volume from the same root: `$CLAUDE_PROJECT_DIR` if set, else the nearest directory at or above the session's working directory that contains `.git` (the walk never reaches `$HOME` or above; without a `.git` the working directory itself), then Antigravity `workspacePaths` as given. A `.aidlc/` above that project root never applies.
 
-## 3. Enabling the Optional Lifecycle Hook (`hooks.json`)
+## 3. Per-Project Tuning
+
+Volume sets how strict AI-DLC is in a project; tuning sets which agents, skills and orchestration limits it uses there. Per-project tuning lives in `<dir>/.aidlc/tuning.json` and is written only through `scripts/tune.py ... --project <dir>`; it never changes `config/config.json`, `agents/*.md`, `rules/gates.md` or this repository's `.claude/agents/`. The file is sparse (`agents`, `orchestration`, `skills`, plus `set_by`, `updated_at` and a `history` of the last 50 changes): fields you do not set keep following the global config.
+
+```bash
+python3 scripts/tune.py show --project /path/to/project                          # effective config, overrides marked *
+python3 scripts/tune.py tune-agent operator --project /path/to/project --disable
+python3 scripts/tune.py tune-agent developer --project /path/to/project --model pro --add-skill security-audit
+python3 scripts/tune.py tune-agent developer --project /path/to/project --reset    # drop developer's overrides
+python3 scripts/tune.py set-orchestration --project /path/to/project --max-parallel 2
+python3 scripts/tune.py set-skills --project /path/to/project --all               # or --skills a,b,c
+python3 scripts/tune.py apply --project /path/to/project --check                  # exit 1 if the installed files drifted
+python3 scripts/tune.py reset --project /path/to/project --yes                    # delete tuning.json
+```
+
+Per agent you can override `enabled`, `model`, `tools`, `skills`, `custom_instructions`, `can_spawn_subagents` and `max_subagents`; the agent must already exist globally (`create-agent` stays global). In `orchestration` you can override `protocol`, `allow_dynamic_subagents`, `max_nesting_depth`, `max_parallel_subagents`, `default_dynamic_subagent_model`, `max_review_rounds`, `workspace_isolation_for_parallel_authors`, `context_rotation_threshold_pct`, `max_steps_before_handoff` and `fresh_subagent_per_unit`, with the same ranges as the global command. `skills` is the project's skill allow-list (absent means all skills); every skill bound to an enabled agent must be in it. A list you set replaces the global list whole, so a skill later added to an agent globally does not reach a project that pinned that agent's skills.
+
+Locked settings cannot be overridden per project: `require_verifier_for_code_changes`, `require_security_audit_for_sensitive_changes`, `require_traceability_for_operation`, `fast_track_conductor_may_author`, disabling `orchestrator` or `verifier`, and `edit_file`/`write_file` on `researcher`, `verifier` or `security`. `tune.py` validates the whole resulting file before writing and, on any error, lists every problem, exits 1 and writes nothing. If you edit `tuning.json` by hand, run `python3 scripts/tune.py show --project <dir>`: it exits 1 and lists the errors when the file is invalid, and `install.py`, `tune.py apply --project` and `state.py init` refuse it the same way. For `max_parallel_subagents` the tuning value wins over the volume level, which wins over the global setting.
+
+`python3 scripts/install.py claude-code --project <dir>` installs the project's agents, rule and skills from the effective config: disabled agents are not written, `.claude/rules/aidlc.md` gains a `## Project Tuning` section, and only allow-listed skills are copied (`--skills a,b,c` overrides the allow-list for that install). AI-DLC agents and skills that are not selected are removed from `<dir>/.claude/` and added to `<dir>/.claude/settings.json` `permissions.deny` as `Agent(<name>)` / `Skill(<name>)`, because Claude Code prefers a user-scope `~/.claude/skills/<name>` over the project's copy and a deny rule is the only way to hide it in one project. The installer records what it manages in `<dir>/.claude/aidlc-managed.json`; reinstalls and `--uninstall` remove only those entries and keep your own deny rules. Once that manifest exists, every `tune.py ... --project` write re-syncs the install; if that sync fails after `reset --project --yes`, the error says the tuning was removed. An untuned install (no `tuning.json`, no `--skills`) records no manifest and stays exactly as before, so after you tune such a project `tune.py` cannot re-sync it: it prints "AI-DLC files in `<dir>/.claude` are not tracked by an install manifest; re-run `python3 <repo>/scripts/install.py claude-code --project <dir>` to apply the project tuning.", and `tune.py apply --project <dir> --check` exits 1 while a `tuning.json` exists. Re-running `install.py` with the tuning in place records the manifest, and later changes re-sync automatically. A `--skills` selection is kept by these re-syncs (`"skills_source": "cli"` in the manifest) until the next plain `install.py claude-code --project <dir>`, which goes back to the tuning allow-list.
+
+Only Claude Code project installs read project tuning; user-scope installs and the other harnesses use the global config. Installing into the AI-DLC home itself ignores its own `tuning.json` and prints a note. `state.py init` records a tuning snapshot (digest, summary, effective subagent cap) in the run's state; when the file changes afterwards, `state.py status` and the SessionStart hook say the change applies to the next run.
+
+## 4. Enabling the Optional Lifecycle Hook (`hooks.json`)
 
 [hooks.json](../hooks.json) defines `gate-guard` (disabled by default):
 - **`SessionStart`**: Injects active `.aidlc/state.json` summary (phase, mode, depth, active units) into new conversations.
@@ -59,7 +82,7 @@ Hooks are opt-in, so a plain `--uninstall` leaves them in place; remove them wit
 
 This repository ships the hooks enabled for Claude Code in [.claude/settings.json](../.claude/settings.json). The Antigravity hook in `hooks.json` stays disabled by default.
 
-## 4. Adding New Skills and Binding Them
+## 5. Adding New Skills and Binding Them
 
 1. Copy [skills/skill-authoring/assets/SKILL-template.md](../skills/skill-authoring/assets/SKILL-template.md) into `skills/<new-skill>/SKILL.md`.
 2. Ensure YAML frontmatter `name` matches `<new-skill>` (lowercase kebab-case, 1–64 chars) and `description` explains both what it does and when to load it.
@@ -69,7 +92,7 @@ This repository ships the hooks enabled for Claude Code in [.claude/settings.jso
    ```
 4. Validate: `python3 scripts/validate.py`.
 
-## 5. Syncing to Other Tools (`scripts/install.py`)
+## 6. Syncing to Other Tools (`scripts/install.py`)
 
 Re-run `scripts/install.py` after customizing agents or adding skills when using `--method copy`:
 
