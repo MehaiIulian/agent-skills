@@ -351,6 +351,38 @@ def _run_volume_line(state: dict[str, Any], vol: VolumeInfo | None) -> str:
     return f"[{' '.join(parts)}]" if parts else ""
 
 
+def _tuning_line(root: Path | None, state: dict[str, Any] | None = None) -> str:
+    """SessionStart text for `<root>/.aidlc/tuning.json` ('' when untuned); never raises.
+
+    With `state` (an active run), a digest differing from the one recorded at init is flagged.
+    """
+    if root is None:
+        return ""
+    try:
+        scripts_dir = PLUGIN_ROOT / "scripts"
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        from _tuning import describe_tuning, load_effective, tuning_digest
+
+        cfg = json.loads((PLUGIN_ROOT / "config" / "config.json").read_text(encoding="utf-8"))
+        tuning = load_effective(root, cfg, PLUGIN_ROOT)[1]
+        recorded = state.get("tuning") if isinstance(state, dict) else None
+        run_digest = recorded.get("digest") if isinstance(recorded, dict) else None
+        if state is None or tuning_digest(tuning) == run_digest:
+            return f"[{describe_tuning(tuning)}]" if tuning is not None else ""
+        text = describe_tuning(tuning) if tuning is not None else "Project tuning: none"
+        return f"[{text} (changed since this run started; applies to next run)]"
+    except Exception as exc:
+        path = root / ".aidlc" / "tuning.json"
+        try:
+            from _tuning import path_present  # lstat-based: an untraversable .aidlc raises
+
+            present = path_present(path)
+        except Exception:
+            present = True  # cannot stat it: report the load error rather than drop it
+        return f"[Project tuning unreadable: {exc}]" if present else ""
+
+
 _GUARDED_EVENTS = ("SessionStart", "PreToolUse")
 
 
@@ -443,8 +475,11 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
         return _check_context_rotation(payload)
 
     if state is None:
-        if event == "SessionStart" and vol is not None:
-            return {"injectSteps": [{"userMessage": _volume_line(vol)}]}
+        if event == "SessionStart":
+            roots = _candidate_roots(payload)
+            text = " ".join(t for t in (_volume_line(vol), _tuning_line(roots[0] if roots else None)) if t)
+            if text:
+                return {"injectSteps": [{"userMessage": text}]}
         return {}
 
     phase = state.get("phase", "")
@@ -454,8 +489,9 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
 
     if event == "SessionStart":
         if phase == "completed":
-            if vol is not None:
-                return {"injectSteps": [{"userMessage": _volume_line(vol)}]}
+            text = " ".join(t for t in (_volume_line(vol), _tuning_line(project_root)) if t)
+            if text:
+                return {"injectSteps": [{"userMessage": text}]}
             return {}
         units = state.get("units", {})
         active_units = [
@@ -472,6 +508,9 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
         run_volume = _run_volume_line(state, vol)
         if run_volume:
             summary += " " + run_volume
+        run_tuning = _tuning_line(project_root, state)
+        if run_tuning:
+            summary += " " + run_tuning
         if isinstance(pending_rb, dict) and pending_rb:
             summary += (
                 f" [ROLLBACK REVIEW REQUIRED: {pending_rb.get('id', 'rollback')}] "

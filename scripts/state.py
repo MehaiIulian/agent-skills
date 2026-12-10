@@ -65,6 +65,7 @@ from _traceability import (
     parse_req_ids_csv,
     render_traceability_markdown,
 )
+from _tuning import TuningError, describe_tuning, load_effective, tuning_digest
 
 VALID_PHASES = ("triage", "inception", "construction", "operation", "completed")
 VALID_MODES = ("strict", "balanced", "autonomous")
@@ -206,6 +207,23 @@ def allow_fast_track_skip_inception(mode: str) -> bool:
     return mode != "strict"
 
 
+def _tuning_record(project: Path, cfg: dict[str, Any], level_settings: dict[str, Any]) -> dict[str, Any] | None:
+    """Snapshot of the project's tuning.json for a new run (None when untuned).
+
+    Raises TuningError when the file is malformed or invalid. The recorded subagent cap follows
+    BR-7: a tuning override wins over the volume level, which wins over the global config.
+    """
+    effective, tuning = load_effective(project, cfg, PLUGIN_ROOT)
+    if tuning is None:
+        return None
+    orch = tuning.get("orchestration") or {}
+    if "max_parallel_subagents" in orch or "max_parallel_subagents" not in level_settings:
+        cap = effective.get("orchestration", {}).get("max_parallel_subagents")
+    else:
+        cap = level_settings["max_parallel_subagents"]
+    return {"digest": tuning_digest(tuning), "summary": describe_tuning(tuning), "max_parallel_subagents": cap}
+
+
 def cmd_init(args: argparse.Namespace) -> int:
     project = Path(args.project).resolve()
     base = aidlc_dir(project)
@@ -236,6 +254,11 @@ def cmd_init(args: argparse.Namespace) -> int:
                 return 1
         mode = args.mode or level_settings.get("mode") or gov.get("mode", "balanced")
         depth = args.depth or level_settings.get("default_depth") or gov.get("default_depth", "auto")
+        try:
+            tuning_record = _tuning_record(project, cfg, level_settings)
+        except (TuningError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
 
         for sub in ("inception", "construction", "operation", "handoffs", "rollbacks", "audit", "approvals"):
             (base / sub).mkdir(parents=True, exist_ok=True)
@@ -283,6 +306,9 @@ def cmd_init(args: argparse.Namespace) -> int:
             state["volume"] = vol[0]
             state["volume_settings"] = level_settings
             init_data["volume"] = vol[0]
+        if tuning_record is not None:
+            state["tuning"] = tuning_record
+            init_data["tuning"] = tuning_record["digest"]
         _record_audit(project, state, "init", init_data)
         save_state(project, state)
     print(
@@ -343,6 +369,32 @@ def _print_run_volume(project: Path, state: dict[str, Any]) -> None:
         print(f"Profile: {change}")
 
 
+def _print_run_tuning(project: Path, state: dict[str, Any]) -> None:
+    """Show the tuning recorded for this run and whether tuning.json changed since (BR-8).
+
+    The current file is loaded and validated like `init` and the hook do (BR-6): a file that
+    parses but has invalid contents is reported as invalid, not as a change.
+    """
+    run = state.get("tuning") if isinstance(state.get("tuning"), dict) else None
+    try:
+        current = load_effective(project, load_plugin_defaults(), PLUGIN_ROOT)[1]
+    except (TuningError, OSError) as exc:
+        if run is not None:
+            print(f"Tuning : {run.get('summary', '')}")
+        errors = getattr(exc, "errors", None)
+        if errors:
+            print(f"Tuning : invalid ({'; '.join(errors)})")
+        else:
+            print(f"Tuning : unreadable ({exc})")
+        return
+    if run is None and current is None:
+        return
+    summary = run.get("summary", "") if run is not None else "none when this run started"
+    changed = tuning_digest(current) != (run.get("digest") if run is not None else None)
+    note = " (changed since run start; applies to next run)" if changed else ""
+    print(f"Tuning : {summary}{note}")
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     project = Path(args.project).resolve()
     state = load_state(project)
@@ -353,6 +405,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"Title  : {state['title']}")
     print(f"Phase  : {state['phase']} (mode={state['mode']}, depth={state['depth']})")
     _print_run_volume(project, state)
+    _print_run_tuning(project, state)
     if state.get("triage_rationale"):
         print(f"Triage : {state['triage_rationale']}")
     print("Gates  :")
