@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
+import os
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,6 +17,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from _volume import effective_settings, volume_levels
+import _tuning
 from _frontmatter import (
     KEBAB_CASE_RE,
     RESERVED_AGENT_NAMES,
@@ -356,52 +360,62 @@ def _sync_claude_agents(
     return changed
 
 
-def cmd_show(repo_root: Path, args: argparse.Namespace) -> int:
-    cfg = load_json(repo_root / "config" / "config.json")
+def _show_lines(
+    cfg: dict[str, Any], source: str, marks: dict[str, set[str]] | None = None
+) -> list[str]:
+    """Lines printed by `show`. `marks` (from `_tuning.overridden_fields`) adds a `*` to
+    each overridden field; without marks the output is the global `show` output."""
+    marks = marks or {}
+
+    def star(section: str, key: str) -> str:
+        return "*" if key in marks.get(section, set()) else ""
+
+    def o(key: str) -> str:
+        return star("orchestration", key)
+
     gov = cfg["governance"]
     orch = cfg["orchestration"]
     mode = gov["mode"]
     gates = gov["modes"][mode]["gates"]
 
-    print(f"AI-DLC Configuration ({repo_root / 'config' / 'config.json'})")
-    print("=" * 72)
-    print(f"Governance Mode : {mode} (default depth: {gov['default_depth']})")
-    print(
+    lines = [
+        f"AI-DLC Configuration ({source})",
+        "=" * 72,
+        f"Governance Mode : {mode} (default depth: {gov['default_depth']})",
         "Gate Approvers  : "
         f"inception->construction={gates['inception_to_construction']}, "
         f"construction->operation={gates['construction_to_operation']}, "
-        f"operation->completed={gates['operation_to_completed']}"
-    )
-    print(
-        f"Orchestration   : protocol={orch['protocol']}, "
-        f"dynamic_subagents={orch['allow_dynamic_subagents']}, "
-        f"max_depth={orch['max_nesting_depth']}, "
-        f"max_parallel={orch['max_parallel_subagents']}, "
-        f"default_child_model={orch['default_dynamic_subagent_model']}"
-    )
-    print(
+        f"operation->completed={gates['operation_to_completed']}",
+        f"Orchestration   : protocol={orch['protocol']}{o('protocol')}, "
+        f"dynamic_subagents={orch['allow_dynamic_subagents']}{o('allow_dynamic_subagents')}, "
+        f"max_depth={orch['max_nesting_depth']}{o('max_nesting_depth')}, "
+        f"max_parallel={orch['max_parallel_subagents']}{o('max_parallel_subagents')}, "
+        f"default_child_model={orch['default_dynamic_subagent_model']}{o('default_dynamic_subagent_model')}",
         f"Verification    : require_verifier={orch['require_verifier_for_code_changes']}, "
         f"require_security={orch['require_security_audit_for_sensitive_changes']}, "
-        f"max_review_rounds={orch['max_review_rounds']}, "
-        f"author_workspace={orch['workspace_isolation_for_parallel_authors']}, "
-        f"fast_track_conductor_may_author={orch.get('fast_track_conductor_may_author', False)}"
-    )
-    print(
-        f"Context Guard   : rotate_at={orch.get('context_rotation_threshold_pct', 50)}%, "
-        f"max_steps={orch.get('max_steps_before_handoff', 25)}, "
-        f"fresh_per_unit={orch.get('fresh_subagent_per_unit', True)}, "
-        f"handoff_max_tokens={orch.get('handoff_max_tokens', 1500)}"
-    )
+        f"max_review_rounds={orch['max_review_rounds']}{o('max_review_rounds')}, "
+        f"author_workspace={orch['workspace_isolation_for_parallel_authors']}"
+        f"{o('workspace_isolation_for_parallel_authors')}, "
+        f"fast_track_conductor_may_author={orch.get('fast_track_conductor_may_author', False)}",
+        f"Context Guard   : rotate_at={orch.get('context_rotation_threshold_pct', 50)}%"
+        f"{o('context_rotation_threshold_pct')}, "
+        f"max_steps={orch.get('max_steps_before_handoff', 25)}{o('max_steps_before_handoff')}, "
+        f"fresh_per_unit={orch.get('fresh_subagent_per_unit', True)}{o('fresh_subagent_per_unit')}, "
+        f"handoff_max_tokens={orch.get('handoff_max_tokens', 1500)}",
+    ]
     levels = volume_levels(cfg)
     if levels:
-        print(
+        lines.append(
             "Volume levels   : "
             + ", ".join(f"{lvl}={levels[lvl].get('name', '')}" for lvl in sorted(levels))
             + " (per project: state.py volume --project <dir> <level>)"
         )
-    print("\nAgents:")
-    print("-" * 72)
+    lines.extend(["", "Agents:", "-" * 72])
     for name, spec in cfg["agents"].items():
+
+        def a(key: str) -> str:
+            return star(f"agents.{name}", key)
+
         status = "ON" if spec["enabled"] else "OFF"
         roles = []
         if spec["mainAgent"]:
@@ -409,21 +423,41 @@ def cmd_show(repo_root: Path, args: argparse.Namespace) -> int:
         if spec["subagent"]:
             roles.append("sub")
         role_str = "/".join(roles) or "none"
-        print(
-            f"- {name} [{status}] phase={spec['phase']} model={spec['model']} "
+        lines.append(
+            f"- {name} [{status}{a('enabled')}] phase={spec['phase']} model={spec['model']}{a('model')} "
             f"roles={role_str} policy={spec['commandExecutionPolicy']} "
-            f"spawn={spec['can_spawn_subagents']}({spec['max_subagents']})"
+            f"spawn={spec['can_spawn_subagents']}{a('can_spawn_subagents')}"
+            f"({spec['max_subagents']}{a('max_subagents')})"
         )
-        print(f"    tools : {', '.join(spec['tools']) or '(none)'}")
-        print(f"    skills: {', '.join(spec['skills']) or '(none)'}")
-        if spec.get("custom_instructions"):
-            print(f"    notes : {len(spec['custom_instructions'])} custom instruction(s)")
-            for idx, inst in enumerate(spec["custom_instructions"], 1):
-                print(f"      {idx}. {inst}")
+        lines.append(f"    {'tools' + a('tools'):<6}: {', '.join(spec['tools']) or '(none)'}")
+        lines.append(f"    {'skills' + a('skills'):<6}: {', '.join(spec['skills']) or '(none)'}")
+        notes = spec.get("custom_instructions") or []
+        if notes or a("custom_instructions"):
+            lines.append(f"    {'notes' + a('custom_instructions'):<6}: {len(notes)} custom instruction(s)")
+            for idx, inst in enumerate(notes, 1):
+                lines.append(f"      {idx}. {inst}")
+    return lines
+
+
+def cmd_show(repo_root: Path, args: argparse.Namespace) -> int:
+    cfg_path = repo_root / "config" / "config.json"
+    cfg = load_json(cfg_path)
+    if getattr(args, "project", None) is not None:
+        return _show_project(repo_root, cfg, args)
+    for line in _show_lines(cfg, str(cfg_path)):
+        print(line)
     return 0
 
 
 def cmd_set_mode(repo_root: Path, args: argparse.Namespace) -> int:
+    if args.project is not None:
+        print(
+            "Error: the governance mode is not tuned per project. Set the project's volume instead: "
+            f"python3 {repo_root / 'scripts' / 'state.py'} volume --project <dir> <0-4> "
+            "(or run set-mode without --project to change the global mode).",
+            file=sys.stderr,
+        )
+        return 1
     cfg_path = repo_root / "config" / "config.json"
     cfg = load_json(cfg_path)
     cfg["governance"]["mode"] = args.mode
@@ -435,51 +469,51 @@ def cmd_set_mode(repo_root: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+# (flag dest, config key, inclusive range or None), in the order the CLI applies them.
+ORCHESTRATION_FLAGS: tuple[tuple[str, str, tuple[int, int] | None], ...] = (
+    ("protocol", "protocol", None),
+    ("dynamic_subagents", "allow_dynamic_subagents", None),
+    ("max_depth", "max_nesting_depth", (1, 5)),
+    ("max_parallel", "max_parallel_subagents", (1, 12)),
+    ("default_model", "default_dynamic_subagent_model", None),
+    ("require_verifier", "require_verifier_for_code_changes", None),
+    ("require_security", "require_security_audit_for_sensitive_changes", None),
+    ("max_review_rounds", "max_review_rounds", (1, 10)),
+    ("workspace_isolation", "workspace_isolation_for_parallel_authors", None),
+    ("context_threshold_pct", "context_rotation_threshold_pct", (20, 90)),
+    ("max_steps_handoff", "max_steps_before_handoff", (5, 100)),
+    ("fresh_per_unit", "fresh_subagent_per_unit", None),
+    ("fast_track_self_author", "fast_track_conductor_may_author", None),
+)
+
+
+def _flag(dest: str) -> str:
+    return "--" + dest.replace("_", "-")
+
+
+def _orchestration_updates(args: argparse.Namespace) -> tuple[dict[str, Any], str | None]:
+    """Config updates requested by `set-orchestration` flags, or the first range error."""
+    updates: dict[str, Any] = {}
+    for dest, key, bounds in ORCHESTRATION_FLAGS:
+        value = getattr(args, dest)
+        if value is None:
+            continue
+        if bounds is not None and not bounds[0] <= value <= bounds[1]:
+            return {}, f"Error: {_flag(dest)} must be between {bounds[0]} and {bounds[1]}."
+        updates[key] = value
+    return updates, None
+
+
 def cmd_set_orchestration(repo_root: Path, args: argparse.Namespace) -> int:
+    if args.project is not None:
+        return _set_orchestration_project(repo_root, args)
     cfg_path = repo_root / "config" / "config.json"
     cfg = load_json(cfg_path)
-    orch = cfg["orchestration"]
-    if args.protocol is not None:
-        orch["protocol"] = args.protocol
-    if args.dynamic_subagents is not None:
-        orch["allow_dynamic_subagents"] = args.dynamic_subagents
-    if args.max_depth is not None:
-        if not 1 <= args.max_depth <= 5:
-            print("Error: --max-depth must be between 1 and 5.", file=sys.stderr)
-            return 1
-        orch["max_nesting_depth"] = args.max_depth
-    if args.max_parallel is not None:
-        if not 1 <= args.max_parallel <= 12:
-            print("Error: --max-parallel must be between 1 and 12.", file=sys.stderr)
-            return 1
-        orch["max_parallel_subagents"] = args.max_parallel
-    if args.default_model is not None:
-        orch["default_dynamic_subagent_model"] = args.default_model
-    if args.require_verifier is not None:
-        orch["require_verifier_for_code_changes"] = args.require_verifier
-    if args.require_security is not None:
-        orch["require_security_audit_for_sensitive_changes"] = args.require_security
-    if args.max_review_rounds is not None:
-        if not 1 <= args.max_review_rounds <= 10:
-            print("Error: --max-review-rounds must be between 1 and 10.", file=sys.stderr)
-            return 1
-        orch["max_review_rounds"] = args.max_review_rounds
-    if args.workspace_isolation is not None:
-        orch["workspace_isolation_for_parallel_authors"] = args.workspace_isolation
-    if args.context_threshold_pct is not None:
-        if not 20 <= args.context_threshold_pct <= 90:
-            print("Error: --context-threshold-pct must be between 20 and 90.", file=sys.stderr)
-            return 1
-        orch["context_rotation_threshold_pct"] = args.context_threshold_pct
-    if args.max_steps_handoff is not None:
-        if not 5 <= args.max_steps_handoff <= 100:
-            print("Error: --max-steps-handoff must be between 5 and 100.", file=sys.stderr)
-            return 1
-        orch["max_steps_before_handoff"] = args.max_steps_handoff
-    if args.fresh_per_unit is not None:
-        orch["fresh_subagent_per_unit"] = args.fresh_per_unit
-    if args.fast_track_self_author is not None:
-        orch["fast_track_conductor_may_author"] = args.fast_track_self_author
+    updates, error = _orchestration_updates(args)
+    if error:
+        print(error, file=sys.stderr)
+        return 1
+    cfg["orchestration"].update(updates)
 
     save_json(cfg_path, cfg)
     _, changed = apply_config(repo_root)
@@ -487,20 +521,10 @@ def cmd_set_orchestration(repo_root: Path, args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_tune_agent(repo_root: Path, args: argparse.Namespace) -> int:
-    cfg_path = repo_root / "config" / "config.json"
-    cfg = load_json(cfg_path)
-    agents = cfg["agents"]
-    if args.name not in agents:
-        print(
-            f"Error: unknown agent '{args.name}'. Known: {', '.join(sorted(agents))}",
-            file=sys.stderr,
-        )
-        return 1
-
-    spec = agents[args.name]
-    known_skills = discover_skills(repo_root)
-
+def _apply_agent_flags(
+    spec: dict[str, Any], args: argparse.Namespace, known_skills: set[str], repo_root: Path
+) -> str | None:
+    """Apply `tune-agent` flags to `spec` in place; return the first error message, if any."""
     if args.model is not None:
         spec["model"] = args.model
     if args.exec_policy is not None:
@@ -517,23 +541,19 @@ def cmd_tune_agent(repo_root: Path, args: argparse.Namespace) -> int:
         spec["can_spawn_subagents"] = args.can_spawn
     if args.max_subagents is not None:
         if not 0 <= args.max_subagents <= 12:
-            print("Error: --max-subagents must be between 0 and 12.", file=sys.stderr)
-            return 1
+            return "Error: --max-subagents must be between 0 and 12."
         spec["max_subagents"] = args.max_subagents
     if args.description is not None:
         if not args.description.strip():
-            print("Error: --description cannot be empty.", file=sys.stderr)
-            return 1
+            return "Error: --description cannot be empty."
         spec["description"] = args.description.strip()
 
     for skill in args.add_skill:
         if skill not in known_skills:
-            print(
+            return (
                 f"Error: skill '{skill}' not found under {repo_root / 'skills'}. "
-                f"Available: {', '.join(sorted(known_skills))}",
-                file=sys.stderr,
+                f"Available: {', '.join(sorted(known_skills))}"
             )
-            return 1
         if skill not in spec["skills"]:
             spec["skills"].append(skill)
 
@@ -543,12 +563,10 @@ def cmd_tune_agent(repo_root: Path, args: argparse.Namespace) -> int:
 
     for tool in args.add_tool:
         if tool not in VALID_ANTIGRAVITY_TOOLS_SET:
-            print(
+            return (
                 f"Error: invalid Antigravity tool '{tool}'. "
-                f"Allowed: {', '.join(VALID_ANTIGRAVITY_TOOLS)}",
-                file=sys.stderr,
+                f"Allowed: {', '.join(VALID_ANTIGRAVITY_TOOLS)}"
             )
-            return 1
         if tool not in spec["tools"]:
             spec["tools"].append(tool)
 
@@ -562,6 +580,29 @@ def cmd_tune_agent(repo_root: Path, args: argparse.Namespace) -> int:
         cleaned = inst.strip()
         if cleaned and cleaned not in spec["custom_instructions"]:
             spec["custom_instructions"].append(cleaned)
+    return None
+
+
+def cmd_tune_agent(repo_root: Path, args: argparse.Namespace) -> int:
+    if args.project is not None:
+        return _tune_agent_project(repo_root, args)
+    if args.reset:
+        print("Error: --reset needs --project <dir> (it drops that project's overrides).", file=sys.stderr)
+        return 1
+    cfg_path = repo_root / "config" / "config.json"
+    cfg = load_json(cfg_path)
+    agents = cfg["agents"]
+    if args.name not in agents:
+        print(
+            f"Error: unknown agent '{args.name}'. Known: {', '.join(sorted(agents))}",
+            file=sys.stderr,
+        )
+        return 1
+
+    error = _apply_agent_flags(agents[args.name], args, discover_skills(repo_root), repo_root)
+    if error:
+        print(error, file=sys.stderr)
+        return 1
 
     save_json(cfg_path, cfg)
     _, changed = apply_config(repo_root)
@@ -570,6 +611,13 @@ def cmd_tune_agent(repo_root: Path, args: argparse.Namespace) -> int:
 
 
 def cmd_create_agent(repo_root: Path, args: argparse.Namespace) -> int:
+    if args.project is not None:
+        print(
+            "Error: create-agent is global-only (new roles live in config/config.json). Run it without "
+            "--project, then tune the new agent for a project with tune-agent <name> --project <dir>.",
+            file=sys.stderr,
+        )
+        return 1
     name = args.name.strip()
     if not KEBAB_CASE_RE.match(name):
         print(f"Error: agent name '{name}' must be lowercase kebab-case.", file=sys.stderr)
@@ -630,6 +678,8 @@ def cmd_create_agent(repo_root: Path, args: argparse.Namespace) -> int:
 
 
 def cmd_apply(repo_root: Path, args: argparse.Namespace) -> int:
+    if args.project is not None:
+        return _apply_project(repo_root, args)
     cfg_path = Path(args.config).resolve() if args.config else None
     in_sync, changed = apply_config(
         repo_root, cfg_path=cfg_path, dry_run=args.dry_run, check=args.check
@@ -649,12 +699,432 @@ def cmd_apply(repo_root: Path, args: argparse.Namespace) -> int:
 
 
 def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
+    if args.project is not None:
+        return _reset_project(repo_root, args)
     defaults_path = repo_root / "config" / "defaults.json"
     cfg_path = repo_root / "config" / "config.json"
     cfg_path.write_text(defaults_path.read_text(encoding="utf-8"), encoding="utf-8")
     _, changed = apply_config(repo_root)
     print(f"Reset config to defaults. Synced {len(changed)} file(s).")
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Per-project tuning (`--project <dir>`): sparse overrides in <dir>/.aidlc/tuning.json.
+# These paths never write config/config.json, agents/*.md, rules/gates.md or the repo's
+# .claude/agents/ (BR-2); global commands without --project are unchanged.
+# ---------------------------------------------------------------------------
+GLOBAL_ONLY_AGENT_FLAGS = (
+    ("description", "--description"),
+    ("exec_policy", "--exec-policy"),
+    ("main_agent", "--main-agent"),
+    ("subagent", "--subagent"),
+)
+SECTION_KEYS = ("agents", "orchestration", "skills")
+PATH_OPTIONS = ("--project", "--repo-root")  # kept out of the tuning history
+
+
+def _err(message: str) -> int:
+    print(message, file=sys.stderr)
+    return 1
+
+
+def _print_errors(heading: str, errors: list[str]) -> int:
+    print(heading, file=sys.stderr)
+    for error in errors:
+        print(f"  - {error}", file=sys.stderr)
+    return 1
+
+
+def _project_dir(args: argparse.Namespace) -> Path | None:
+    """Resolved `--project` directory, or None (error printed) when it is not a directory."""
+    project = Path(args.project).expanduser().resolve()
+    if not project.is_dir():
+        print(f"Error: project directory not found: {project}", file=sys.stderr)
+        return None
+    return project
+
+
+def _load_project_tuning(project: Path) -> tuple[dict[str, Any] | None, int | None]:
+    """(tuning or None, exit code on error). Malformed files fail loudly (BR-6)."""
+    try:
+        return _tuning.load_tuning(project), None
+    except _tuning.TuningError as exc:
+        return None, _print_errors(f"Error: cannot read project tuning: {exc}", exc.errors)
+
+
+def _sections(tuning: dict[str, Any] | None) -> dict[str, Any]:
+    """The tunable sections of a tuning document (copies; metadata dropped)."""
+    tuning = tuning or {}
+    return {key: copy.deepcopy(tuning[key]) for key in SECTION_KEYS if tuning.get(key) is not None}
+
+
+def _normalized(sections: dict[str, Any]) -> dict[str, Any]:
+    """Sections as `write_tuning` would store them (empty agent entries/sections dropped)."""
+    out: dict[str, Any] = {}
+    agents = sections.get("agents")
+    if isinstance(agents, dict):
+        agents = {name: o for name, o in agents.items() if o}
+    if agents:
+        out["agents"] = agents
+    if sections.get("orchestration"):
+        out["orchestration"] = sections["orchestration"]
+    if sections.get("skills") is not None:
+        out["skills"] = sections["skills"]
+    return out
+
+
+def _shape_errors(sections: dict[str, Any], agent: str | None = None) -> list[str]:
+    """Structural problems that make a tuning impossible to edit field by field."""
+    errors: list[str] = []
+    agents = sections.get("agents", {})
+    if not isinstance(agents, dict):
+        errors.append("agents must be an object keyed by agent name.")
+    elif agent is not None and agent in agents:
+        override = agents[agent]
+        if not isinstance(override, dict):
+            errors.append(f"agents.{agent} must be an object.")
+        else:
+            for field in ("tools", "skills", "custom_instructions"):
+                value = override.get(field, [])
+                if not (isinstance(value, list) and all(isinstance(v, str) for v in value)):
+                    errors.append(f"agents.{agent}.{field} must be a list of strings.")
+    if not isinstance(sections.get("orchestration", {}), dict):
+        errors.append("orchestration must be an object.")
+    return errors
+
+
+def _change_summary(args: argparse.Namespace) -> str:
+    """Short command summary for the tuning history (no --project/--repo-root paths)."""
+    argv = list(getattr(args, "argv", None) or [])
+    out: list[str] = []
+    skip = False
+    for token in argv:
+        if skip:
+            skip = False
+            continue
+        name, has_value, _ = token.partition("=")
+        # argparse accepts unambiguous prefixes (e.g. --proj), so match those too.
+        if len(name) > 2 and any(opt.startswith(name) for opt in PATH_OPTIONS):
+            skip = not has_value
+            continue
+        out.append(token)
+    return shlex.join(out) or args.command
+
+
+def _install_command(repo_root: Path, project: Path) -> str:
+    return shlex.join(["python3", str(repo_root / "scripts" / "install.py"), "claude-code",
+                       "--project", str(project)])
+
+
+def _has_untracked_aidlc_agents(repo_root: Path, project: Path) -> bool:
+    """True when `<project>/.claude/agents/` holds AI-DLC agent files but no install manifest
+    tracks them, so project tuning cannot reach them (an untuned install records no manifest).
+
+    Uses lstat only: a symlinked `.claude` or `agents` directory is never followed (False).
+    """
+    import install  # local import, as in _sync_claude_agents
+
+    base = project / ".claude"
+    agents_dir = base / "agents"
+    try:
+        if base.is_symlink() or agents_dir.is_symlink() or not agents_dir.is_dir():
+            return False
+        if os.path.lexists(base / install.MANIFEST_FILE):
+            return False
+        names = {f"{name}.md" for name in load_json(repo_root / "config" / "config.json")["agents"]}
+        with os.scandir(agents_dir) as entries:
+            return any(
+                entry.name in names and (entry.is_symlink() or entry.is_file(follow_symlinks=False))
+                for entry in entries
+            )
+    except OSError:
+        return False
+
+
+def _untracked_message(repo_root: Path, project: Path) -> str:
+    return (
+        f"AI-DLC files in {project / '.claude'} are not tracked by an install manifest; re-run "
+        f"`{_install_command(repo_root, project)}` to apply the project tuning."
+    )
+
+
+def _tuned_untracked(repo_root: Path, project: Path) -> bool:
+    """A project tuning exists but untracked AI-DLC agent files cannot receive it (M1)."""
+    try:
+        tuned = _tuning.tuning_present(project)
+    except (_tuning.TuningError, OSError):
+        tuned = True  # unreadable tuning still counts as present: report rather than hide it
+    return tuned and _has_untracked_aidlc_agents(repo_root, project)
+
+
+def _sync_after_write(repo_root: Path, project: Path, outcome: str = "saved") -> int:
+    """Refresh the project's Claude Code install (if any) after its tuning was `outcome`."""
+    import install  # local import, as in _sync_claude_agents
+
+    if install.is_self_install(repo_root, project, "project", None):
+        print(install.SELF_INSTALL_NOTE)
+        return 0
+    manifest = project / ".claude" / install.MANIFEST_FILE
+    try:
+        manifest_present = _tuning.path_present(manifest)
+    except _tuning.TuningError as exc:  # e.g. an untraversable .claude: never read as "absent"
+        return _err(f"Error: tuning {outcome}, but syncing the project install failed: {exc}")
+    if not manifest_present:
+        if _tuned_untracked(repo_root, project):
+            print(_untracked_message(repo_root, project))
+            return 0
+        cmd = _install_command(repo_root, project)
+        print(f"No AI-DLC project install recorded in {project / '.claude'}. To install it, run: {cmd}")
+        return 0
+    try:
+        in_sync, changed = install.sync_project_install(repo_root, project)
+    except (ValueError, OSError) as exc:  # _tuning.TuningError is a ValueError
+        return _err(f"Error: tuning {outcome}, but syncing the project install failed: {exc}")
+    if in_sync:
+        print(f"Project install in {project / '.claude'} already in sync.")
+    else:
+        print(f"Synced project install: {len(changed)} file(s): {', '.join(changed)}")
+    return 0
+
+
+def _save_project_tuning(
+    repo_root: Path,
+    project: Path,
+    cfg: dict[str, Any],
+    old: dict[str, Any] | None,
+    sections: dict[str, Any],
+    args: argparse.Namespace,
+    done: str,
+) -> int:
+    """Validate the whole resulting tuning; write it and sync the install, or write nothing."""
+    path = _tuning.tuning_path(project)
+    new = _normalized(sections)
+    # Validate the new sections together with the rest of the old file (version, metadata,
+    # unknown keys), so a rewrite never silently drops something invalid (BR-6). This runs
+    # before the "No change" check, so a no-op edit never hides an invalid existing tuning.
+    candidate = {k: v for k, v in (old or {}).items() if k not in SECTION_KEYS}
+    candidate.update(new)
+    errors = _tuning.validate_tuning(candidate, cfg, discover_skills(repo_root))
+    if errors:
+        return _print_errors(f"Error: project tuning would be invalid; nothing written to {path}:", errors)
+    if new == _normalized(_sections(old)):
+        print(f"No change to project tuning ({path}).")
+        return 0
+    _tuning.write_tuning(project, new, set_by="cli", change=_change_summary(args))
+    print(f"{done} Saved {path}.")
+    return _sync_after_write(repo_root, project)
+
+
+def _project_context(
+    repo_root: Path, args: argparse.Namespace
+) -> tuple[Path, dict[str, Any], dict[str, Any] | None] | int:
+    project = _project_dir(args)
+    if project is None:
+        return 1
+    tuning, code = _load_project_tuning(project)
+    if code is not None:
+        return code
+    return project, load_json(repo_root / "config" / "config.json"), tuning
+
+
+def _tune_agent_project(repo_root: Path, args: argparse.Namespace) -> int:
+    used = [flag for dest, flag in GLOBAL_ONLY_AGENT_FLAGS if getattr(args, dest) is not None]
+    if used:
+        return _err(
+            f"Error: {', '.join(used)} cannot be tuned per project (global-only); "
+            "run tune-agent without --project to change it globally."
+        )
+    edits = any(
+        [args.model is not None, args.enable, args.disable, args.can_spawn is not None,
+         args.max_subagents is not None, args.add_skill, args.remove_skill, args.add_tool,
+         args.remove_tool, args.instruction, args.clear_instructions]
+    )
+    if args.reset and edits:
+        return _err("Error: --reset cannot be combined with other tune-agent flags.")
+    ctx = _project_context(repo_root, args)
+    if isinstance(ctx, int):
+        return ctx
+    project, cfg, old = ctx
+    if args.name not in cfg["agents"]:
+        return _err(f"Error: unknown agent '{args.name}'. Known: {', '.join(sorted(cfg['agents']))}")
+
+    sections = _sections(old)
+    # --reset drops the agent's entry, so it may repair a malformed entry for that agent.
+    shape = _shape_errors(sections, None if args.reset else args.name)
+    if shape:
+        return _print_errors(
+            f"Error: {_tuning.tuning_path(project)} is malformed (fix it, or use "
+            f"tune-agent {args.name} --project <dir> --reset / reset --project <dir> --yes):",
+            shape,
+        )
+    agents = sections.setdefault("agents", {})
+    if args.reset:
+        agents.pop(args.name, None)
+        return _save_project_tuning(repo_root, project, cfg, old, sections, args,
+                                    f"Reset project overrides for agent '{args.name}'.")
+
+    global_spec = cfg["agents"][args.name]
+    override = agents.get(args.name, {})
+    spec = copy.deepcopy(global_spec)
+    spec.setdefault("custom_instructions", [])
+    spec.update({k: copy.deepcopy(v) for k, v in override.items() if k in _tuning.AGENT_FIELDS})
+    error = _apply_agent_flags(spec, args, discover_skills(repo_root), repo_root)
+    if error:
+        return _err(error)
+
+    new_override = dict(override)  # keeps unknown fields so validation still reports them
+    for field in _tuning.AGENT_FIELDS:
+        default = [] if field == "custom_instructions" else None
+        if field in spec and spec[field] != global_spec.get(field, default):
+            new_override[field] = spec[field]
+        else:
+            new_override.pop(field, None)
+    agents[args.name] = new_override
+    return _save_project_tuning(repo_root, project, cfg, old, sections, args,
+                                f"Tuned agent '{args.name}' for project {project}.")
+
+
+def _set_orchestration_project(repo_root: Path, args: argparse.Namespace) -> int:
+    locked = [
+        _flag(dest) for dest, key, _ in ORCHESTRATION_FLAGS
+        if key in _tuning.LOCKED_ORCHESTRATION_KEYS and getattr(args, dest) is not None
+    ]
+    if locked:
+        return _err(
+            f"Error: {', '.join(locked)} {'is' if len(locked) == 1 else 'are'} global-only "
+            "(verification settings cannot be overridden per project); nothing written."
+        )
+    updates, error = _orchestration_updates(args)
+    if error:
+        return _err(error)
+    ctx = _project_context(repo_root, args)
+    if isinstance(ctx, int):
+        return ctx
+    project, cfg, old = ctx
+    sections = _sections(old)
+    shape = _shape_errors(sections)
+    if shape:
+        return _print_errors(f"Error: {_tuning.tuning_path(project)} is malformed:", shape)
+    orch = sections.setdefault("orchestration", {})
+    for key, value in updates.items():
+        if value == cfg["orchestration"].get(key):
+            orch.pop(key, None)
+        else:
+            orch[key] = value
+    return _save_project_tuning(repo_root, project, cfg, old, sections, args,
+                                f"Updated orchestration settings for project {project}.")
+
+
+def cmd_set_skills(repo_root: Path, args: argparse.Namespace) -> int:
+    chosen: list[str] | None = None
+    if not args.all:
+        chosen = sorted({s.strip() for s in args.skills.split(",") if s.strip()})
+        if not chosen:
+            return _err("Error: --skills needs at least one skill name (or use --all).")
+    ctx = _project_context(repo_root, args)
+    if isinstance(ctx, int):
+        return ctx
+    project, cfg, old = ctx
+    sections = _sections(old)
+    if chosen is None:
+        sections.pop("skills", None)
+        done = "Cleared the project skill allow-list (all skills)."
+    else:
+        sections["skills"] = chosen
+        done = f"Set the project skill allow-list ({len(chosen)} skill(s))."
+    return _save_project_tuning(repo_root, project, cfg, old, sections, args, done)
+
+
+def _show_project(repo_root: Path, cfg: dict[str, Any], args: argparse.Namespace) -> int:
+    project = _project_dir(args)
+    if project is None:
+        return 1
+    tuning, code = _load_project_tuning(project)
+    if code is not None:
+        return code
+    cfg_path = repo_root / "config" / "config.json"
+    path = _tuning.tuning_path(project)
+    if tuning is None:
+        for line in _show_lines(cfg, str(cfg_path)):
+            print(line)
+        print(f"Project tuning: none ({path})")
+        return 0
+    errors = _tuning.validate_tuning(tuning, cfg, discover_skills(repo_root))
+    if errors:
+        return _print_errors(f"Error: {path} is invalid:", errors)
+    marks = _tuning.overridden_fields(tuning)
+    lines = _show_lines(_tuning.effective_config(cfg, tuning), f"{cfg_path} + {path}", marks)
+    allow = tuning.get("skills")
+    skills_line = (
+        f"Skill allow-list* : {', '.join(_tuning.effective_skills(tuning, discover_skills(repo_root)))}"
+        if allow is not None
+        else "Skill allow-list  : all repo skills"
+    )
+    agents_at = lines.index("Agents:")
+    lines[agents_at - 1:agents_at - 1] = [skills_line]
+    lines.extend(["", _tuning.describe_tuning(tuning), f"(* = overridden in {path}; other fields follow {cfg_path})"])
+    for line in lines:
+        print(line)
+    return 0
+
+
+def _apply_project(repo_root: Path, args: argparse.Namespace) -> int:
+    import install  # local import, as in _sync_claude_agents
+
+    if args.config:
+        return _err("Error: --config cannot be combined with --project (projects merge config/config.json).")
+    project = _project_dir(args)
+    if project is None:
+        return 1
+    try:
+        in_sync, lines = install.sync_project_install(
+            repo_root, project, check=args.check, dry_run=args.dry_run
+        )
+    except (ValueError, OSError) as exc:
+        return _err(f"Error: {exc}")
+    if in_sync and not install.is_self_install(repo_root, project, "project", None) \
+            and _tuned_untracked(repo_root, project):
+        # M1: no manifest, so the tuning never reached these AI-DLC files.
+        if args.check:
+            return _err(_untracked_message(repo_root, project))
+        print(_untracked_message(repo_root, project))
+        return 0
+    if in_sync:
+        for line in lines:
+            print(line)
+        if not lines:
+            print(f"Project install in {project / '.claude'} is in sync.")
+        return 0
+    if args.check:
+        return _err(f"Project install out of sync with its effective config: {', '.join(lines)}")
+    action = "Would update" if args.dry_run else "Synced"
+    print(f"{action} {len(lines)} file(s): {', '.join(lines)}")
+    return 0
+
+
+def _reset_project(repo_root: Path, args: argparse.Namespace) -> int:
+    if not args.yes:
+        return _err("Error: reset --project deletes the project's tuning overrides; confirm with --yes.")
+    project = _project_dir(args)
+    if project is None:
+        return 1
+    path = _tuning.tuning_path(project)
+    try:
+        present = _tuning.path_present(path)
+    except _tuning.TuningError as exc:  # e.g. an untraversable .aidlc: never read as "absent"
+        return _err(f"Error: {exc}")
+    if not present:
+        print(f"No project tuning at {path}; nothing to reset.")
+        return 0
+    if path.is_dir() and not path.is_symlink():
+        return _err(f"Error: {path} is a directory; remove it by hand.")
+    try:
+        path.unlink()
+    except OSError as exc:
+        return _err(f"Error: could not delete {path} ({exc}).")
+    print(f"Deleted {path}; the project now follows config/config.json.")
+    return _sync_after_write(repo_root, project, outcome="removed")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -668,11 +1138,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("show", help="Show active AI-DLC config and agent roster.")
+    p_show = sub.add_parser("show", help="Show active AI-DLC config and agent roster.")
+    p_show.add_argument("--project", help="Project directory: apply this command to <dir>/.aidlc/tuning.json (per-project tuning).")
 
     p_mode = sub.add_parser("set-mode", help="Switch human verification gate mode.")
     p_mode.add_argument("mode", choices=["strict", "balanced", "autonomous"])
     p_mode.add_argument("--depth", choices=["auto", "fast-track", "standard", "deep"])
+    p_mode.add_argument("--project", help=argparse.SUPPRESS)
 
     p_orch = sub.add_parser("set-orchestration", help="Update orchestration settings.")
     p_orch.add_argument("--protocol", choices=["hybrid", "subagents", "swarm", "workflow"])
@@ -692,6 +1164,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=parse_bool_flag,
         help="Allow orchestrator to author fast-track changes itself (verifier still required).",
     )
+    p_orch.add_argument("--project", help="Project directory: apply this command to <dir>/.aidlc/tuning.json (per-project tuning).")
 
     p_agent = sub.add_parser("tune-agent", help="Tune an individual agent.")
     p_agent.add_argument("name", help="Agent identifier (e.g. developer).")
@@ -711,6 +1184,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_agent.add_argument("--instruction", action="append", default=[])
     p_agent.add_argument("--clear-instructions", action="store_true")
     p_agent.add_argument("--description")
+    p_agent.add_argument("--project", help="Project directory: apply this command to <dir>/.aidlc/tuning.json (per-project tuning).")
+    p_agent.add_argument(
+        "--reset", action="store_true", help="With --project: drop this agent's project overrides."
+    )
 
     p_create = sub.add_parser("create-agent", help="Create a new specialist agent.")
     p_create.add_argument("name", help="New agent name (lowercase kebab-case).")
@@ -730,6 +1207,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_create.add_argument(
         "--exec-policy", default="sandbox", choices=list(VALID_EXEC_POLICIES)
     )
+    p_create.add_argument("--project", help=argparse.SUPPRESS)
 
     p_apply = sub.add_parser(
         "apply", help="Sync config/config.json to agents/*.md and rules/gates.md."
@@ -737,16 +1215,34 @@ def build_parser() -> argparse.ArgumentParser:
     p_apply.add_argument("--dry-run", action="store_true")
     p_apply.add_argument("--check", action="store_true")
     p_apply.add_argument("--config")
+    p_apply.add_argument(
+        "--project",
+        help="Project directory: re-render that project's installed Claude Code files instead.",
+    )
 
     p_reset = sub.add_parser("reset", help="Reset config to config/defaults.json.")
     p_reset.add_argument("--force", action="store_true")
+    p_reset.add_argument(
+        "--project", help="Project directory: delete <dir>/.aidlc/tuning.json instead (needs --yes)."
+    )
+    p_reset.add_argument("--yes", action="store_true", help="Confirm reset --project.")
+
+    p_skills = sub.add_parser(
+        "set-skills", help="Set or clear a project's skill allow-list (per-project tuning)."
+    )
+    p_skills.add_argument("--project", required=True, help="Project directory: apply this command to <dir>/.aidlc/tuning.json (per-project tuning).")
+    skills_grp = p_skills.add_mutually_exclusive_group(required=True)
+    skills_grp.add_argument("--skills", help="Comma-separated skills the project may use.")
+    skills_grp.add_argument("--all", action="store_true", help="Clear the allow-list (all skills).")
 
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(raw)
+    args.argv = raw
     repo_root = Path(args.repo_root).resolve()
 
     handlers = {
@@ -757,6 +1253,7 @@ def main(argv: list[str] | None = None) -> int:
         "create-agent": cmd_create_agent,
         "apply": cmd_apply,
         "reset": cmd_reset,
+        "set-skills": cmd_set_skills,
     }
     return handlers[args.command](repo_root, args)
 
