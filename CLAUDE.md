@@ -120,4 +120,4 @@ python3 scripts/tune.py apply --check
 python3 -m unittest discover -s tests -v
 ```
 
-Baseline on 2026-12-09: 16 skills / 7 agents, 0 errors; 120 eval cases, 0 errors; config in sync; 360 tests OK. Never claim "passing" without running these after the final change.
+Baseline on 2026-12-09: 16 skills / 7 agents, 0 errors; 120 eval cases, 0 errors; config in sync; 367 tests OK. Never claim "passing" without running these after the final change.

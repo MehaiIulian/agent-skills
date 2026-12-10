@@ -241,37 +241,83 @@ def _home_dir() -> Path | None:
         return None
 
 
-def _session_project(payload: dict[str, Any]) -> Path | None:
-    """The session's own project dir: `$CLAUDE_PROJECT_DIR` if set, else the payload cwd (no walking)."""
-    env_root = os.environ.get("CLAUDE_PROJECT_DIR")
-    if env_root:
-        return Path(env_root)
+_ROOT_MARKERS = ("state.json", "profile.json")
+
+
+def _has_aidlc_marker(d: Path) -> bool:
+    return any((d / ".aidlc" / name).is_file() for name in _ROOT_MARKERS)
+
+
+def _is_home_or_above(d: Path, home: Path | None) -> bool:
+    return home is not None and (d == home or d in home.parents)
+
+
+def _resolved(p: Path) -> Path | None:
+    try:
+        return p.resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def _payload_cwd(payload: dict[str, Any]) -> Path | None:
     cwd = payload.get("cwd")
     return Path(cwd) if isinstance(cwd, str) and cwd else None
 
 
-def _project_root(payload: dict[str, Any]) -> Path | None:
-    """`$CLAUDE_PROJECT_DIR` if set; else the nearest dir at or above cwd holding `.git`.
+def _nearest_marker(start: Path, bound: Path) -> Path:
+    """Nearest dir from `start` up to `bound` (inclusive) holding `.aidlc/state.json` or
+    `.aidlc/profile.json`; `bound` itself when none does. `start` must be at or below `bound`."""
+    for d in (start, *start.parents):
+        if _has_aidlc_marker(d):
+            return d
+        if d == bound:
+            break
+    return bound
 
-    The walk stops below `$HOME` (HOME itself and its ancestors are never used), and when no
-    `.git` is found the cwd alone is the project, so a stray `.aidlc/` higher up never applies.
+
+def _root_from_cwd(cwd: Path, home: Path | None) -> Path:
+    """Rule for a resolved cwd without a usable `$CLAUDE_PROJECT_DIR`.
+
+    The walk's upper bound is the nearest dir at or above cwd holding `.git`, searched strictly
+    below `$HOME` (a cwd that is `$HOME` itself is used as-is). Within that bound the nearest
+    `.aidlc` marker wins, else the `.git` dir. Without a `.git` bound the cwd alone is the project.
     """
-    if os.environ.get("CLAUDE_PROJECT_DIR"):
-        return _session_project(payload)
-    start = _session_project(payload)
-    if start is None or not start.is_absolute():
-        return start
-    try:
-        resolved = start.resolve()
-    except OSError:
-        return start
-    home = _home_dir()
-    for d in (resolved, *resolved.parents):
-        if home is not None and (d == home or d in home.parents):
+    if home is not None and cwd == home:
+        return cwd
+    for d in (cwd, *cwd.parents):
+        if _is_home_or_above(d, home):
             break
         if (d / ".git").exists():
-            return d
-    return start
+            return _nearest_marker(cwd, d)
+    return cwd
+
+
+def _project_root(payload: dict[str, Any]) -> Path | None:
+    """The project whose `.aidlc/` state and profile apply.
+
+    * `$CLAUDE_PROJECT_DIR` set and the payload cwd inside it: walk from cwd up to and including
+      `$CLAUDE_PROJECT_DIR`; the nearest `.aidlc` marker wins, else `$CLAUDE_PROJECT_DIR`.
+    * cwd outside `$CLAUDE_PROJECT_DIR` (or that dir is `$HOME`/above and cwd lies below it), or no
+      env var: `_root_from_cwd` (nearest marker up to the `.git` root, never climbing into `$HOME`).
+    * No cwd: `$CLAUDE_PROJECT_DIR` (or None).
+    """
+    env = os.environ.get("CLAUDE_PROJECT_DIR")
+    env_dir = Path(env) if env else None
+    cwd = _payload_cwd(payload)
+    if cwd is None or not cwd.is_absolute():
+        return env_dir if env_dir is not None else cwd
+    resolved_cwd = _resolved(cwd)
+    if resolved_cwd is None:
+        return env_dir if env_dir is not None else cwd
+    home = _home_dir()
+    if env_dir is not None:
+        resolved_env = _resolved(env_dir)
+        if resolved_env is None:
+            return env_dir
+        inside = resolved_cwd == resolved_env or resolved_env in resolved_cwd.parents
+        if inside and (resolved_cwd == resolved_env or not _is_home_or_above(resolved_env, home)):
+            return _nearest_marker(resolved_cwd, resolved_env)
+    return _root_from_cwd(resolved_cwd, home)
 
 
 def _candidate_roots(payload: dict[str, Any]) -> list[Path]:
@@ -297,8 +343,8 @@ def _candidate_roots(payload: dict[str, Any]) -> list[Path]:
 VolumeInfo = tuple[int, dict[str, Any], dict[str, Any]]
 
 
-def _project_volume(payload: dict[str, Any], state_root: Path | None = None) -> VolumeInfo | None:
-    """(level, level spec, plugin config) for the project's profile.
+def _project_volume(payload: dict[str, Any], state_root: Path | None = None) -> tuple[Path, VolumeInfo] | None:
+    """(root, (level, level spec, plugin config)) for the project's profile.
 
     With `state_root` (where `.aidlc/state.json` was found) only that root's profile counts,
     so state and volume always describe the same project. Without state, the first candidate
@@ -317,18 +363,23 @@ def _project_volume(payload: dict[str, Any], state_root: Path | None = None) -> 
             except ProfileError:
                 continue
             if vol is not None:
-                return vol[0], vol[1], cfg
+                return root, (vol[0], vol[1], cfg)
     except Exception:
         return None
     return None
 
 
-def _volume_line(vol: VolumeInfo | None) -> str:
+def _volume_line(vol: VolumeInfo | None, root: Path | None = None) -> str:
+    """Bracketed profile summary; with `root` (multi-root sessions) the line names that root."""
     if vol is None:
         return ""
     from _volume import describe
 
-    return f"[{describe(vol[0], vol[1], vol[2])}]"
+    text = describe(vol[0], vol[1], vol[2])
+    if root is not None:
+        head, sep, tail = text.partition(": ")
+        text = f"{head} for {root}{sep}{tail}" if sep else f"{text} ({root})"
+    return f"[{text}]"
 
 
 def _run_volume_line(state: dict[str, Any], vol: VolumeInfo | None) -> str:
@@ -357,7 +408,7 @@ _GUARDED_EVENTS = ("SessionStart", "PreToolUse")
 def _hook_script_exists(command: str, root: Path) -> bool:
     """True when a hook command runs a gate_guard.py that exists.
 
-    `$CLAUDE_PROJECT_DIR` resolves to `root` (the session project), then other `$VAR`s and `~` expand.
+    `$CLAUDE_PROJECT_DIR` resolves to `root` (the settings dir inspected), then other `$VAR`s and `~` expand.
     """
     if "gate_guard.py" not in command or "--user-scope" in command:
         return False
@@ -401,13 +452,16 @@ def project_has_own_hook(payload: dict[str, Any]) -> bool:
 
     Settings are parsed (a deny rule or comment naming gate_guard.py does not count), the
     command must be wired on the handled event (or SessionStart/PreToolUse when unknown), its
-    script must exist, and `disableAllHooks: true` cancels the project's hooks. Only the session
-    project (`$CLAUDE_PROJECT_DIR`, else the payload cwd; no ancestor walk) is inspected, and the
-    user's home directory is skipped: `~/.claude/settings.json` holds the user-scope hook itself.
+    script must exist, and `disableAllHooks: true` cancels the project's hooks. Only the settings
+    Claude Code actually loaded are inspected: `$CLAUDE_PROJECT_DIR` when set (even if the cwd
+    resolves to another project), else the resolved project root (`_project_root`); no ancestor
+    settings. The user's home directory is skipped: `~/.claude/settings.json` holds the
+    user-scope hook itself.
     """
     event = payload.get("hook_event_name") or payload.get("hookEventName")
     events = (event,) if isinstance(event, str) and event else _GUARDED_EVENTS
-    root = _session_project(payload)
+    env = os.environ.get("CLAUDE_PROJECT_DIR")
+    root = Path(env) if env else _project_root(payload)
     if root is None:
         return False
     home = _home_dir()
@@ -434,8 +488,11 @@ def project_has_own_hook(payload: dict[str, Any]) -> bool:
 
 def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dict[str, Any]:
     project_root, state = _find_aidlc_state(payload)
-    vol = _project_volume(payload, project_root)
+    hit = _project_volume(payload, project_root)
+    vol_root, vol = hit if hit is not None else (None, None)
     volume_off = vol is not None and not vol[1].get("enabled", True)
+    # With several candidate roots (Antigravity multi-root), messages name the root they describe.
+    multi_root = len(_candidate_roots(payload)) > 1
 
     if event == "PreInvocation":
         if volume_off and (state is None or state.get("phase") == "completed"):
@@ -444,7 +501,7 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
 
     if state is None:
         if event == "SessionStart" and vol is not None:
-            return {"injectSteps": [{"userMessage": _volume_line(vol)}]}
+            return {"injectSteps": [{"userMessage": _volume_line(vol, vol_root if multi_root else None)}]}
         return {}
 
     phase = state.get("phase", "")
@@ -455,7 +512,7 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
     if event == "SessionStart":
         if phase == "completed":
             if vol is not None:
-                return {"injectSteps": [{"userMessage": _volume_line(vol)}]}
+                return {"injectSteps": [{"userMessage": _volume_line(vol, vol_root if multi_root else None)}]}
             return {}
         units = state.get("units", {})
         active_units = [
@@ -463,8 +520,9 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
             for uid, u in units.items()
             if u.get("status") != "approved"
         ]
+        where = f" for {project_root}" if multi_root and project_root is not None else ""
         summary = (
-            f"[AI-DLC Active Session] Title: {state.get('title', 'Untitled')} | "
+            f"[AI-DLC Active Session{where}] Title: {state.get('title', 'Untitled')} | "
             f"Phase: {phase} | Mode: {mode} | Depth: {depth} | "
             f"Active units: {', '.join(active_units) if active_units else 'none'}. "
             f"Read .aidlc/state.json before making changes."
