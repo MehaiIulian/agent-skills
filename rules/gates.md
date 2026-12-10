@@ -33,6 +33,18 @@ Use `python3 scripts/state.py advance --project <dir> --to <phase> --approved-by
 - **`standard`** (`triage -> inception -> construction -> operation`): Typical feature, enhancement, or multi-file fix requiring clear requirements, design notes, unit decomposition, TDD, and peer verification.
 - **`deep`** (`triage -> inception -> construction -> operation`): Greenfield service, breaking API/schema migration, security-sensitive domain, or cross-cutting architecture requiring DDD modeling, ADRs, and dedicated security review.
 
+## Per-Project Volume
+
+A project can turn AI-DLC up or down with `python3 scripts/state.py volume --project <dir> <0-4>` (stored in `<dir>/.aidlc/profile.json`). Its level overrides the settings above for that project's new runs; projects without a profile use the settings above. An active run keeps its mode and gates.
+
+| Level | Name | Mode | Default Depth | Max Parallel Subagents | Security Audit |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `0` | `off` | off | — | — | — |
+| `1` | `light` | `autonomous` | `fast-track` | `1` | sensitive changes |
+| `2` | `balanced` | `balanced` | `auto` | `4` | sensitive changes |
+| `3` | `strict` | `strict` | `auto` | `4` | sensitive changes |
+| `4` | `max` | `strict` | `deep` | `4` | every change |
+
 ## Interactive Approvals, Audit Trail & Concurrency
 
 - **Require Interactive Human Sign-Off (`/dev/tty`)**: `yes`

@@ -13,6 +13,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from _volume import effective_settings, volume_levels
 from _frontmatter import (
     KEBAB_CASE_RE,
     RESERVED_AGENT_NAMES,
@@ -214,6 +215,33 @@ def render_gates_rule(cfg: dict[str, Any]) -> str:
         phases = " -> ".join(d["phases"])
         lines.append(f"- **`{depth_name}`** (`{phases}`): {d['criteria']}")
 
+    levels = volume_levels(cfg)
+    if levels:
+        lines.extend(
+            [
+                "",
+                "## Per-Project Volume",
+                "",
+                "A project can turn AI-DLC up or down with `python3 scripts/state.py volume --project <dir> <0-4>` "
+                "(stored in `<dir>/.aidlc/profile.json`). Its level overrides the settings above for that project's "
+                "new runs; projects without a profile use the settings above. An active run keeps its mode and gates.",
+                "",
+                "| Level | Name | Mode | Default Depth | Max Parallel Subagents | Security Audit |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- |",
+            ]
+        )
+        for lvl in sorted(levels):
+            spec = levels[lvl]
+            if not spec.get("enabled", True):
+                lines.append(f"| `{lvl}` | `{spec.get('name', '')}` | off | — | — | — |")
+                continue
+            eff = effective_settings(spec, cfg)
+            lines.append(
+                f"| `{lvl}` | `{spec.get('name', '')}` | `{eff['mode']}` | `{eff['default_depth']}` | "
+                f"`{eff['max_parallel_subagents']}` | "
+                f"{'every change' if eff['always_security_audit'] else 'sensitive changes'} |"
+            )
+
     lines.extend(
         [
             "",
@@ -364,6 +392,13 @@ def cmd_show(repo_root: Path, args: argparse.Namespace) -> int:
         f"fresh_per_unit={orch.get('fresh_subagent_per_unit', True)}, "
         f"handoff_max_tokens={orch.get('handoff_max_tokens', 1500)}"
     )
+    levels = volume_levels(cfg)
+    if levels:
+        print(
+            "Volume levels   : "
+            + ", ".join(f"{lvl}={levels[lvl].get('name', '')}" for lvl in sorted(levels))
+            + " (per project: state.py volume --project <dir> <level>)"
+        )
     print("\nAgents:")
     print("-" * 72)
     for name, spec in cfg["agents"].items():

@@ -47,6 +47,19 @@ from _statelock import (
     atomic_write_text,
     state_lock,
 )
+from _volume import (
+    VOLUME_MAX,
+    VOLUME_MIN,
+    ProfileError,
+    describe as describe_volume,
+    describe_profile_change,
+    describe_run,
+    effective_settings,
+    relaxes_global,
+    resolve_volume,
+    volume_levels,
+    write_profile,
+)
 from _traceability import (
     build_traceability_report,
     parse_req_ids_csv,
@@ -206,8 +219,23 @@ def cmd_init(args: argparse.Namespace) -> int:
 
         cfg = load_plugin_defaults()
         gov = cfg.get("governance", {})
-        mode = args.mode or gov.get("mode", "balanced")
-        depth = args.depth or gov.get("default_depth", "auto")
+        try:
+            vol = resolve_volume(project, cfg)
+        except ProfileError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        level_settings: dict[str, Any] = {}
+        if vol is not None:
+            level_settings = effective_settings(vol[1], cfg)
+            if not level_settings["enabled"]:
+                print(
+                    f"Error: AI-DLC is off for {project} (volume {vol[0]}). Raise it first: "
+                    f"state.py volume --project {project} <1-{VOLUME_MAX}>",
+                    file=sys.stderr,
+                )
+                return 1
+        mode = args.mode or level_settings.get("mode") or gov.get("mode", "balanced")
+        depth = args.depth or level_settings.get("default_depth") or gov.get("default_depth", "auto")
 
         for sub in ("inception", "construction", "operation", "handoffs", "rollbacks", "audit", "approvals"):
             (base / sub).mkdir(parents=True, exist_ok=True)
@@ -242,12 +270,20 @@ def cmd_init(args: argparse.Namespace) -> int:
             "signoffs": [],
             "pending_rollback_review": None,
         }
-        _record_audit(
-            project,
-            state,
-            "init",
-            {"title": args.title, "mode": mode, "depth": depth, "phase": initial_phase, "force": bool(args.force)},
-        )
+        init_data: dict[str, Any] = {
+            "title": args.title,
+            "mode": mode,
+            "depth": depth,
+            "phase": initial_phase,
+            "force": bool(args.force),
+        }
+        if vol is not None:
+            # Freeze the level's settings for this run: lowering the profile later must not
+            # change what the active run advertises (subagent cap, security-audit scope).
+            state["volume"] = vol[0]
+            state["volume_settings"] = level_settings
+            init_data["volume"] = vol[0]
+        _record_audit(project, state, "init", init_data)
         save_state(project, state)
     print(
         f"Initialized AI-DLC workspace at {base} "
@@ -288,6 +324,25 @@ def cmd_triage(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_run_volume(project: Path, state: dict[str, Any]) -> None:
+    """Show the volume recorded for this run and, if it changed since, the profile's new level."""
+    cfg = load_plugin_defaults()
+    try:
+        current = resolve_volume(project, cfg)
+    except ProfileError as exc:
+        current = None
+        print(f"Volume : profile unreadable ({exc})")
+    run_level = state.get("volume")
+    settings = state.get("volume_settings")
+    if run_level is not None and isinstance(settings, dict):
+        print(f"Volume : {describe_run(run_level, settings)}")
+    elif run_level is not None:
+        print(f"Volume : {run_level}/{VOLUME_MAX} (set when this run started)")
+    change = describe_profile_change(run_level, current)
+    if change:
+        print(f"Profile: {change}")
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     project = Path(args.project).resolve()
     state = load_state(project)
@@ -297,6 +352,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     print(f"Title  : {state['title']}")
     print(f"Phase  : {state['phase']} (mode={state['mode']}, depth={state['depth']})")
+    _print_run_volume(project, state)
     if state.get("triage_rationale"):
         print(f"Triage : {state['triage_rationale']}")
     print("Gates  :")
@@ -1666,6 +1722,104 @@ def cmd_ack_rollback(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_volume(args: argparse.Namespace) -> int:
+    """Show or set the project's AI-DLC volume (0 off .. 4 max)."""
+    project = Path(args.project).resolve()
+    cfg = load_plugin_defaults()
+    levels = volume_levels(cfg)
+    if not levels:
+        print("Error: config/config.json has no volume.levels section.", file=sys.stderr)
+        return 1
+
+    if args.level is None:
+        try:
+            vol = resolve_volume(project, cfg)
+        except ProfileError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        if vol is None:
+            gov = cfg.get("governance", {})
+            print(
+                f"Volume : not set for {project} (follows global config: mode="
+                f"{gov.get('mode', 'balanced')}, default depth={gov.get('default_depth', 'auto')})."
+            )
+        else:
+            print(f"Volume : {describe_volume(vol[0], vol[1], cfg)}")
+        if args.list or vol is None:
+            print("Levels :")
+            for lvl in sorted(levels):
+                spec = levels[lvl]
+                print(f"  {lvl} {spec.get('name', ''):<9} {spec.get('description', '')}")
+        return 0
+
+    if not VOLUME_MIN <= args.level <= VOLUME_MAX:
+        print(f"Error: level must be {VOLUME_MIN}-{VOLUME_MAX}.", file=sys.stderr)
+        return 1
+    spec = levels.get(args.level)
+    if spec is None:
+        print(f"Error: level {args.level} is not defined in config volume.levels.", file=sys.stderr)
+        return 1
+
+    try:
+        current = resolve_volume(project, cfg)
+    except ProfileError:
+        current = None
+    current_level = current[0] if current else None
+    if relaxes_global(spec, cfg, args.level, current_level):
+        gov_mode = cfg.get("governance", {}).get("mode", "balanced")
+        if not spec.get("enabled", True):
+            what = "turns AI-DLC off for this project"
+        elif relaxes_global(spec, cfg):
+            what = f"runs mode={effective_settings(spec, cfg)['mode']}, less strict than the global mode={gov_mode}"
+        else:
+            what = f"is lower than the current volume {current_level}"
+        print(
+            f"Warning: volume {args.level} ({spec.get('name', '')}) {what}. "
+            "Agents change a project's volume only when the user asks.",
+            file=sys.stderr,
+        )
+        if not args.yes:
+            print("Error: re-run with --yes to confirm lowering the volume (nothing was written).", file=sys.stderr)
+            return 1
+
+    base = aidlc_dir(project)
+    with state_lock(base, timeout=lock_timeout_seconds()):
+        try:
+            previous = resolve_volume(project, cfg)
+        except ProfileError:
+            previous = None
+        write_profile(project, args.level, args.set_by)
+        state = load_state(project) if state_path(project).is_file() else None
+        if state is not None:
+            _record_audit(
+                project,
+                state,
+                "volume",
+                {"from": previous[0] if previous else None, "to": args.level},
+                actor=args.set_by,
+            )
+            save_state(project, state)
+
+    active = state is not None and state.get("phase") != "completed"
+    if active and not spec.get("enabled", True):
+        print(f"Volume : {args.level}/{VOLUME_MAX} ({spec.get('name', '')}) for new runs: none can start.")
+    else:
+        print(f"Volume : {describe_volume(args.level, spec, cfg)}")
+    if active:
+        keeps = f"Note   : the active run '{state.get('title', '')}' keeps mode={state['mode']} and its gates"
+        if not spec.get("enabled", True):
+            print(f"{keeps} until completed; state.py init is blocked at volume 0.")
+        else:
+            new_mode = effective_settings(spec, cfg)["mode"]
+            print(
+                f"{keeps}; the new volume applies to the next 'state.py init'"
+                + (f" (mode={new_mode})." if new_mode != state["mode"] else ".")
+            )
+    elif not spec.get("enabled", True):
+        print("Note   : state.py init is blocked at volume 0.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Manage .aidlc/ workflow state, locks, audit trail, sign-offs, traceability, units, handoffs, and rollbacks."
@@ -1679,6 +1833,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--depth", choices=list(VALID_DEPTHS))
     p_init.add_argument("--mode", choices=list(VALID_MODES))
     p_init.add_argument("--force", action="store_true")
+
+    p_vol = sub.add_parser(
+        "volume",
+        help="Show or set the project's AI-DLC volume (0 off, 1 light, 2 balanced, 3 strict, 4 max).",
+    )
+    p_vol.add_argument("--project", required=True)
+    p_vol.add_argument("level", nargs="?", type=int, help="New level 0-4; omit to show the current level.")
+    p_vol.add_argument("--set-by", default="cli", help="Who set the level (recorded in the profile and audit trail).")
+    p_vol.add_argument("--list", action="store_true", help="Also list all levels.")
+    p_vol.add_argument(
+        "--yes",
+        action="store_true",
+        help="Confirm a level that turns AI-DLC off or is less strict than the global mode.",
+    )
 
     p_triage = sub.add_parser("triage", help="Record adaptive depth triage.")
     p_triage.add_argument("--project", required=True)
@@ -1788,6 +1956,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     handlers = {
         "init": cmd_init,
+        "volume": cmd_volume,
         "triage": cmd_triage,
         "status": cmd_status,
         "register-unit": cmd_register_unit,

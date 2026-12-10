@@ -30,7 +30,15 @@ All tuning changes live in [config/config.json](../config/config.json) and propa
   ```
   Disabling writes `mainAgent: false` and `subagent: false` into `agents/security.md` while keeping your config and prose intact. Re-enable later with `--enable`.
 
-## 2. Enabling the Optional Lifecycle Hook (`hooks.json`)
+## 2. Per-Project Volume
+
+Each project can set its own AI-DLC intensity with `python3 scripts/state.py volume --project <dir> <0-4>` (0 off, 1 light, 2 balanced, 3 strict, 4 max). The level lives in `<dir>/.aidlc/profile.json`; what each level means is defined centrally in `config/config.json` under `volume.levels` (fields: `enabled`, `mode`, `default_depth`, `max_parallel_subagents`, `always_security_audit`). Edit a level there and run `python3 scripts/tune.py apply` to refresh the table in `rules/gates.md`; `scripts/validate.py` checks the section. Projects without a profile follow the global settings.
+
+Only the mode and default depth (applied by `state.py init`) and the level-0 `init` block are enforced; the level's `max_parallel_subagents` and `always_security_audit` are instructions to the agents, not enforced by `state.py` or the hook. `state.py init` records the level's settings in the run's state, so lowering the volume mid-run changes only the next run. A level lower than the project's current level, one that turns AI-DLC off, or one less strict than the global `governance.mode` needs `--yes` (raising it does not); every change is kept in the profile's `history` (last 50 entries). Agents change a project's volume only when the user asks.
+
+The hook reads a project's state and volume from the same root: `$CLAUDE_PROJECT_DIR` if set, else the nearest directory at or above the session's working directory that contains `.git` (the walk never reaches `$HOME` or above; without a `.git` the working directory itself), then Antigravity `workspacePaths` as given. A `.aidlc/` above that project root never applies.
+
+## 3. Enabling the Optional Lifecycle Hook (`hooks.json`)
 
 [hooks.json](../hooks.json) defines `gate-guard` (disabled by default):
 - **`SessionStart`**: Injects active `.aidlc/state.json` summary (phase, mode, depth, active units) into new conversations.
@@ -51,7 +59,7 @@ Hooks are opt-in, so a plain `--uninstall` leaves them in place; remove them wit
 
 This repository ships the hooks enabled for Claude Code in [.claude/settings.json](../.claude/settings.json). The Antigravity hook in `hooks.json` stays disabled by default.
 
-## 3. Adding New Skills and Binding Them
+## 4. Adding New Skills and Binding Them
 
 1. Copy [skills/skill-authoring/assets/SKILL-template.md](../skills/skill-authoring/assets/SKILL-template.md) into `skills/<new-skill>/SKILL.md`.
 2. Ensure YAML frontmatter `name` matches `<new-skill>` (lowercase kebab-case, 1–64 chars) and `description` explains both what it does and when to load it.
@@ -61,7 +69,7 @@ This repository ships the hooks enabled for Claude Code in [.claude/settings.jso
    ```
 4. Validate: `python3 scripts/validate.py`.
 
-## 4. Syncing to Other Tools (`scripts/install.py`)
+## 5. Syncing to Other Tools (`scripts/install.py`)
 
 Re-run `scripts/install.py` after customizing agents or adding skills when using `--method copy`:
 

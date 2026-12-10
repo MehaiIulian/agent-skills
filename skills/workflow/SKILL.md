@@ -19,6 +19,7 @@ The **AI-Driven Development Life Cycle (AI-DLC)** turns user intent into verifie
 
 ## Step 0: Load Governance Profile & Project State
 
+0. Check the project's volume: `python3 scripts/state.py volume --project <project>`. At `0` (off) stop here and work without the lifecycle unless the user raises the volume. At `1`–`4` the level's mode, default depth, `max_parallel_subagents` and `always_security_audit` override the global config for this project's new runs. `state.py init` enforces only the mode and depth (and records the level's settings in the run's state); the subagent cap and security-audit scope are instructions you must follow yourself. An active run keeps its recorded settings until completed. Change the volume only when the user asks.
 1. Read `config/config.json` (or run `python3 scripts/tune.py show`) to verify:
    - Active `governance.mode` (`strict`, `balanced`, or `autonomous`)
    - Active `orchestration.protocol` (`hybrid`, `subagents`, `swarm`, or `workflow`)

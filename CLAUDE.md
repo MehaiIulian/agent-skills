@@ -13,6 +13,8 @@ This repository is the **AI-DLC (AI-Driven Development Life Cycle)** plugin: 7 s
 | Handoff Envelope + status transitions | [handoff-protocol.md](skills/subagent-orchestration/references/handoff-protocol.md) |
 | All tunables | [config/config.json](config/config.json) (schema: `config/config.schema.json`, factory: `config/defaults.json`) |
 
+**Check the project's volume first** (`python3 scripts/state.py volume --project <dir>`, or the AI-DLC Home path from another project): `0` off means no lifecycle (`state.py init` refuses); `1`–`4` set the mode and default depth of that project's new runs (applied by `init`). The level's subagent cap and security-audit scope are instructions I follow, not enforced by `state.py` or the hook. An active run keeps the settings recorded at its `init`. I change a project's volume only when the user asks; turning it off, lowering it, or going below the global mode needs `--yes`, and every change is kept in `profile.json` `history`.
+
 Active profile today: mode `balanced`, depth `auto`, protocol `hybrid`, max parallel subagents `4`, max review rounds `3`, verifier required for code, security required for sensitive changes, traceability required, interactive sign-off required, fast-track conductor authoring enabled. Re-check with `python3 scripts/tune.py show` — do not trust this line if config changed.
 
 **Do not change the flow.** No edits to gate policy, modes, agent roles, skill procedures, or `state.py` enforcement unless the user explicitly asks for that specific change.
@@ -118,4 +120,4 @@ python3 scripts/tune.py apply --check
 python3 -m unittest discover -s tests -v
 ```
 
-Baseline on 2026-12-09: 16 skills / 7 agents, 0 errors; 120 eval cases, 0 errors; config in sync; 326 tests OK. Never claim "passing" without running these after the final change.
+Baseline on 2026-12-09: 16 skills / 7 agents, 0 errors; 120 eval cases, 0 errors; config in sync; 360 tests OK. Never claim "passing" without running these after the final change.

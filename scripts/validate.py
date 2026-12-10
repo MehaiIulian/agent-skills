@@ -30,6 +30,7 @@ from _frontmatter import (
 )
 from evals import validate_all_evals
 from tune import apply_config
+from _volume import validate_levels as validate_volume_levels
 
 PLUGIN_ALLOWED_FIELDS = {
     "$schema",
@@ -211,6 +212,9 @@ def validate_agents_and_config(
     lock_timeout = orch.get("state_lock_timeout_seconds", 30)
     if not isinstance(lock_timeout, int) or not (1 <= lock_timeout <= 300):
         report.error("config/config.json", "orchestration.state_lock_timeout_seconds must be an integer in [1, 300].")
+
+    for problem in validate_volume_levels(cfg):
+        report.error("config/config.json", problem)
 
     approvals = gov.get("approvals", {})
     if approvals:

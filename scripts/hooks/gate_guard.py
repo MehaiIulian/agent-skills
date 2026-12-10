@@ -15,6 +15,8 @@ Works with two harnesses, detected from the payload shape:
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -44,24 +46,16 @@ def _load_context_policy() -> dict[str, int | bool]:
 
 
 def _find_aidlc_state(payload: dict[str, Any]) -> tuple[Path, dict[str, Any]] | tuple[None, None]:
-    candidates: list[Path] = []
-    cwd = payload.get("cwd")
-    if isinstance(cwd, str) and cwd:
-        candidates.append(Path(cwd))
-    ws_paths = payload.get("workspacePaths")
-    if isinstance(ws_paths, list):
-        for p in ws_paths:
-            if isinstance(p, str) and p:
-                candidates.append(Path(p))
-
-    for root in candidates:
+    """First candidate root (see `_candidate_roots`) holding a readable `.aidlc/state.json`."""
+    for root in _candidate_roots(payload):
         state_file = root / ".aidlc" / "state.json"
         if state_file.is_file():
             try:
                 data = json.loads(state_file.read_text(encoding="utf-8"))
-                return root, data
             except (OSError, json.JSONDecodeError):
                 continue
+            if isinstance(data, dict):
+                return root, data
     return None, None
 
 
@@ -240,13 +234,217 @@ def _to_claude_output(event: str, result: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def _home_dir() -> Path | None:
+    try:
+        return Path.home().resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
+def _session_project(payload: dict[str, Any]) -> Path | None:
+    """The session's own project dir: `$CLAUDE_PROJECT_DIR` if set, else the payload cwd (no walking)."""
+    env_root = os.environ.get("CLAUDE_PROJECT_DIR")
+    if env_root:
+        return Path(env_root)
+    cwd = payload.get("cwd")
+    return Path(cwd) if isinstance(cwd, str) and cwd else None
+
+
+def _project_root(payload: dict[str, Any]) -> Path | None:
+    """`$CLAUDE_PROJECT_DIR` if set; else the nearest dir at or above cwd holding `.git`.
+
+    The walk stops below `$HOME` (HOME itself and its ancestors are never used), and when no
+    `.git` is found the cwd alone is the project, so a stray `.aidlc/` higher up never applies.
+    """
+    if os.environ.get("CLAUDE_PROJECT_DIR"):
+        return _session_project(payload)
+    start = _session_project(payload)
+    if start is None or not start.is_absolute():
+        return start
+    try:
+        resolved = start.resolve()
+    except OSError:
+        return start
+    home = _home_dir()
+    for d in (resolved, *resolved.parents):
+        if home is not None and (d == home or d in home.parents):
+            break
+        if (d / ".git").exists():
+            return d
+    return start
+
+
+def _candidate_roots(payload: dict[str, Any]) -> list[Path]:
+    """Roots searched for `.aidlc/` state and profile, in priority order.
+
+    The project root (`_project_root`), then Antigravity `workspacePaths` as given (no ancestor
+    walk). State and volume lookups share this list so they never disagree.
+    """
+    roots: list[Path] = []
+    root = _project_root(payload)
+    if root is not None:
+        roots.append(root)
+    ws_paths = payload.get("workspacePaths")
+    if isinstance(ws_paths, list):
+        roots.extend(Path(p) for p in ws_paths if isinstance(p, str) and p)
+    unique: list[Path] = []
+    for root in roots:
+        if root not in unique:
+            unique.append(root)
+    return unique
+
+
+VolumeInfo = tuple[int, dict[str, Any], dict[str, Any]]
+
+
+def _project_volume(payload: dict[str, Any], state_root: Path | None = None) -> VolumeInfo | None:
+    """(level, level spec, plugin config) for the project's profile.
+
+    With `state_root` (where `.aidlc/state.json` was found) only that root's profile counts,
+    so state and volume always describe the same project. Without state, the first candidate
+    root with a valid profile is used.
+    """
+    scripts_dir = PLUGIN_ROOT / "scripts"
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    try:
+        from _volume import ProfileError, resolve_volume
+
+        cfg = json.loads((PLUGIN_ROOT / "config" / "config.json").read_text(encoding="utf-8"))
+        for root in [state_root] if state_root is not None else _candidate_roots(payload):
+            try:
+                vol = resolve_volume(root, cfg)
+            except ProfileError:
+                continue
+            if vol is not None:
+                return vol[0], vol[1], cfg
+    except Exception:
+        return None
+    return None
+
+
+def _volume_line(vol: VolumeInfo | None) -> str:
+    if vol is None:
+        return ""
+    from _volume import describe
+
+    return f"[{describe(vol[0], vol[1], vol[2])}]"
+
+
+def _run_volume_line(state: dict[str, Any], vol: VolumeInfo | None) -> str:
+    """Volume text for an active run: its recorded settings, never the level-0 'off' text."""
+    try:
+        from _volume import VOLUME_MAX, describe_profile_change, describe_run
+    except ImportError:
+        return ""
+
+    parts: list[str] = []
+    run_level = state.get("volume")
+    settings = state.get("volume_settings")
+    if isinstance(run_level, int) and isinstance(settings, dict):
+        parts.append(describe_run(run_level, settings))
+    elif isinstance(run_level, int):
+        parts.append(f"AI-DLC volume {run_level}/{VOLUME_MAX} recorded when this run started.")
+    change = describe_profile_change(run_level if isinstance(run_level, int) else None, vol[:2] if vol else None)
+    if change:
+        parts.append(change)
+    return f"[{' '.join(parts)}]" if parts else ""
+
+
+_GUARDED_EVENTS = ("SessionStart", "PreToolUse")
+
+
+def _hook_script_exists(command: str, root: Path) -> bool:
+    """True when a hook command runs a gate_guard.py that exists.
+
+    `$CLAUDE_PROJECT_DIR` resolves to `root` (the session project), then other `$VAR`s and `~` expand.
+    """
+    if "gate_guard.py" not in command or "--user-scope" in command:
+        return False
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    for token in tokens:
+        token = token.replace("${CLAUDE_PROJECT_DIR}", str(root)).replace("$CLAUDE_PROJECT_DIR", str(root))
+        if not token.endswith("gate_guard.py"):
+            continue
+        script = Path(os.path.expandvars(token)).expanduser()
+        if not script.is_absolute():
+            script = root / script
+        if script.is_file():
+            return True
+    return False
+
+
+def _settings_wire_gate_guard(settings: dict[str, Any], root: Path, events: tuple[str, ...]) -> bool:
+    hooks = settings.get("hooks")
+    if not isinstance(hooks, dict):
+        return False
+    for event in events:
+        groups = hooks.get(event)
+        if not isinstance(groups, list):
+            continue
+        for group in groups:
+            entries = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                command = entry.get("command") if isinstance(entry, dict) else None
+                if isinstance(command, str) and _hook_script_exists(command, root):
+                    return True
+    return False
+
+
+def project_has_own_hook(payload: dict[str, Any]) -> bool:
+    """True when the project's own Claude settings really run gate_guard for this event.
+
+    Settings are parsed (a deny rule or comment naming gate_guard.py does not count), the
+    command must be wired on the handled event (or SessionStart/PreToolUse when unknown), its
+    script must exist, and `disableAllHooks: true` cancels the project's hooks. Only the session
+    project (`$CLAUDE_PROJECT_DIR`, else the payload cwd; no ancestor walk) is inspected, and the
+    user's home directory is skipped: `~/.claude/settings.json` holds the user-scope hook itself.
+    """
+    event = payload.get("hook_event_name") or payload.get("hookEventName")
+    events = (event,) if isinstance(event, str) and event else _GUARDED_EVENTS
+    root = _session_project(payload)
+    if root is None:
+        return False
+    home = _home_dir()
+    try:
+        if home is not None and root.resolve() == home:
+            return False
+    except OSError:
+        return False
+    parsed: list[dict[str, Any]] = []
+    for name in ("settings.json", "settings.local.json"):
+        f = root / ".claude" / name
+        try:
+            if not f.is_file():
+                continue
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict):
+            parsed.append(data)
+    if any(d.get("disableAllHooks") is True for d in parsed):
+        return False
+    return any(_settings_wire_gate_guard(d, root, events) for d in parsed)
+
+
 def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dict[str, Any]:
+    project_root, state = _find_aidlc_state(payload)
+    vol = _project_volume(payload, project_root)
+    volume_off = vol is not None and not vol[1].get("enabled", True)
 
     if event == "PreInvocation":
+        if volume_off and (state is None or state.get("phase") == "completed"):
+            return {}
         return _check_context_rotation(payload)
 
-    project_root, state = _find_aidlc_state(payload)
     if state is None:
+        if event == "SessionStart" and vol is not None:
+            return {"injectSteps": [{"userMessage": _volume_line(vol)}]}
         return {}
 
     phase = state.get("phase", "")
@@ -256,6 +454,8 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
 
     if event == "SessionStart":
         if phase == "completed":
+            if vol is not None:
+                return {"injectSteps": [{"userMessage": _volume_line(vol)}]}
             return {}
         units = state.get("units", {})
         active_units = [
@@ -269,6 +469,9 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
             f"Active units: {', '.join(active_units) if active_units else 'none'}. "
             f"Read .aidlc/state.json before making changes."
         )
+        run_volume = _run_volume_line(state, vol)
+        if run_volume:
+            summary += " " + run_volume
         if isinstance(pending_rb, dict) and pending_rb:
             summary += (
                 f" [ROLLBACK REVIEW REQUIRED: {pending_rb.get('id', 'rollback')}] "
@@ -338,6 +541,9 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
 
 
 def main() -> int:
+    # `--user-scope` marks the copy installed in ~/.claude/settings.json; it stays silent in
+    # projects whose own settings already run gate_guard, so the guard never fires twice.
+    user_scope = "--user-scope" in sys.argv[1:]
     try:
         raw = sys.stdin.read()
         if not raw.strip():
@@ -345,6 +551,9 @@ def main() -> int:
             return 0
         payload = json.loads(raw)
         if not isinstance(payload, dict):
+            print("{}")
+            return 0
+        if user_scope and project_has_own_hook(payload):
             print("{}")
             return 0
         result = handle_payload(payload)

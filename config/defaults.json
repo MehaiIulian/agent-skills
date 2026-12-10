@@ -55,6 +55,49 @@
       "ssh_namespace": "aidlc-signoff"
     }
   },
+  "volume": {
+    "description": "Per-project volume rocker. A project opts in by setting a level in <project>/.aidlc/profile.json (state.py volume); projects without a profile follow the global governance and orchestration settings unchanged.",
+    "levels": {
+      "0": {
+        "name": "off",
+        "description": "AI-DLC dormant: no lifecycle runs, no new state; the hook only reminds that AI-DLC is off.",
+        "enabled": false
+      },
+      "1": {
+        "name": "light",
+        "description": "Autonomous gates, fast-track by default, one subagent at a time; verifier still required for code.",
+        "enabled": true,
+        "mode": "autonomous",
+        "default_depth": "fast-track",
+        "max_parallel_subagents": 1,
+        "always_security_audit": false
+      },
+      "2": {
+        "name": "balanced",
+        "description": "Human gate after Inception and before release, adaptive depth.",
+        "enabled": true,
+        "mode": "balanced",
+        "default_depth": "auto",
+        "always_security_audit": false
+      },
+      "3": {
+        "name": "strict",
+        "description": "Human approval at every gate; Inception is never skipped.",
+        "enabled": true,
+        "mode": "strict",
+        "default_depth": "auto",
+        "always_security_audit": false
+      },
+      "4": {
+        "name": "max",
+        "description": "Strict gates, deep depth by default, and a security audit on every change.",
+        "enabled": true,
+        "mode": "strict",
+        "default_depth": "deep",
+        "always_security_audit": true
+      }
+    }
+  },
   "orchestration": {
     "protocol": "hybrid",
     "allow_dynamic_subagents": true,

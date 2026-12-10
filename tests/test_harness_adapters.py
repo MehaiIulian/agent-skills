@@ -43,9 +43,7 @@ def copy_repo(dst: Path) -> Path:
 
 
 def guard(payload: dict) -> dict:
-    proc = run_script("scripts/hooks/gate_guard.py", stdin_text=json.dumps(payload))
-    assert proc.returncode == 0, proc.stderr
-    return json.loads(proc.stdout)
+    return guard_env(payload)  # never inherit the caller's CLAUDE_PROJECT_DIR
 
 
 class TestHarnessToolMapping(unittest.TestCase):
@@ -373,6 +371,449 @@ class TestRepoLocalClaudeAgentSync(unittest.TestCase):
             p = run_script("scripts/tune.py", "--repo-root", str(repo), "set-mode", "strict", root=repo)
             self.assertEqual(p.returncode, 0, msg=p.stderr)
             self.assertFalse((repo / ".claude").exists())
+
+
+
+def guard_env(payload: dict, *args: str, project_dir: Path | None = None, home: Path | None = None) -> dict:
+    """Run gate_guard without an inherited CLAUDE_PROJECT_DIR so tests are deterministic."""
+    import os
+
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+    if project_dir is not None:
+        env["CLAUDE_PROJECT_DIR"] = str(project_dir)
+    if home is not None:
+        env["HOME"] = str(home)
+    proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "hooks" / "gate_guard.py"), *args],
+        input=json.dumps(payload), text=True, capture_output=True, check=False, env=env,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)
+
+
+class TestVolumeRocker(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.proj = Path(self._tmp.name) / "proj"
+        self.proj.mkdir()
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def state(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return run_script("scripts/state.py", *args)
+
+    def test_no_profile_keeps_global_behaviour(self) -> None:
+        p = self.state("volume", "--project", str(self.proj))
+        self.assertEqual(p.returncode, 0, msg=p.stderr)
+        self.assertIn("not set", p.stdout)
+        self.assertFalse((self.proj / ".aidlc" / "profile.json").exists())
+        p_init = self.state("init", "--project", str(self.proj), "--title", "T")
+        self.assertEqual(p_init.returncode, 0, msg=p_init.stderr)
+        st = json.loads((self.proj / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(st["mode"], "balanced")
+        self.assertNotIn("volume", st)
+
+    def test_each_level_sets_mode_and_depth_for_new_runs(self) -> None:
+        expected = {1: ("autonomous", "fast-track"), 2: ("balanced", "auto"), 3: ("strict", "auto"), 4: ("strict", "deep")}
+        for level, (mode, depth) in expected.items():
+            proj = self.proj / f"p{level}"
+            proj.mkdir()
+            self.assertEqual(self.state("volume", "--project", str(proj), str(level), "--yes").returncode, 0)
+            p = self.state("init", "--project", str(proj), "--title", "T")
+            self.assertEqual(p.returncode, 0, msg=p.stderr)
+            st = json.loads((proj / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual((st["mode"], st["depth"], st["volume"]), (mode, depth, level), msg=level)
+
+    def test_explicit_flags_beat_volume(self) -> None:
+        self.state("volume", "--project", str(self.proj), "4")
+        p = self.state("init", "--project", str(self.proj), "--title", "T", "--mode", "balanced", "--depth", "standard")
+        self.assertEqual(p.returncode, 0, msg=p.stderr)
+        st = json.loads((self.proj / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual((st["mode"], st["depth"]), ("balanced", "standard"))
+
+    def test_volume_zero_blocks_init(self) -> None:
+        self.state("volume", "--project", str(self.proj), "0", "--yes")
+        p = self.state("init", "--project", str(self.proj), "--title", "T")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("off", p.stderr)
+        self.assertFalse((self.proj / ".aidlc" / "state.json").exists())
+
+    def test_lowering_volume_mid_run_does_not_relax_gates(self) -> None:
+        self.state("volume", "--project", str(self.proj), "3")
+        self.state("init", "--project", str(self.proj), "--title", "T")
+        p = self.state("volume", "--project", str(self.proj), "1", "--set-by", "tester", "--yes")
+        self.assertEqual(p.returncode, 0, msg=p.stderr)
+        self.assertIn("keeps mode=strict", p.stdout)
+        st = json.loads((self.proj / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(st["mode"], "strict")
+        audit = self.state("audit", "--project", str(self.proj), "--verify")
+        self.assertEqual(audit.returncode, 0, msg=audit.stdout + audit.stderr)
+        entries = [json.loads(l) for l in (self.proj / ".aidlc" / "audit" / "audit.jsonl").read_text(encoding="utf-8").splitlines()]
+        vol_events = [e for e in entries if e.get("event") == "volume"]
+        self.assertEqual(len(vol_events), 1)
+        self.assertEqual(vol_events[0]["data"], {"from": 3, "to": 1})
+
+    def test_invalid_levels_and_profiles_are_rejected(self) -> None:
+        self.assertNotEqual(self.state("volume", "--project", str(self.proj), "7").returncode, 0)
+        (self.proj / ".aidlc").mkdir()
+        (self.proj / ".aidlc" / "profile.json").write_text('{"volume": "loud"}', encoding="utf-8")
+        p = self.state("init", "--project", str(self.proj), "--title", "T")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("integer", p.stderr)
+
+    def test_hook_reports_volume_and_stays_quiet_when_off(self) -> None:
+        self.state("volume", "--project", str(self.proj), "0", "--yes")
+        out = guard_env({"hook_event_name": "SessionStart", "cwd": str(self.proj)})
+        self.assertIn("OFF for this project", out["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(guard_env({
+            "hook_event_name": "PreToolUse", "cwd": str(self.proj), "tool_name": "Edit",
+            "tool_input": {"file_path": str(self.proj / "a.py")},
+        }), {})
+        self.assertEqual(guard_env({"hookEventName": "PreInvocation", "cwd": str(self.proj), "initialNumSteps": 99}), {})
+
+        self.state("volume", "--project", str(self.proj), "3")
+        self.state("init", "--project", str(self.proj), "--title", "Loud")
+        ctx = guard_env({"hook_event_name": "SessionStart", "cwd": str(self.proj)})["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Loud", ctx)
+        self.assertIn("volume 3/4 (strict)", ctx)
+
+    def test_off_does_not_silence_an_active_run(self) -> None:
+        self.state("volume", "--project", str(self.proj), "3")
+        self.state("init", "--project", str(self.proj), "--title", "T", "--depth", "standard")
+        self.state("volume", "--project", str(self.proj), "0", "--yes")
+        out = guard_env({
+            "hook_event_name": "PreToolUse", "cwd": str(self.proj), "tool_name": "Edit",
+            "tool_input": {"file_path": str(self.proj / "src" / "a.py")},
+        })
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+
+    def ctx(self, payload: dict, **kw: Path) -> str:
+        return guard_env(payload, **kw)["hookSpecificOutput"]["additionalContext"]
+
+    def audit_entries(self) -> list[dict]:
+        text = (self.proj / ".aidlc" / "audit" / "audit.jsonl").read_text(encoding="utf-8")
+        return [json.loads(line) for line in text.splitlines()]
+
+    def test_off_mid_run_session_start_shows_active_run_not_off_text(self) -> None:
+        self.state("volume", "--project", str(self.proj), "3")
+        self.state("init", "--project", str(self.proj), "--title", "Busy", "--depth", "standard")
+        self.state("volume", "--project", str(self.proj), "0", "--yes")
+        ctx = self.ctx({"hook_event_name": "SessionStart", "cwd": str(self.proj)})
+        self.assertIn("[AI-DLC Active Session] Title: Busy", ctx)
+        self.assertNotIn("Do not run", ctx)
+        self.assertIn("volume lowered to 0 (off)", ctx)
+        self.assertIn("continues under its own mode and gates until completed", ctx)
+
+    def test_subdir_cwd_uses_project_dir_state_and_volume(self) -> None:
+        self.state("volume", "--project", str(self.proj), "3")
+        self.state("init", "--project", str(self.proj), "--title", "Root", "--depth", "standard")
+        self.state("volume", "--project", str(self.proj), "0", "--yes")
+        sub = self.proj / "sub"
+        sub.mkdir()
+        ctx = self.ctx({"hook_event_name": "SessionStart", "cwd": str(sub)}, project_dir=self.proj)
+        self.assertIn("Title: Root", ctx)
+        self.assertNotIn("Do not run", ctx)
+        out = guard_env({
+            "hook_event_name": "PreToolUse", "cwd": str(sub), "tool_name": "Edit",
+            "tool_input": {"file_path": str(self.proj / "src" / "a.py")},
+        }, project_dir=self.proj)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+
+    def test_subdir_cwd_walks_up_to_project_state(self) -> None:
+        self.state("init", "--project", str(self.proj), "--title", "Up", "--mode", "strict", "--depth", "standard")
+        (self.proj / ".git").mkdir()
+        sub = self.proj / "a" / "b"
+        sub.mkdir(parents=True)
+        self.assertIn("Title: Up", self.ctx({"hook_event_name": "SessionStart", "cwd": str(sub)}))
+
+    def test_subdir_cwd_without_git_root_uses_cwd_only(self) -> None:
+        self.state("init", "--project", str(self.proj), "--title", "Up", "--mode", "strict", "--depth", "standard")
+        sub = self.proj / "a"
+        sub.mkdir()
+        self.assertEqual(guard_env({"hook_event_name": "SessionStart", "cwd": str(sub)}), {})
+
+    def test_home_state_does_not_gate_projects_below_home(self) -> None:
+        home = self.proj / "home"
+        child = home / "proj"
+        child.mkdir(parents=True)
+        self.state("init", "--project", str(home), "--title", "Stray", "--mode", "strict", "--depth", "standard")
+        edit = {"hook_event_name": "PreToolUse", "cwd": str(child), "tool_name": "Edit",
+                "tool_input": {"file_path": str(child / "a.py")}}
+        start = {"hook_event_name": "SessionStart", "cwd": str(child)}
+        for kw in ({"project_dir": child}, {}):
+            self.assertEqual(guard_env(start, home=home, **kw), {}, msg=kw)
+            self.assertEqual(guard_env(edit, home=home, **kw), {}, msg=kw)
+        # Even a .git at $HOME (dotfiles repo) never makes HOME the project root.
+        (home / ".git").mkdir()
+        self.assertEqual(guard_env(edit, home=home), {})
+
+    def test_parent_state_above_git_root_is_ignored(self) -> None:
+        repo = self.proj / "repo"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "src").mkdir()
+        self.state("init", "--project", str(self.proj), "--title", "Parent", "--mode", "strict", "--depth", "standard")
+        self.assertEqual(guard_env({"hook_event_name": "SessionStart", "cwd": str(repo / "src")}), {})
+        self.assertEqual(guard_env({
+            "hook_event_name": "PreToolUse", "cwd": str(repo / "src"), "tool_name": "Edit",
+            "tool_input": {"file_path": str(repo / "src" / "a.py")},
+        }), {})
+
+    def test_parent_profile_off_does_not_silence_child(self) -> None:
+        self.state("volume", "--project", str(self.proj), "0", "--yes")
+        for with_git in (False, True):
+            child = self.proj / f"child{int(with_git)}"
+            child.mkdir()
+            if with_git:
+                (child / ".git").mkdir()
+            out = guard_env({"hook_event_name": "SessionStart", "cwd": str(child)})
+            self.assertNotIn("OFF", json.dumps(out), msg=with_git)
+            p = self.state("init", "--project", str(child), "--title", "Kid", "--mode", "strict", "--depth", "standard")
+            self.assertEqual(p.returncode, 0, msg=p.stderr)
+            self.assertIn("Title: Kid", self.ctx({"hook_event_name": "SessionStart", "cwd": str(child)}))
+
+    def test_active_run_describes_recorded_settings(self) -> None:
+        self.state("volume", "--project", str(self.proj), "4")
+        self.state("init", "--project", str(self.proj), "--title", "Max")
+        st = json.loads((self.proj / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(st["volume"], 4)
+        self.assertEqual(st["volume_settings"], {
+            "name": "max", "enabled": True, "mode": "strict", "default_depth": "deep",
+            "max_parallel_subagents": 4, "always_security_audit": True,
+        })
+        self.state("volume", "--project", str(self.proj), "1", "--yes")
+        ctx = self.ctx({"hook_event_name": "SessionStart", "cwd": str(self.proj)})
+        self.assertIn("volume 4/4 (max)", ctx)
+        self.assertIn("security audit on every change", ctx)
+        self.assertNotIn("sensitive changes", ctx)
+        self.assertNotIn("max parallel subagents=1", ctx)
+        self.assertIn("volume 1 (light) applies to next run", ctx)
+        status = self.state("status", "--project", str(self.proj))
+        self.assertEqual(status.returncode, 0, msg=status.stderr)
+        self.assertIn("4/4 (max)", status.stdout)
+        self.assertIn("security audit on every change", status.stdout)
+        self.assertIn("volume 1 (light) applies to next run", status.stdout)
+
+    def test_relaxing_volume_requires_yes(self) -> None:
+        # Global mode is balanced: level 1 (autonomous) and level 0 (off) relax it.
+        for level in ("1", "0"):
+            p = self.state("volume", "--project", str(self.proj), level)
+            self.assertEqual(p.returncode, 1, msg=level)
+            self.assertIn("--yes", p.stderr)
+            self.assertFalse((self.proj / ".aidlc" / "profile.json").exists(), msg=level)
+        for level in ("2", "3", "4"):
+            p = self.state("volume", "--project", str(self.proj), level)
+            self.assertEqual(p.returncode, 0, msg=p.stderr)
+        p = self.state("volume", "--project", str(self.proj), "1", "--yes")
+        self.assertEqual(p.returncode, 0, msg=p.stderr)
+        self.assertIn("Warning", p.stderr)
+
+    def test_lowering_below_current_level_requires_yes(self) -> None:
+        self.assertEqual(self.state("volume", "--project", str(self.proj), "4").returncode, 0)
+        p = self.state("volume", "--project", str(self.proj), "3")
+        self.assertEqual(p.returncode, 1, msg=p.stdout)
+        self.assertIn("--yes", p.stderr)
+        self.assertIn("lower than the current volume 4", p.stderr)
+        prof = json.loads((self.proj / ".aidlc" / "profile.json").read_text(encoding="utf-8"))
+        self.assertEqual(prof["volume"], 4)
+        p = self.state("volume", "--project", str(self.proj), "3", "--yes")
+        self.assertEqual(p.returncode, 0, msg=p.stderr)
+        p = self.state("volume", "--project", str(self.proj), "4")
+        self.assertEqual(p.returncode, 0, msg=p.stderr)
+        self.assertNotIn("Warning", p.stderr)
+        p = self.state("volume", "--project", str(self.proj), "4")
+        self.assertEqual(p.returncode, 0, msg=p.stderr)
+
+    def test_profile_keeps_capped_history(self) -> None:
+        self.state("volume", "--project", str(self.proj), "3", "--set-by", "alice")
+        self.state("volume", "--project", str(self.proj), "0", "--set-by", "bob", "--yes")
+        prof = json.loads((self.proj / ".aidlc" / "profile.json").read_text(encoding="utf-8"))
+        self.assertEqual(prof["volume"], 0)
+        self.assertEqual(
+            [(h["from"], h["to"], h["set_by"]) for h in prof["history"]],
+            [(None, 3, "alice"), (3, 0, "bob")],
+        )
+        self.assertTrue(all(h["at"] for h in prof["history"]))
+        from _volume import HISTORY_CAP, write_profile
+
+        for i in range(HISTORY_CAP + 5):
+            write_profile(self.proj, 2 + i % 2, "loop")
+        prof = json.loads((self.proj / ".aidlc" / "profile.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(prof["history"]), HISTORY_CAP)
+        self.assertEqual(prof["history"][-1]["to"], prof["volume"])
+
+    def test_no_profile_init_audit_has_no_volume_key(self) -> None:
+        self.state("init", "--project", str(self.proj), "--title", "T")
+        init = [e for e in self.audit_entries() if e.get("event") == "init"]
+        self.assertEqual(len(init), 1)
+        self.assertNotIn("volume", init[0]["data"])
+        st = json.loads((self.proj / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+        self.assertNotIn("volume_settings", st)
+
+    def test_volume_zero_note_says_init_is_blocked(self) -> None:
+        self.state("volume", "--project", str(self.proj), "3")
+        self.state("init", "--project", str(self.proj), "--title", "T", "--depth", "standard")
+        p = self.state("volume", "--project", str(self.proj), "0", "--yes")
+        self.assertEqual(p.returncode, 0, msg=p.stderr)
+        self.assertIn("state.py init is blocked at volume 0", p.stdout)
+        self.assertNotIn("mode=None", p.stdout)
+        self.assertNotIn("Do not run", p.stdout)
+
+    def test_gates_rule_and_validator_cover_volume(self) -> None:
+        gates = (REPO_ROOT / "rules" / "gates.md").read_text(encoding="utf-8")
+        self.assertIn("## Per-Project Volume", gates)
+        self.assertIn("| `4` | `max` | `strict` | `deep` |", gates)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp) / "repo")
+            cfg_path = repo / "config" / "config.json"
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            cfg["volume"]["levels"]["0"]["enabled"] = True
+            del cfg["volume"]["levels"]["4"]
+            cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+            p = run_script("scripts/validate.py", "--repo-root", str(repo), root=repo)
+            self.assertEqual(p.returncode, 1)
+            self.assertIn("volume.levels.0 must have enabled=false", p.stdout)
+            self.assertIn("exactly levels", p.stdout)
+
+
+class TestWorkspaceWideInstall(unittest.TestCase):
+    def test_user_scope_claude_install_points_at_ai_dlc_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "claude"
+            install.install_claude_code(
+                repo_root=REPO_ROOT, scope="user", project=None, target_dir=base,
+                method="copy", dry_run=False, uninstall=False, force=True,
+                components=frozenset({"agents", "rules", "hooks"}),
+            )
+            home = str(REPO_ROOT.resolve())
+            rule = (base / "rules" / "aidlc.md").read_text(encoding="utf-8")
+            self.assertIn("## AI-DLC Home", rule)
+            self.assertIn(f"python3 {home}/scripts/state.py volume", rule)
+            self.assertIn("## AI-DLC Home", (base / "agents" / "verifier.md").read_text(encoding="utf-8"))
+            settings = json.loads((base / "settings.json").read_text(encoding="utf-8"))
+            cmds = [h["command"] for groups in settings["hooks"].values() for g in groups for h in g["hooks"]]
+            self.assertTrue(all(c.endswith("--user-scope") and home in c for c in cmds), cmds)
+
+    def test_self_install_and_repo_agents_have_no_home_note(self) -> None:
+        for content in install.render_claude_agents(REPO_ROOT).values():
+            self.assertNotIn("## AI-DLC Home", content)
+        self.assertNotIn("--user-scope", install.claude_hook_command(REPO_ROOT, REPO_ROOT, "project", None))
+
+    def test_cursor_and_codex_exports_carry_home_note(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cursor = Path(tmp) / "cursor"
+            install.install_cursor(
+                repo_root=REPO_ROOT, scope="project", project=None, target_dir=cursor,
+                method="copy", dry_run=False, uninstall=False, force=True,
+            )
+            self.assertIn("## AI-DLC Home", (cursor / "rules" / "core.mdc").read_text(encoding="utf-8"))
+            codex = Path(tmp) / "codex"
+            install.install_codex(
+                repo_root=REPO_ROOT, scope="user", project=None, target_dir=codex,
+                method="copy", dry_run=False, uninstall=False, force=True,
+            )
+            self.assertIn("## AI-DLC Home", (codex / "AGENTS.md").read_text(encoding="utf-8"))
+
+    def test_user_scope_hook_defers_to_project_hook(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "proj"
+            run_script("scripts/state.py", "init", "--project", str(proj), "--title", "Dup", "--mode", "strict", "--depth", "standard")
+            payload = {"hook_event_name": "SessionStart", "cwd": str(proj)}
+            self.assertIn("hookSpecificOutput", guard_env(payload, "--user-scope"))
+            (proj / ".claude").mkdir()
+            (proj / ".claude" / "settings.json").write_text(
+                json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": f'python3 "{REPO_ROOT / "scripts" / "hooks" / "gate_guard.py"}"'}]}]}}),
+                encoding="utf-8",
+            )
+            self.assertEqual(guard_env(payload, "--user-scope"), {})
+            self.assertIn("hookSpecificOutput", guard_env(payload))
+
+    def _dedup_case(self, settings: object, *, raw: str | None = None, event: str = "SessionStart") -> dict:
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        proj = Path(tmp) / "proj"
+        run_script("scripts/state.py", "init", "--project", str(proj), "--title", "Dup", "--mode", "strict", "--depth", "standard")
+        (proj / ".claude").mkdir()
+        (proj / ".claude" / "settings.json").write_text(raw if raw is not None else json.dumps(settings), encoding="utf-8")
+        self.dedup_proj = proj
+        payload = {"hook_event_name": event, "cwd": str(proj)}
+        if event == "PreToolUse":
+            payload.update({"tool_name": "Edit", "tool_input": {"file_path": str(proj / "src" / "a.py")}})
+        return guard_env(payload, "--user-scope")
+
+    @staticmethod
+    def _hook(command: str, event: str = "SessionStart") -> dict:
+        return {"hooks": {event: [{"hooks": [{"type": "command", "command": command}]}]}}
+
+    def test_user_scope_hook_ignores_deny_rule_mentioning_gate_guard(self) -> None:
+        out = self._dedup_case({"permissions": {"deny": ["Edit(scripts/hooks/gate_guard.py)"]}})
+        self.assertIn("hookSpecificOutput", out)
+
+    def test_user_scope_hook_ignores_stale_missing_script_path(self) -> None:
+        out = self._dedup_case(self._hook('python3 "/nonexistent/aidlc/scripts/hooks/gate_guard.py"'))
+        self.assertIn("hookSpecificOutput", out)
+
+    def test_user_scope_hook_ignores_disabled_project_hooks(self) -> None:
+        cfg = self._hook(f'python3 "{REPO_ROOT / "scripts" / "hooks" / "gate_guard.py"}"')
+        cfg["disableAllHooks"] = True
+        self.assertIn("hookSpecificOutput", self._dedup_case(cfg))
+
+    def test_user_scope_hook_ignores_malformed_settings(self) -> None:
+        self.assertIn("hookSpecificOutput", self._dedup_case(None, raw="{not json gate_guard.py"))
+
+    def test_user_scope_hook_ignores_hook_on_other_event(self) -> None:
+        cfg = self._hook(f'python3 "{REPO_ROOT / "scripts" / "hooks" / "gate_guard.py"}"', event="Stop")
+        self.assertIn("hookSpecificOutput", self._dedup_case(cfg))
+
+    def test_user_scope_hook_dedups_project_dir_relative_hook(self) -> None:
+        cfg = self._hook('python3 "$CLAUDE_PROJECT_DIR"/scripts/hooks/gate_guard.py', event="PreToolUse")
+        tmp_out = self._dedup_case(cfg, event="PreToolUse")
+        # Script missing under the project: not a real project hook, so the user hook still guards.
+        self.assertEqual(tmp_out["hookSpecificOutput"]["permissionDecision"], "ask")
+        script = self.dedup_proj / "scripts" / "hooks" / "gate_guard.py"
+        script.parent.mkdir(parents=True)
+        shutil.copy2(REPO_ROOT / "scripts" / "hooks" / "gate_guard.py", script)
+        payload = {"hook_event_name": "PreToolUse", "cwd": str(self.dedup_proj), "tool_name": "Edit",
+                   "tool_input": {"file_path": str(self.dedup_proj / "src" / "a.py")}}
+        self.assertEqual(guard_env(payload, "--user-scope"), {})
+
+    def test_user_scope_hook_ignores_ancestor_project_settings(self) -> None:
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mono = Path(tmp) / "mono"
+        sub = mono / "sub"
+        run_script("scripts/state.py", "init", "--project", str(sub), "--title", "Sub", "--mode", "strict", "--depth", "standard")
+        (mono / ".claude").mkdir()
+        (mono / ".claude" / "settings.json").write_text(
+            json.dumps(self._hook('python3 "$CLAUDE_PROJECT_DIR"/scripts/hooks/gate_guard.py', event="PreToolUse")),
+            encoding="utf-8",
+        )
+        script = mono / "scripts" / "hooks" / "gate_guard.py"
+        script.parent.mkdir(parents=True)
+        shutil.copy2(REPO_ROOT / "scripts" / "hooks" / "gate_guard.py", script)
+        payload = {"hook_event_name": "PreToolUse", "cwd": str(sub), "tool_name": "Edit",
+                   "tool_input": {"file_path": str(sub / "src" / "a.py")}}
+        out = guard_env(payload, "--user-scope", project_dir=sub)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+        # The same settings in the session project itself do dedup.
+        out = guard_env({**payload, "cwd": str(mono)}, "--user-scope", project_dir=mono)
+        self.assertEqual(out, {})
+
+    def test_user_scope_hook_expands_env_vars_in_project_hook_path(self) -> None:
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        home = Path(tmp) / "home"
+        script = home / "aidlc" / "scripts" / "hooks" / "gate_guard.py"
+        script.parent.mkdir(parents=True)
+        shutil.copy2(REPO_ROOT / "scripts" / "hooks" / "gate_guard.py", script)
+        proj = Path(tmp) / "proj"
+        run_script("scripts/state.py", "init", "--project", str(proj), "--title", "Env", "--mode", "strict", "--depth", "standard")
+        (proj / ".claude").mkdir()
+        payload = {"hook_event_name": "SessionStart", "cwd": str(proj)}
+        for cmd in ('python3 "$HOME/aidlc/scripts/hooks/gate_guard.py"', "python3 ${HOME}/aidlc/scripts/hooks/gate_guard.py"):
+            (proj / ".claude" / "settings.json").write_text(json.dumps(self._hook(cmd)), encoding="utf-8")
+            self.assertEqual(guard_env(payload, "--user-scope", home=home), {}, msg=cmd)
+            self.assertIn("hookSpecificOutput", guard_env(payload, "--user-scope", home=Path(tmp) / "other"), msg=cmd)
 
 
 if __name__ == "__main__":

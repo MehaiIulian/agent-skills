@@ -64,6 +64,20 @@ python3 scripts/install.py codex --scope user
 
 `--scope` defaults to `project` when `--project` is given and to `user` otherwise; pass `--scope user` explicitly to install user-wide.
 
+#### Workspace-Wide Install (Every Project on This Machine)
+
+Install once into your home directory so every project sees the skills, roles, rules and hook:
+
+```bash
+# Claude Code: ~/.claude/{skills,agents,rules/aidlc.md,settings.json}; skills symlinked to this repo
+python3 scripts/install.py claude-code --scope user --method symlink --with-hooks
+
+# Antigravity: ~/.gemini/config/plugins/agent-skills -> this repo
+python3 scripts/install.py antigravity --scope user --method symlink
+```
+
+User-wide installs add an **AI-DLC Home** section to the rules and roles with this repository's absolute path, so agents working in another project run `python3 <home>/scripts/state.py ... --project <that project>`. The user-level hook runs with `--user-scope` and stays silent only where the session's own project (`$CLAUDE_PROJECT_DIR`, else the session's working directory; parent directories are not inspected) has a `.claude/settings.json` (or `settings.local.json`) that really runs `gate_guard` on the same event: the command must point at an existing `gate_guard.py` (`$CLAUDE_PROJECT_DIR` resolves to that project; other `$VARS` and `~` are expanded) and the project must not set `disableAllHooks`. A deny rule or a stale path does not count, so the guard never fires twice and is never silently dropped. Symlinked skills follow this repository; generated roles and rules do not, so re-run the Claude command after tuning.
+
 #### How Tools Are Handled per Harness
 
 Agents and skills use canonical tool names (`read_file`, `invoke_subagent`, `send_message`, ...). Each exporter translates them for its harness (`HARNESS_TOOL_MAPS` in `scripts/install.py`):
@@ -246,6 +260,33 @@ python3 scripts/tune.py reset
 ```
 
 ---
+
+## Per-Project Volume (`state.py volume`)
+
+Turn AI-DLC up or down per project, like a volume rocker. The level is stored in `<project>/.aidlc/profile.json`. The levels themselves are defined once in `config/config.json` (`volume.levels`) and listed in [rules/gates.md](rules/gates.md).
+
+| Level | Name | What it means for that project |
+| :--- | :--- | :--- |
+| `0` | `off` | AI-DLC dormant: no lifecycle, `state.py init` refuses, the hook only says AI-DLC is off |
+| `1` | `light` | Autonomous gates, fast-track by default, 1 subagent at a time; verifier still required for code |
+| `2` | `balanced` | Human gate after Inception and before release, adaptive depth |
+| `3` | `strict` | Human approval at every gate; Inception never skipped |
+| `4` | `max` | Strict, deep depth by default, security audit on every change |
+
+```bash
+python3 scripts/state.py volume --project /path/to/project          # show the level (and all levels if unset)
+python3 scripts/state.py volume --project /path/to/project 3        # set it
+python3 scripts/state.py volume --project /path/to/project 1 --yes  # lowering the level (or below the global mode, or to 0) needs --yes
+python3 scripts/state.py volume --project /path/to/project --list   # show the level and all levels
+```
+
+- Projects without a profile keep using the global settings, so nothing changes until you set a level.
+- `--mode` / `--depth` passed to `state.py init` still win over the level.
+- What is enforced: `state.py init` applies the level's mode and default depth and refuses to start at `0`. The level's subagent cap and security-audit scope are instructions to the agents (shown by the hook and `state.py volume`), not enforced by `state.py` or the hook.
+- Changing the volume never loosens an active run: `init` records the level's settings in `.aidlc/state.json`, the run keeps its mode, gates and recorded settings until it completes, and the new level applies to the next `init`. Turning a project to `0` does not silence the hook while a run is still active.
+- A level lower than the project's current level, one that turns AI-DLC off, or one that runs a less strict mode than the global `governance.mode` prints a warning and is written only with `--yes`; raising the volume needs no confirmation. Agents change a project's volume only when the user asks.
+- The hook reads state and volume from one project root: `$CLAUDE_PROJECT_DIR` if set, else the nearest directory at or above the session's working directory that contains `.git`, never `$HOME` or above (no `.git` found: the working directory itself), then any Antigravity `workspacePaths` as given. A `.aidlc/` above that project root never applies.
+- Every change is kept in `profile.json` (`history`: from, to, set_by, at; last 50) and, while a run exists, in the audit trail.
 
 ## Dynamic Subagents & Peer-to-Peer Prompting
 

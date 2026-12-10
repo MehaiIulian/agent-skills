@@ -49,6 +49,26 @@
         }
       }
     },
+    "volume": {
+      "type": "object",
+      "required": ["levels"],
+      "additionalProperties": false,
+      "properties": {
+        "description": { "type": "string" },
+        "levels": {
+          "type": "object",
+          "required": ["0", "1", "2", "3", "4"],
+          "additionalProperties": false,
+          "properties": {
+            "0": { "$ref": "#/$defs/volumeLevel" },
+            "1": { "$ref": "#/$defs/volumeLevel" },
+            "2": { "$ref": "#/$defs/volumeLevel" },
+            "3": { "$ref": "#/$defs/volumeLevel" },
+            "4": { "$ref": "#/$defs/volumeLevel" }
+          }
+        }
+      }
+    },
     "orchestration": {
       "type": "object",
       "required": [
@@ -97,6 +117,20 @@
     }
   },
   "$defs": {
+    "volumeLevel": {
+      "type": "object",
+      "required": ["name", "description", "enabled"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "description": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "mode": { "enum": ["strict", "balanced", "autonomous"] },
+        "default_depth": { "enum": ["auto", "fast-track", "standard", "deep"] },
+        "max_parallel_subagents": { "type": "integer", "minimum": 1, "maximum": 12 },
+        "always_security_audit": { "type": "boolean" }
+      }
+    },
     "modeSpec": {
       "type": "object",
       "required": ["description", "allow_fast_track_skip_inception", "gates"],
