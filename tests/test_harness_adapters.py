@@ -248,6 +248,16 @@ class TestClaudeComponentsAndHooks(unittest.TestCase):
         cmds = [h["command"] for groups in settings["hooks"].values() for g in groups for h in g["hooks"]]
         self.assertTrue(cmds and all("$CLAUDE_PROJECT_DIR" in c for c in cmds))
 
+    def test_antigravity_hooks_json_is_enabled_with_plugin_relative_commands(self) -> None:
+        # Antigravity runs plugin hook commands with cwd = plugin root, so the path stays relative.
+        hook = json.loads((REPO_ROOT / "hooks.json").read_text(encoding="utf-8"))["gate-guard"]
+        self.assertIs(hook["enabled"], True)
+        self.assertEqual(set(hook) - {"enabled"}, {"SessionStart", "PreInvocation", "PreToolUse"})
+        cmds = [h["command"] for h in hook["SessionStart"] + hook["PreInvocation"]]
+        cmds += [h["command"] for g in hook["PreToolUse"] for h in g["hooks"]]
+        self.assertEqual(len(cmds), 3)
+        self.assertTrue(all(c == "python3 ./scripts/hooks/gate_guard.py" for c in cmds), msg=cmds)
+
 
 class TestGateGuardDualHarness(unittest.TestCase):
     def setUp(self) -> None:
@@ -477,6 +487,66 @@ class TestVolumeRocker(unittest.TestCase):
         ctx = guard_env({"hook_event_name": "SessionStart", "cwd": str(self.proj)})["hookSpecificOutput"]["additionalContext"]
         self.assertIn("Loud", ctx)
         self.assertIn("volume 3/4 (strict)", ctx)
+
+    def rotation(self, **extra: object) -> dict:
+        """PreInvocation well past the step threshold, with an isolated HOME."""
+        payload = {"hookEventName": "PreInvocation", "cwd": str(self.proj), "initialNumSteps": 99, **extra}
+        return guard_env(payload, home=Path(self._tmp.name) / "home")
+
+    def assert_rotation(self, out: dict) -> None:
+        self.assertIn("CONTEXT ROTATION GUARD", out["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+    def test_hook_is_silent_in_projects_without_aidlc(self) -> None:
+        self.assertEqual(self.rotation(), {})
+        big = Path(self._tmp.name) / "big.jsonl"
+        big.write_text("x" * 420_000, encoding="utf-8")
+        self.assertEqual(self.rotation(initialNumSteps=3, transcriptPath=str(big)), {})
+        home = Path(self._tmp.name) / "home"
+        self.assertEqual(guard_env({"hookEventName": "SessionStart", "cwd": str(self.proj)}, home=home), {})
+        self.assertEqual(guard_env({
+            "hookEventName": "PreToolUse", "cwd": str(self.proj),
+            "toolCall": {"id": "t", "name": "edit_file", "args": {"Path": str(self.proj / "a.py")}},
+        }, home=home), {})
+
+    def test_rotation_fires_with_volume_profile_and_no_run(self) -> None:
+        for level in ("1", "4"):
+            self.assertEqual(self.state("volume", "--project", str(self.proj), level, "--yes").returncode, 0)
+            self.assertFalse((self.proj / ".aidlc" / "state.json").exists())
+            self.assert_rotation(self.rotation())
+
+    def test_rotation_fires_for_active_run_without_profile(self) -> None:
+        self.assertEqual(self.state("init", "--project", str(self.proj), "--title", "T").returncode, 0)
+        self.assertFalse((self.proj / ".aidlc" / "profile.json").exists())
+        self.assert_rotation(self.rotation())
+
+    def test_rotation_fires_for_active_run_even_when_volume_is_off(self) -> None:
+        self.assertEqual(self.state("volume", "--project", str(self.proj), "3").returncode, 0)
+        self.assertEqual(self.state("init", "--project", str(self.proj), "--title", "T").returncode, 0)
+        self.assertEqual(self.state("volume", "--project", str(self.proj), "0", "--yes").returncode, 0)
+        self.assert_rotation(self.rotation())
+
+    def complete_run(self) -> None:
+        """Start a run, then mark it completed in state.json (a finished run, no longer active)."""
+        self.assertEqual(self.state("init", "--project", str(self.proj), "--title", "T").returncode, 0)
+        path = self.proj / ".aidlc" / "state.json"
+        st = json.loads(path.read_text(encoding="utf-8"))
+        st["phase"] = "completed"
+        path.write_text(json.dumps(st), encoding="utf-8")
+
+    def test_completed_run_without_profile_does_not_fire_rotation(self) -> None:
+        self.complete_run()
+        self.assertFalse((self.proj / ".aidlc" / "profile.json").exists())
+        self.assertEqual(self.rotation(), {})
+
+    def test_completed_run_with_volume_profile_fires_rotation(self) -> None:
+        self.complete_run()
+        self.assertEqual(self.state("volume", "--project", str(self.proj), "2", "--yes").returncode, 0)
+        self.assert_rotation(self.rotation())
+
+    def test_completed_run_with_volume_off_does_not_fire_rotation(self) -> None:
+        self.complete_run()
+        self.assertEqual(self.state("volume", "--project", str(self.proj), "0", "--yes").returncode, 0)
+        self.assertEqual(self.rotation(), {})
 
     def test_off_does_not_silence_an_active_run(self) -> None:
         self.state("volume", "--project", str(self.proj), "3")

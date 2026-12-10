@@ -38,13 +38,14 @@ Only the mode and default depth (applied by `state.py init`) and the level-0 `in
 
 The hook reads a project's state and volume from the same root. Starting at the session's working directory it stops at the nearest directory that holds `.aidlc/state.json` or `.aidlc/profile.json` (so a monorepo package's run wins over the repository's). The walk is bounded by `$CLAUDE_PROJECT_DIR` when the working directory is inside it (no marker below: `$CLAUDE_PROJECT_DIR` itself), otherwise by the nearest directory containing `.git` (no marker: that directory; no `.git`: the working directory alone). A working directory outside `$CLAUDE_PROJECT_DIR` is resolved on its own, and a payload without one uses `$CLAUDE_PROJECT_DIR`. The walk never climbs into `$HOME` or above, but a session whose project or working directory is `$HOME` itself uses `$HOME/.aidlc`. Antigravity `workspacePaths` follow as given; when there are several roots, the volume and active-session messages name the root they come from. A `.aidlc/` above the resolved root never applies. The user-scope hook's duplicate check reads the settings Claude Code loaded: `$CLAUDE_PROJECT_DIR/.claude/settings*.json` when set, else the resolved root's.
 
-## 3. Enabling the Optional Lifecycle Hook (`hooks.json`)
+## 3. The Lifecycle Hook (`hooks.json`)
 
-[hooks.json](../hooks.json) defines `gate-guard` (disabled by default):
-- **`SessionStart`**: Injects active `.aidlc/state.json` summary (phase, mode, depth, active units) into new conversations.
-- **`PreToolUse` (`write_file|edit_file`)**: In `strict` mode while `phase == "inception"`, prompts confirmation (`{"decision": "ask"}`) before editing files outside `.aidlc/`.
+[hooks.json](../hooks.json) defines `gate-guard`, **enabled by default for Antigravity**. Antigravity runs plugin hook commands from the plugin root, so the command stays the relative `python3 ./scripts/hooks/gate_guard.py`. Once installed, it runs in every Antigravity project, but it stays silent (`{}`) on `SessionStart`, `PreInvocation` and `PreToolUse` in any project with no `.aidlc/` (neither `.aidlc/state.json` nor `.aidlc/profile.json`). At volume `0` with no active run it only shows the one-line `[AI-DLC volume 0/4 (off) ...]` notice on `SessionStart`. With several workspace roots, the root holding the AI-DLC state decides (its volume is the one read). Where AI-DLC is present:
+- **`SessionStart`**: Injects the active `.aidlc/state.json` summary (phase, mode, depth, active units, volume, pending rollback review), or the project's volume when no run is active.
+- **`PreInvocation`**: Injects the context-rotation reminder (record a Context-Pointer Handoff via `scripts/state.py record-handoff`) once `initialNumSteps` reaches `orchestration.max_steps_before_handoff` or the estimated transcript size reaches `orchestration.context_rotation_threshold_pct` of `orchestration.context_window_token_budget`. It fires only for an active (not completed) run, at any volume including `0`, or for a profile at level 1-4 with no run yet or only a completed one; with no active run it stays silent at volume `0` or without a profile.
+- **`PreToolUse` (`write_file|edit_file`)**: Asks for confirmation (`{"decision": "ask"}`) before editing files outside `.aidlc/` while a rollback review is pending, during Inception when the mode's `inception_to_construction` gate is not `auto`, and (except documentation) during Operation.
 
-To enable it, change `"enabled": false` to `"enabled": true` inside [hooks.json](../hooks.json) and run `python3 scripts/validate.py`.
+To turn it off, change `"enabled": true` to `"enabled": false` inside [hooks.json](../hooks.json) and run `python3 scripts/validate.py`.
 
 ### Claude Code
 
@@ -57,7 +58,7 @@ python3 scripts/install.py claude-code --scope project --project /path/to/repo -
 
 Hooks are opt-in, so a plain `--uninstall` leaves them in place; remove them with `--only hooks --uninstall` (or add `--with-hooks` to a full uninstall). User-scope and other-project installs write the absolute path of `gate_guard.py`; only a project-scope install into this repository uses `$CLAUDE_PROJECT_DIR`.
 
-This repository ships the hooks enabled for Claude Code in [.claude/settings.json](../.claude/settings.json). The Antigravity hook in `hooks.json` stays disabled by default.
+This repository ships the hooks enabled for Claude Code in [.claude/settings.json](../.claude/settings.json). Claude Code stays opt-in everywhere else (`--with-hooks` or `--only hooks`); the Antigravity hook in `hooks.json` is enabled by default.
 
 ## 4. Adding New Skills and Binding Them
 

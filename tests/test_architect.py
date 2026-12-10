@@ -747,7 +747,20 @@ class TestArchitectInceptionLifecycleAndHooks(unittest.TestCase):
             self.assertEqual(json.loads(p_auto_src.stdout), {})
 
     def test_gate_guard_preinvocation_context_rotation_thresholds(self) -> None:
+        import os
+        from unittest import mock
+
         with tempfile.TemporaryDirectory() as tmp:
+            # Rotation fires only in AI-DLC projects: give the hook a project with an active run
+            # and an isolated HOME (inherited by every spawned script below).
+            home_patch = mock.patch.dict(os.environ, {"HOME": str(Path(tmp) / "home")})
+            home_patch.start()
+            self.addCleanup(home_patch.stop)
+            proj = Path(tmp) / "proj"
+            proj.mkdir()
+            p_init = run_script("scripts/state.py", "init", "--project", str(proj), "--title", "T")
+            self.assertEqual(p_init.returncode, 0, msg=p_init.stderr)
+
             small_tx = Path(tmp) / "small.jsonl"
             small_tx.write_text("x" * 1024, encoding="utf-8")
 
@@ -756,6 +769,7 @@ class TestArchitectInceptionLifecycleAndHooks(unittest.TestCase):
                 stdin_text=json.dumps(
                     {
                         "hookEventName": "PreInvocation",
+                        "cwd": str(proj),
                         "initialNumSteps": 5,
                         "transcriptPath": str(small_tx),
                     }
@@ -770,6 +784,7 @@ class TestArchitectInceptionLifecycleAndHooks(unittest.TestCase):
                 stdin_text=json.dumps(
                     {
                         "hookEventName": "PreInvocation",
+                        "cwd": str(proj),
                         "initialNumSteps": 25,
                         "transcriptPath": str(small_tx),
                     }
@@ -789,6 +804,7 @@ class TestArchitectInceptionLifecycleAndHooks(unittest.TestCase):
                 stdin_text=json.dumps(
                     {
                         "hookEventName": "PreInvocation",
+                        "cwd": str(proj),
                         "initialNumSteps": 3,
                         "transcriptPath": str(large_tx),
                     }

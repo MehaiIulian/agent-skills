@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Optional AI-DLC lifecycle hook guarding phases, injecting state, and enforcing 50% context rotation.
+"""AI-DLC lifecycle hook guarding phases, injecting state, and enforcing 50% context rotation.
+
+Silent (`{}`) in projects without `.aidlc/state.json` or a volume profile >= 1, so it is safe
+to enable for every project (on by default in Antigravity `hooks.json`; opt-in for Claude Code).
 
 Works with two harnesses, detected from the payload shape:
 
 * **Antigravity** (`hooks.json`): camelCase payload (`hookEventName`, `toolCall.args`,
   `workspacePaths`, `initialNumSteps`, `transcriptPath`). Replies with `injectSteps` /
-  `{"decision": "ask"}`. Events: SessionStart, PreInvocation, PreToolUse.
+  `{"decision": "ask"}`. Events: SessionStart, PreInvocation, PreToolUse. Commands run with
+  cwd = plugin root, hence the relative `./scripts/hooks/gate_guard.py`.
 * **Claude Code** (`.claude/settings.json`): snake_case payload (`hook_event_name`,
   `tool_name`, `tool_input`, `cwd`). Replies with `hookSpecificOutput`
   (`additionalContext` / `permissionDecision: "ask"`). Events: SessionStart, PreToolUse.
@@ -495,9 +499,12 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
     multi_root = len(_candidate_roots(payload)) > 1
 
     if event == "PreInvocation":
-        if volume_off and (state is None or state.get("phase") == "completed"):
-            return {}
-        return _check_context_rotation(payload)
+        # Rotation is an AI-DLC instruction: it fires for an active (not completed) run at any
+        # volume, or for a profile at volume >= 1 (no run yet, or only a completed one).
+        active_run = state is not None and state.get("phase") != "completed"
+        if active_run or (vol is not None and not volume_off):
+            return _check_context_rotation(payload)
+        return {}
 
     if state is None:
         if event == "SessionStart" and vol is not None:

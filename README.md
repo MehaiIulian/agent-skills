@@ -2,7 +2,7 @@
 
 A **plugin** and **portable Agent Skills (`SKILL.md`) suite** built to ease day-to-day software development with AI coding agents, implementing the **AI-Driven Development Life Cycle (AI-DLC)** — complete with tunable specialist agents, automatic dynamic subagent spawning, peer-to-peer handoffs, Swarm & `run_workflow` orchestration, adaptive human verification gates, and installers for Antigravity, Claude Code, Cursor and Codex.
 
-- **Install once, use everywhere**: a user-wide install puts the skills, roles and rules in your home directory, so every project on the machine can use them; the `gate_guard` hook is opt-in (`--with-hooks` for Claude Code, `"enabled": true` in `hooks.json` for Antigravity) ([Workspace-Wide Install](#workspace-wide-install-every-project-on-this-machine)).
+- **Install once, use everywhere**: a user-wide install puts the skills, roles and rules in your home directory, so every project on the machine can use them; the `gate_guard` hook is on by default for Antigravity (set `"enabled": false` in `hooks.json` to turn it off) and opt-in for Claude Code (`--with-hooks`); it stays silent in projects with no `.aidlc/` (no state, no volume profile), shows only a one-line "off" notice at session start at volume 0 with no active run, and gives the context-rotation reminder only for an active run or a volume of 1 or more ([Workspace-Wide Install](#workspace-wide-install-every-project-on-this-machine)).
 - **Turn it up or down per project**: a volume from `0` (off) to `4` (max) sets how much process each project gets ([Per-Project Volume](#per-project-volume-statepy-volume)).
 - **Same flow on every harness**: canonical tool names are translated for each harness that does not use them natively, and the same guard hook runs in Antigravity and Claude Code once enabled.
 
@@ -72,7 +72,7 @@ python3 scripts/install.py codex --scope user
 
 #### Workspace-Wide Install (Every Project on This Machine)
 
-Install once into your home directory so every project sees the skills, roles and rules (the hook only with `--with-hooks` for Claude Code, or `"enabled": true` in `hooks.json` for Antigravity):
+Install once into your home directory so every project sees the skills, roles and rules (for Claude Code the hook only with `--with-hooks`; for Antigravity it is enabled by default, set `"enabled": false` in `hooks.json` to turn it off):
 
 ```bash
 # Claude Code: ~/.claude/{skills,agents,rules/aidlc.md,settings.json}; skills symlinked to this repo
