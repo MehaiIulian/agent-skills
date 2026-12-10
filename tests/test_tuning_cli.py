@@ -43,6 +43,31 @@ OTHER_PARALLEL = 2 if ORCH["max_parallel_subagents"] != 2 else 3
 SELF_NOTE = install.SELF_INSTALL_NOTE
 
 
+# Pre-feature commit (on main, last before per-project tuning): the golden "old" baseline.
+PRE_TUNING_BASELINE = "34d53f5"
+
+
+def baseline_scripts(case: unittest.TestCase, dest: Path, names: tuple[str, ...]) -> None:
+    """Write `scripts/<name>` from PRE_TUNING_BASELINE into `dest`, or skip the test."""
+    if shutil.which("git") is None:
+        case.skipTest("git not available")
+    probe = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"{PRE_TUNING_BASELINE}^{{commit}}"],
+        capture_output=True, check=False,
+    )
+    if probe.returncode != 0:
+        case.skipTest(f"baseline commit {PRE_TUNING_BASELINE} not available (shallow clone?)")
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        shown = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "show", f"{PRE_TUNING_BASELINE}:scripts/{name}"],
+            text=True, capture_output=True, check=False,
+        )
+        if shown.returncode != 0:
+            case.skipTest(f"scripts/{name} not readable at {PRE_TUNING_BASELINE}")
+        (dest / name).write_text(shown.stdout, encoding="utf-8")
+
+
 def global_snapshot(root: Path = REPO_ROOT) -> dict[str, bytes]:
     """Bytes of every global file per-project tuning must never write (BR-2)."""
     paths = [root / "config" / "config.json", root / "rules" / "gates.md"]
@@ -760,19 +785,11 @@ class TestGlobalOnlyAndUnchanged(_CliCase):
         self.assertEqual(p.returncode, 1)
         self.assertFalse(missing.exists())
 
-    def test_br_2_global_show_and_apply_match_head(self) -> None:
-        # Covers: BR-2, BR-1 — global commands are byte-identical to the pre-change CLI (git HEAD).
-        if shutil.which("git") is None:
-            self.skipTest("git not available")
-        head = subprocess.run(["git", "-C", str(REPO_ROOT), "show", "HEAD:scripts/tune.py"],
-                              text=True, capture_output=True, check=False)
-        if head.returncode != 0:
-            self.skipTest("git HEAD not readable")
+    def test_br_2_global_show_and_apply_match_baseline(self) -> None:
+        # Covers: BR-2, BR-1 — global commands are byte-identical to the pre-change CLI
+        # (PRE_TUNING_BASELINE tune.py with the baseline modules it imports).
         old = self.tmp / "old" / "scripts"
-        old.mkdir(parents=True)
-        for src in SCRIPTS_DIR.glob("*.py"):
-            shutil.copy2(src, old / src.name)
-        (old / "tune.py").write_text(head.stdout, encoding="utf-8")
+        baseline_scripts(self, old, ("tune.py", "_volume.py", "_frontmatter.py", "install.py"))
         for args in (["show"], ["apply", "--dry-run"], ["apply", "--check"]):
             p_old = self.tune("--repo-root", str(REPO_ROOT), *args, script=old / "tune.py")
             p_new = self.tune(*args)

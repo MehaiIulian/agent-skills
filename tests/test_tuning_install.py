@@ -46,6 +46,31 @@ SYNCED = "## Active Tuning Profile (Synced from `config/config.json`)"
 TUNED = "## Active Tuning Profile (Synced from `config/config.json` + `<project>/.aidlc/tuning.json`)"
 
 
+# Pre-feature commit (on main, last before per-project tuning): the golden "old" baseline.
+PRE_TUNING_BASELINE = "34d53f5"
+
+
+def baseline_scripts(case: unittest.TestCase, dest: Path, names: tuple[str, ...]) -> None:
+    """Write `scripts/<name>` from PRE_TUNING_BASELINE into `dest`, or skip the test."""
+    if shutil.which("git") is None:
+        case.skipTest("git not available")
+    probe = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"{PRE_TUNING_BASELINE}^{{commit}}"],
+        capture_output=True, check=False,
+    )
+    if probe.returncode != 0:
+        case.skipTest(f"baseline commit {PRE_TUNING_BASELINE} not available (shallow clone?)")
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        shown = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "show", f"{PRE_TUNING_BASELINE}:scripts/{name}"],
+            text=True, capture_output=True, check=False,
+        )
+        if shown.returncode != 0:
+            case.skipTest(f"scripts/{name} not readable at {PRE_TUNING_BASELINE}")
+        (dest / name).write_text(shown.stdout, encoding="utf-8")
+
+
 def write_tuning(project: Path, data: dict | str) -> None:
     path = project / ".aidlc" / "tuning.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -102,20 +127,10 @@ class _TmpCase(unittest.TestCase):
 
 
 class TestUntunedInstallUnchanged(_TmpCase):
-    def test_br_1_untuned_project_install_matches_head_golden(self) -> None:
-        # Covers: BR-1, NFR-1 — byte-for-byte equal to the pre-change installer (git HEAD).
-        if shutil.which("git") is None:
-            self.skipTest("git not available")
-        head = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "show", "HEAD:scripts/install.py"],
-            text=True, capture_output=True, check=False,
-        )
-        if head.returncode != 0:
-            self.skipTest("git HEAD not readable")
+    def test_br_1_untuned_project_install_matches_baseline_golden(self) -> None:
+        # Covers: BR-1, NFR-1 — byte-for-byte equal to the pre-change installer (PRE_TUNING_BASELINE).
         old_scripts = self.tmp / "old" / "scripts"
-        old_scripts.mkdir(parents=True)
-        (old_scripts / "install.py").write_text(head.stdout, encoding="utf-8")
-        shutil.copy2(SCRIPTS_DIR / "_frontmatter.py", old_scripts / "_frontmatter.py")
+        baseline_scripts(self, old_scripts, ("install.py", "_frontmatter.py"))
         golden = self.tmp / "golden"
         golden.mkdir()
         p_old = run_install("claude-code", "--project", str(golden), "--with-hooks",
