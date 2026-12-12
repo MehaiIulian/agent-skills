@@ -12,7 +12,7 @@ flowchart TD
     L3 --> L2 --> L1
 ```
 
-1. **Layer 1 — Portable Skills (`skills/`)**: Self-contained `SKILL.md` folders placed one level deep under `skills/`. Using progressive disclosure, only `name` and `description` enter startup context; full procedures and `references/`/`assets/` load on demand.
+1. **Layer 1 — Portable Skills (`skills/`)**: Self-contained `SKILL.md` folders placed one level deep under `skills/`. Using progressive disclosure, only `name` and `description` enter startup context; full procedures and `references/`/`assets/` load on demand. One skill runs *before* any orchestrator run: [`outcome-intake`](../skills/outcome-intake/SKILL.md) turns a strict outcome file into kickoff files under `.aidlc/intake/` and stops; it is user-invoked and bound to no agent in `config/config.json`.
 2. **Layer 2 — Tunable Agent Personas (`agents/*.md` + `config/config.json`)**: Each specialist defines native Antigravity tool allowlists, model tier, `mainAgent`/`subagent` visibility, bound `skills/`, and a managed tuning block (`<!-- AIDLC:TUNING:START/END -->`). Hand-written instructions outside the markers are preserved across every `scripts/tune.py apply` sync.
 3. **Layer 3 — Hybrid Orchestration & State (`scripts/state.py`, `workflows/`, `rules/`)**:
    - **Direct Delegation (`invoke_subagent`)**: Parent invokes tuned specialists for scoped steps.
@@ -31,11 +31,16 @@ flowchart TD
 
 ## Workspace `.aidlc/` Layout (Per Target Project)
 
-When running AI-DLC on any repository, `scripts/state.py` manages:
+When running AI-DLC on any repository, `scripts/state.py` manages everything except `intake/`:
 
 ```text
 <target-project>/.aidlc/
 ├── state.json                         # Current phase, mode, depth, gate statuses, units, handoff summary
+├── intake/                            # Optional, written only by outcome-intake before any run (never by state.py)
+│   ├── outcome.md                     # Byte-identical copy of the authoritative outcome (OC-1, OC-2, ...)
+│   ├── intake.json
+│   ├── intent.md
+│   └── kickoff.md                     # Start prompt per harness + the orchestrator's init command
 ├── inception/
 │   ├── intent.md
 │   ├── requirements.md
@@ -50,5 +55,7 @@ When running AI-DLC on any repository, `scripts/state.py` manages:
 └── rollbacks/
     └── R001-construction-to-inception.{json,md}
 ```
+
+`intake/` is machine-local (absolute paths) and should not be committed. `outcome.py prepare` refuses when `state.json` already exists; `outcome.py verify` reports `INTACT` or `DRIFT` for `outcome.md` and `kickoff.md`.
 
 File-ownership isolation is enforced when calling `state.py register-unit`: overlapping file paths between two non-approved units fail with a non-zero exit unless `--allow-overlap` is explicitly passed.
