@@ -278,7 +278,8 @@ python3 scripts/tune.py create-agent perf-auditor \
 
 # Verify config and markdown files have zero drift, or reset to defaults
 python3 scripts/tune.py apply --check
-python3 scripts/tune.py reset
+python3 scripts/tune.py reset                       # also deletes agents/<name>.md of create-agent agents
+python3 scripts/tune.py reset --keep-custom-agents  # same reset, but custom agents stay registered
 ```
 
 More recipes (disabling an agent, the optional hook, adding and binding skills) are in [docs/customization-guide.md](docs/customization-guide.md).
