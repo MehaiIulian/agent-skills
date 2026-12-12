@@ -51,6 +51,7 @@ python3 <skill>/scripts/outcome.py prepare <path> --project <project> --harness 
 
 - Pick `--harness` for the harness the user will start the orchestrator in (default `both`). Pass `--state-cli <path>` when `scripts/state.py` is not at the default relative path from the AI-DLC plugin root.
 - It writes exactly four files to `<project>/.aidlc/intake/`: `outcome.md` (byte-identical copy), `intake.json`, `intent.md`, `kickoff.md`. Nothing else.
+- `.aidlc/intake/` is machine-local: `kickoff.md` and `intake.json` hold absolute paths (home directory, user name), so it should not be committed.
 - On refusal (exit `1`/`2`), report the `error:` line verbatim and stop:
   - `active AI-DLC run detected` → a run already exists; tell the user to continue with the orchestrator instead.
   - `NOT_READY` → back to Step 2.
@@ -77,7 +78,7 @@ Report to the user, then end your turn:
 1. `READY` or `NOT READY` (with open errors if not ready).
 2. The files written (if any) and the path of `kickoff.md`.
 3. One line: how to start the orchestrator, i.e. paste the matching prompt from `kickoff.md` section 1, following the start steps for their harness in [references/harness-adapters.md](references/harness-adapters.md) (section 4).
-4. The scope-drift check the orchestrator will run: `python3 <skill>/scripts/outcome.py verify --project <project>`. It detects accidental drift, not deliberate tampering (the recorded hash sits next to the copy).
+4. The scope-drift check the orchestrator runs first: `python3 <skill>/scripts/outcome.py verify --project <project>`. It hashes `outcome.md` (and its source) and `kickoff.md`, not `intent.md` (Step 4 appends to it by design). It detects accidental drift, not deliberate tampering (the recorded hashes sit next to the files).
 
 Do nothing further: do not start, triage or plan the run.
 

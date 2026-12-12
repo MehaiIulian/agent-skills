@@ -60,7 +60,9 @@ While drafting, write every unresolved question as a bullet. The agent running t
 
 | Code | Severity | Meaning |
 | :--- | :--- | :--- |
-| `E-NO-TITLE` | error | No `# Title` line. |
+| `E-NO-TITLE` | error | No `# Title` line, or an empty one (such as `# #`). |
+| `E-TITLE-LENGTH` | error | The title is longer than 120 characters. |
+| `E-CONTROL-CHAR` | error | A control character (tab and CRLF line endings are allowed; a lone CR is not), a bidi control (U+061C, U+200E, U+200F, U+202A-U+202E, U+2066-U+2069), U+2028/U+2029, or a BOM after the file start. |
 | `E-MISSING-SECTION` / `E-DUPLICATE-SECTION` | error | A required `##` section is missing or appears twice. |
 | `E-EMPTY-OUTCOME` | error | `## Outcome` is empty. |
 | `E-NO-CRITERIA` | error | No numbered item in `## Success Criteria`. |
@@ -71,6 +73,7 @@ While drafting, write every unresolved question as a bullet. The agent running t
 | `W-EMPTY-SECTION` | warning | `Constraints`, `Non-Goals` or `Context` is empty (write `None`). |
 | `W-UNKNOWN-SECTION` | warning | An extra `##` section; move its content into a required one. |
 | `W-NON-NUMBERED-CRITERION` | warning | A bullet in Success Criteria; it gets no `OC` id. |
+| `W-FORMAT-CHAR` | warning | An invisible format character such as ZWNJ (U+200C), ZWJ (U+200D) or soft hyphen (U+00AD); keep it only if the text needs it. |
 
 `READY` means zero errors. Warnings are allowed when the user accepts them.
 
