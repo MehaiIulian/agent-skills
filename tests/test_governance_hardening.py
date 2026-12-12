@@ -570,7 +570,7 @@ class TestSkillBehavioralEvals(unittest.TestCase):
         p_val = run_script("scripts/evals.py", "validate", "--json")
         self.assertEqual(p_val.returncode, 0, msg=p_val.stdout + p_val.stderr)
         data = json.loads(p_val.stdout)
-        self.assertEqual(data["skills"], 16)
+        self.assertEqual(data["skills"], 17)
         self.assertEqual(data["errors"], [])
         self.assertGreaterEqual(data["total_cases"], 96)
 
