@@ -2,7 +2,7 @@
 
 ## 1. Tuning Recipes (`scripts/tune.py`)
 
-All tuning changes live in [config/config.json](../config/config.json) and propagate cleanly via `scripts/tune.py apply`:
+All tuning changes live in [config/config.json](../config/config.json) and propagate via `scripts/tune.py` to the generated files `agents/*.md` (frontmatter + `<!-- AIDLC:TUNING:START/END -->` block) and [rules/gates.md](../rules/gates.md). Never hand-edit the generated parts; `python3 scripts/tune.py apply --check` reports drift.
 
 - **Switch gate strictness**:
   ```bash
@@ -18,6 +18,7 @@ All tuning changes live in [config/config.json](../config/config.json) and propa
     --max-parallel 4 \
     --default-model flash
   ```
+  Other flags (`--protocol`, `--max-review-rounds`, `--require-verifier`, `--require-security`, `--workspace-isolation`, context-rotation limits) are listed by `python3 scripts/tune.py set-orchestration --help`.
 - **Adjust an agent's model, skills, tools, or persistent instructions**:
   ```bash
   python3 scripts/tune.py tune-agent architect --model pro --add-skill security-audit
@@ -29,28 +30,36 @@ All tuning changes live in [config/config.json](../config/config.json) and propa
   python3 scripts/tune.py tune-agent security --disable
   ```
   Disabling writes `mainAgent: false` and `subagent: false` into `agents/security.md` while keeping your config and prose intact. Re-enable later with `--enable`.
+- **Inspect or reset**: `python3 scripts/tune.py show` prints the active profile; `python3 scripts/tune.py reset` restores [config/defaults.json](../config/defaults.json).
+
+Model tiers (`inherit`, `flash_lite`, `flash`, `pro`) are Antigravity's. In Claude Code, [CLAUDE.md](../CLAUDE.md) maps them when it spawns a role.
 
 ## 2. Enabling the Optional Lifecycle Hook (`hooks.json`)
 
-[hooks.json](../hooks.json) defines `gate-guard` (disabled by default):
-- **`SessionStart`**: Injects active `.aidlc/state.json` summary (phase, mode, depth, active units) into new conversations.
-- **`PreToolUse` (`write_file|edit_file`)**: In `strict` mode while `phase == "inception"`, prompts confirmation (`{"decision": "ask"}`) before editing files outside `.aidlc/`.
+[hooks.json](../hooks.json) defines `gate-guard` (disabled by default), which runs [scripts/hooks/gate_guard.py](../scripts/hooks/gate_guard.py) on three Antigravity events:
+- **`SessionStart`**: Injects the active `.aidlc/state.json` summary (title, phase, mode, depth, active units) into new conversations, plus a warning when a rollback review is pending or the audit trail fails verification.
+- **`PreInvocation`**: Context-rotation guard: when the step count reaches `max_steps_before_handoff` or the transcript reaches `context_rotation_threshold_pct` of the token budget, it injects a reminder to write a Context-Pointer Handoff and continue in a fresh subagent.
+- **`PreToolUse` (`write_file|edit_file`)**: Prompts confirmation (`{"decision": "ask"}`) before editing files outside `.aidlc/` while a rollback review is pending, during Inception when the `inception_to_construction` gate is not `auto` (`strict` and `balanced`), and, during Operation, for anything that is not documentation.
 
 To enable it, change `"enabled": false` to `"enabled": true` inside [hooks.json](../hooks.json) and run `python3 scripts/validate.py`.
+
+The hook uses Antigravity's hook format and is not active in Claude Code; there, the main session enforces the same rules itself (see [CLAUDE.md](../CLAUDE.md)).
 
 ## 3. Adding New Skills and Binding Them
 
 1. Copy [skills/skill-authoring/assets/SKILL-template.md](../skills/skill-authoring/assets/SKILL-template.md) into `skills/<new-skill>/SKILL.md`.
-2. Ensure YAML frontmatter `name` matches `<new-skill>` (lowercase kebab-case, 1–64 chars) and `description` explains both what it does and when to load it.
-3. Bind it to any specialist agent:
+2. Ensure YAML frontmatter `name` matches `<new-skill>` (lowercase kebab-case, 1–64 chars) and `description` (≤ 1024 chars) explains both what it does and when to load it.
+3. Add behavioral evals in `skills/<new-skill>/evals/evals.json` (`skill`, `version: 1`, non-empty `cases`; use any existing skill's file as a model). `scripts/validate.py` reports a skill without it as an error.
+4. Optionally bind it to a specialist agent, so the agent's tuning block tells it to read the skill:
    ```bash
    python3 scripts/tune.py tune-agent developer --add-skill <new-skill>
    ```
-4. Validate: `python3 scripts/validate.py`.
+   Binding is not required: `outcome-intake` and `skill-authoring` are bound to no agent and are invoked on request.
+5. Validate: `python3 scripts/validate.py` and `python3 scripts/evals.py validate`.
 
 ## 4. Syncing to Other Tools (`scripts/install.py`)
 
-Re-run `scripts/install.py` after customizing agents or adding skills when using `--method copy`:
+Re-run `scripts/install.py` after customizing agents or adding skills when using `--method copy` (the default):
 
 ```bash
 python3 scripts/install.py claude-code --scope user
@@ -58,4 +67,4 @@ python3 scripts/install.py cursor --project /path/to/repo
 python3 scripts/install.py codex --scope user
 ```
 
-Use `--uninstall` with the same target/scope flags to cleanly remove installed files or Codex's managed `AGENTS.md` block.
+Add `--dry-run` to preview. Use `--uninstall` with the same target/scope flags to cleanly remove installed files or Codex's managed `AGENTS.md` block. Inside this repository, Claude Code needs no install: it reads [CLAUDE.md](../CLAUDE.md) and the files in place.
