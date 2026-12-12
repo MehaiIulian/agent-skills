@@ -76,8 +76,8 @@ Report to the user, then end your turn:
 
 1. `READY` or `NOT READY` (with open errors if not ready).
 2. The files written (if any) and the path of `kickoff.md`.
-3. One line: how to start the orchestrator in their harness, i.e. paste the matching prompt from `kickoff.md` section 1 (Claude Code: in the main session; Antigravity: with the `orchestrator` agent selected).
-4. The scope-drift check the orchestrator will run: `python3 <skill>/scripts/outcome.py verify --project <project>`.
+3. One line: how to start the orchestrator, i.e. paste the matching prompt from `kickoff.md` section 1, following the start steps for their harness in [references/harness-adapters.md](references/harness-adapters.md) (section 4).
+4. The scope-drift check the orchestrator will run: `python3 <skill>/scripts/outcome.py verify --project <project>`. It detects accidental drift, not deliberate tampering (the recorded hash sits next to the copy).
 
 Do nothing further: do not start, triage or plan the run.
 
