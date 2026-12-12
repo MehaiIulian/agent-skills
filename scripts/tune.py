@@ -578,7 +578,14 @@ def _current_agent_specs(cfg_path: Path) -> dict[str, Any]:
             file=sys.stderr,
         )
         return {}
-    return agents if isinstance(agents, dict) else {}
+    if not isinstance(agents, dict):
+        print(
+            f"Warning: 'agents' in {cfg_path.name} is not an object "
+            f"(got {type(agents).__name__}); no custom agents will be removed or kept.",
+            file=sys.stderr,
+        )
+        return {}
+    return agents
 
 
 def _safe_agent_file(repo_root: Path, name: str) -> Path | None:
@@ -626,9 +633,21 @@ def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
         new_cfg = dict(defaults)
         new_cfg["agents"] = {**defaults["agents"], **{n: current_agents[n] for n in kept}}
         save_json(cfg_path, new_cfg)
+        known_skills = discover_skills(repo_root)
         for name in kept:
             print(f"Kept custom agent '{name}' (config entry carried over).")
+            spec = current_agents[name]
+            skills = spec.get("skills", []) if isinstance(spec, dict) else []
+            for skill in skills if isinstance(skills, list) else []:
+                if skill not in known_skills:
+                    print(
+                        f"Warning: kept custom agent {name!r} references skill {skill!r}, "
+                        "which no longer exists under skills/.",
+                        file=sys.stderr,
+                    )
+        summary = f"Reset config to defaults (kept {len(kept)} custom agent(s))."
     else:
+        summary = "Reset config to defaults."
         cfg_path.write_text(defaults_path.read_text(encoding="utf-8"), encoding="utf-8")
         for name in custom_names:
             agent_file = _safe_agent_file(repo_root, name)
@@ -637,7 +656,13 @@ def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
                 print(f"Removed custom agent file agents/{name}.md (not in defaults).")
                 continue
             candidate = agents_dir / f"{name}.md" if KEBAB_CASE_RE.match(name) else None
-            if candidate is not None and (candidate.exists() or candidate.is_symlink()):
+            if candidate is not None and agents_dir.is_symlink():
+                print(
+                    f"Warning: refused to remove agents/{name}.md: the agents directory is a "
+                    "symlink. Review and remove it manually.",
+                    file=sys.stderr,
+                )
+            elif candidate is not None and (candidate.exists() or candidate.is_symlink()):
                 print(
                     f"Warning: refused to remove agents/{name}.md: not a regular file directly "
                     "inside agents/ (symlink or special file). Review and remove it manually.",
@@ -657,7 +682,7 @@ def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
         )
 
     _, changed = apply_config(repo_root)
-    print(f"Reset config to defaults. Synced {len(changed)} file(s).")
+    print(f"{summary} Synced {len(changed)} file(s).")
     return 0
 
 
@@ -747,7 +772,11 @@ def build_parser() -> argparse.ArgumentParser:
             "were never registered in config are left untouched and reported as a warning."
         ),
     )
-    p_reset.add_argument("--force", action="store_true")
+    p_reset.add_argument(
+        "--force",
+        action="store_true",
+        help="No-op, kept for backward compatibility (reset never prompts).",
+    )
     p_reset.add_argument(
         "--keep-custom-agents",
         action="store_true",

@@ -78,4 +78,4 @@ python3 scripts/tune.py create-agent perf-auditor \
 - Preview changes without writing: `python3 scripts/tune.py apply --dry-run`
 - Verify zero drift between JSON config and Markdown files: `python3 scripts/tune.py apply --check`
 - Validate the entire plugin after manual edits: `python3 scripts/validate.py`
-- Restore factory defaults (`config/defaults.json`): `python3 scripts/tune.py reset`
+- Restore factory defaults (`config/defaults.json`): `python3 scripts/tune.py reset` — this also deletes `agents/<name>.md` of agents created with `create-agent`, unless you pass `--keep-custom-agents`.
