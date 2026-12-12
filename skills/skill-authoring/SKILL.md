@@ -22,6 +22,9 @@ Every skill MUST sit **one level deep** at `skills/<skill-name>/SKILL.md`:
 ```text
 skills/<skill-name>/
 ├── SKILL.md          # Required: YAML frontmatter + concise runbook
+├── evals/
+│   ├── evals.json    # Required: behavioral eval cases (CI fails without it, Step 4)
+│   └── fixtures/     # Optional: per-case workspaces copied in for output evals
 ├── references/       # Optional: detailed checklists/specs read on demand
 ├── assets/           # Optional: templates or starter files
 └── scripts/          # Optional: executable helpers (chmod 0755)
@@ -46,8 +49,21 @@ Bind the new skill to one or more agents in `config/config.json`:
 python3 scripts/tune.py tune-agent developer --add-skill <skill-name>
 ```
 
-## Step 4: Validate & Sync Cross-Tool Targets
+## Step 4: Write Behavioral Evals (`evals/evals.json`)
 
-1. Run static validation (checks frontmatter, relative links, config sync, and rules):
-   `python3 scripts/validate.py`
-2. If already installed to other tools in `copy` mode, re-run `python3 scripts/install.py <target>` to push the new skill.
+Every skill MUST ship `evals/evals.json`; `scripts/validate.py` and `scripts/evals.py validate` fail without it. Model it on [requirements-discovery evals](../requirements-discovery/evals/evals.json). Schema enforced by `scripts/evals.py`:
+
+- Root: `{"skill": "<skill-name>", "version": 1, "cases": [...]}` — `skill` equals the folder name, `version` is the integer `1`.
+- Each case has a unique kebab-case `id`, a `kind`, and a non-empty `prompt`; keys beyond those listed below are rejected.
+- `kind: "trigger"` adds only boolean `should_trigger`. Minimum **2** `true` (prompts that should load this skill) and **2** `false` (near-miss prompts owned by other skills).
+- `kind: "output"` adds `assertions` and optional `fixtures` (path relative to `evals/`, e.g. `fixtures/<case-dir>`, that must exist; it is copied in as the agent's workspace). Minimum **2** output cases, each with **≥ 2** assertions of which **≥ 1** is not `rubric`.
+- Assertion types (required keys): `output_contains` / `output_not_contains` (`value`, optional `ignore_case`), `output_matches` (`pattern`, a regex), `file_exists` (`path`), `file_contains` (`path`, `value`, optional `ignore_case`), `command_succeeds` (`command` as a list of strings, optional `timeout`), `rubric` (`criteria`).
+
+Check with `python3 scripts/evals.py validate --skill <skill-name>`; optionally `python3 scripts/evals.py run --skill <skill-name> --mode dry-run` (offline, no API key) or `--mode lexical` to sanity-check trigger routing against the other skills' descriptions.
+
+## Step 5: Validate & Sync Cross-Tool Targets
+
+1. Run static validation (checks frontmatter, relative links, config sync, evals, and rules):
+   `python3 scripts/validate.py` and `python3 scripts/evals.py validate`
+2. Adding or removing a skill changes the skill count asserted in `tests/test_governance_hardening.py` (`data["skills"]`) and the catalog counts in `README.md` / `docs/architecture.md`; update them in the same change and run `python3 -m unittest discover -s tests`.
+3. If already installed to other tools in `copy` mode, re-run `python3 scripts/install.py <target>` to push the new skill.
