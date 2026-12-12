@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import stat
 import sys
 from pathlib import Path
 from typing import Any
@@ -566,12 +567,122 @@ def cmd_apply(repo_root: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def _current_agent_specs(cfg_path: Path) -> dict[str, Any]:
+    """Return the agent specs of the current config, or {} if it is missing/unreadable."""
+    try:
+        agents = load_json(cfg_path).get("agents", {})
+    except (OSError, ValueError, AttributeError) as exc:
+        print(
+            f"Warning: could not read agents from {cfg_path.name} ({exc}); "
+            "no custom agents will be removed or kept.",
+            file=sys.stderr,
+        )
+        return {}
+    if not isinstance(agents, dict):
+        print(
+            f"Warning: 'agents' in {cfg_path.name} is not an object "
+            f"(got {type(agents).__name__}); no custom agents will be removed or kept.",
+            file=sys.stderr,
+        )
+        return {}
+    return agents
+
+
+def _safe_agent_file(repo_root: Path, name: str) -> Path | None:
+    """Return agents/<name>.md only if it is a regular, non-symlink file directly in agents/."""
+    if not KEBAB_CASE_RE.match(name):
+        return None
+    agents_dir = repo_root / "agents"
+    if agents_dir.is_symlink() or not agents_dir.is_dir():
+        return None
+    agent_file = agents_dir / f"{name}.md"
+    try:
+        mode = agent_file.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(mode) or agent_file.parent.resolve() != agents_dir.resolve():
+        return None
+    return agent_file
+
+
 def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
     defaults_path = repo_root / "config" / "defaults.json"
     cfg_path = repo_root / "config" / "config.json"
-    cfg_path.write_text(defaults_path.read_text(encoding="utf-8"), encoding="utf-8")
+
+    # Read the current roster BEFORE overwriting config.json.
+    current_agents = _current_agent_specs(cfg_path)
+    defaults = load_json(defaults_path)
+    default_names = set(defaults["agents"])
+    custom_names = [n for n in current_agents if n not in default_names]
+    agents_dir = repo_root / "agents"
+
+    stray = sorted(
+        p.name
+        for p in agents_dir.glob("*.md")
+        if p.stem not in default_names and p.stem not in current_agents
+    ) if agents_dir.is_dir() else []
+
+    if args.keep_custom_agents:
+        kept = [n for n in custom_names if KEBAB_CASE_RE.match(n)]
+        for name in custom_names:
+            if name not in kept:
+                print(
+                    f"Warning: not keeping custom agent {name!r}: name is not lowercase kebab-case.",
+                    file=sys.stderr,
+                )
+        new_cfg = dict(defaults)
+        new_cfg["agents"] = {**defaults["agents"], **{n: current_agents[n] for n in kept}}
+        save_json(cfg_path, new_cfg)
+        known_skills = discover_skills(repo_root)
+        for name in kept:
+            print(f"Kept custom agent '{name}' (config entry carried over).")
+            spec = current_agents[name]
+            skills = spec.get("skills", []) if isinstance(spec, dict) else []
+            for skill in skills if isinstance(skills, list) else []:
+                if skill not in known_skills:
+                    print(
+                        f"Warning: kept custom agent {name!r} references skill {skill!r}, "
+                        "which no longer exists under skills/.",
+                        file=sys.stderr,
+                    )
+        summary = f"Reset config to defaults (kept {len(kept)} custom agent(s))."
+    else:
+        summary = "Reset config to defaults."
+        cfg_path.write_text(defaults_path.read_text(encoding="utf-8"), encoding="utf-8")
+        for name in custom_names:
+            agent_file = _safe_agent_file(repo_root, name)
+            if agent_file is not None:
+                agent_file.unlink()
+                print(f"Removed custom agent file agents/{name}.md (not in defaults).")
+                continue
+            candidate = agents_dir / f"{name}.md" if KEBAB_CASE_RE.match(name) else None
+            if candidate is not None and agents_dir.is_symlink():
+                print(
+                    f"Warning: refused to remove agents/{name}.md: the agents directory is a "
+                    "symlink. Review and remove it manually.",
+                    file=sys.stderr,
+                )
+            elif candidate is not None and (candidate.exists() or candidate.is_symlink()):
+                print(
+                    f"Warning: refused to remove agents/{name}.md: not a regular file directly "
+                    "inside agents/ (symlink or special file). Review and remove it manually.",
+                    file=sys.stderr,
+                )
+            elif candidate is None:
+                print(
+                    f"Warning: skipped custom agent {name!r}: name is not lowercase kebab-case.",
+                    file=sys.stderr,
+                )
+
+    if stray:
+        print(
+            "Warning: agent files not registered in config were left untouched: "
+            + ", ".join(f"agents/{n}" for n in stray),
+            file=sys.stderr,
+        )
+
     _, changed = apply_config(repo_root)
-    print(f"Reset config to defaults. Synced {len(changed)} file(s).")
+    print(f"{summary} Synced {len(changed)} file(s).")
     return 0
 
 
@@ -651,8 +762,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_apply.add_argument("--check", action="store_true")
     p_apply.add_argument("--config")
 
-    p_reset = sub.add_parser("reset", help="Reset config to config/defaults.json.")
-    p_reset.add_argument("--force", action="store_true")
+    p_reset = sub.add_parser(
+        "reset",
+        help="Reset config to config/defaults.json.",
+        description=(
+            "Reset config/config.json to config/defaults.json and re-apply. Custom agents "
+            "(in the current config but not in defaults, e.g. from create-agent) have their "
+            "agents/<name>.md removed, unless --keep-custom-agents is given. Agent files that "
+            "were never registered in config are left untouched and reported as a warning."
+        ),
+    )
+    p_reset.add_argument(
+        "--force",
+        action="store_true",
+        help="No-op, kept for backward compatibility (reset never prompts).",
+    )
+    p_reset.add_argument(
+        "--keep-custom-agents",
+        action="store_true",
+        help=(
+            "Keep custom agents: carry their config entries into the reset config so their "
+            "agents/<name>.md stay valid. Built-in agents and all governance/orchestration "
+            "settings are still reset to defaults."
+        ),
+    )
 
     return parser
 

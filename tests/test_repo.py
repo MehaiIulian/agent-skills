@@ -143,14 +143,277 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             p_val = run_script("scripts/validate.py", "--repo-root", str(copy_root))
             self.assertEqual(p_val.returncode, 0, msg=p_val.stdout + p_val.stderr)
 
-            # Reset back to defaults (note: perf-auditor is dropped from defaults so remove extra md first)
-            (copy_root / "agents" / "perf-auditor.md").unlink()
+            # Reset back to defaults: the custom perf-auditor agent file is removed by reset itself
             p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
             self.assertEqual(p_reset.returncode, 0, msg=p_reset.stderr)
+            self.assertFalse((copy_root / "agents" / "perf-auditor.md").exists())
             self.assertEqual(
                 (copy_root / "config" / "config.json").read_text(encoding="utf-8"),
                 (copy_root / "config" / "defaults.json").read_text(encoding="utf-8"),
             )
+
+    def _copy_repo(self, tmp: str) -> Path:
+        copy_root = Path(tmp) / "repo"
+        shutil.copytree(
+            REPO_ROOT,
+            copy_root,
+            ignore=shutil.ignore_patterns(".git", "__pycache__", ".aidlc", "*.pyc"),
+        )
+        return copy_root
+
+    def _create_custom_agent(self, copy_root: Path, name: str) -> None:
+        proc = run_script(
+            "scripts/tune.py",
+            "--repo-root",
+            str(copy_root),
+            "create-agent",
+            name,
+            "--description",
+            "Runs schema migrations",
+            "--phase",
+            "construction",
+            "--skills",
+            "tdd-implementation",
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        self.assertTrue((copy_root / "agents" / f"{name}.md").is_file())
+
+    def _assert_validate_clean(self, copy_root: Path) -> None:
+        proc = run_script("scripts/validate.py", "--repo-root", str(copy_root), "--json")
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["errors"], 0, msg=proc.stdout)
+
+    def test_tune_reset_removes_custom_agent_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            self._create_custom_agent(copy_root, "schema-migrator")
+            # Customise a built-in agent too, so the reset has something to restore.
+            p_tune = run_script(
+                "scripts/tune.py", "--repo-root", str(copy_root), "tune-agent", "developer", "--model", "pro"
+            )
+            self.assertEqual(p_tune.returncode, 0, msg=p_tune.stderr)
+
+            p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
+            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            self.assertFalse((copy_root / "agents" / "schema-migrator.md").exists())
+            self.assertIn(
+                "Removed custom agent file agents/schema-migrator.md (not in defaults).", p_reset.stdout
+            )
+            self.assertEqual(
+                (copy_root / "config" / "config.json").read_text(encoding="utf-8"),
+                (copy_root / "config" / "defaults.json").read_text(encoding="utf-8"),
+            )
+            dev_fm, _ = parse_frontmatter((copy_root / "agents" / "developer.md").read_text(encoding="utf-8"))
+            assert dev_fm is not None
+            self.assertEqual(dev_fm["model"], "inherit")
+            self._assert_validate_clean(copy_root)
+
+    def test_tune_reset_keep_custom_agents(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            self._create_custom_agent(copy_root, "schema-migrator")
+            p_mode = run_script("scripts/tune.py", "--repo-root", str(copy_root), "set-mode", "strict")
+            self.assertEqual(p_mode.returncode, 0, msg=p_mode.stderr)
+            p_tune = run_script(
+                "scripts/tune.py", "--repo-root", str(copy_root), "tune-agent", "developer", "--model", "pro"
+            )
+            self.assertEqual(p_tune.returncode, 0, msg=p_tune.stderr)
+            old_cfg = json.loads((copy_root / "config" / "config.json").read_text(encoding="utf-8"))
+
+            p_reset = run_script(
+                "scripts/tune.py", "--repo-root", str(copy_root), "reset", "--keep-custom-agents"
+            )
+            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            self.assertTrue((copy_root / "agents" / "schema-migrator.md").is_file())
+            self.assertNotIn("Removed custom agent file", p_reset.stdout)
+
+            defaults = json.loads((copy_root / "config" / "defaults.json").read_text(encoding="utf-8"))
+            cfg = json.loads((copy_root / "config" / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(cfg["agents"]["schema-migrator"], old_cfg["agents"]["schema-migrator"])
+            for name, spec in defaults["agents"].items():
+                self.assertEqual(cfg["agents"][name], spec)
+            self.assertEqual(set(cfg["agents"]), set(defaults["agents"]) | {"schema-migrator"})
+            for key in defaults:
+                if key != "agents":
+                    self.assertEqual(cfg[key], defaults[key], msg=key)
+            self.assertEqual(cfg["governance"]["mode"], defaults["governance"]["mode"])
+            self._assert_validate_clean(copy_root)
+
+            p_check = run_script("scripts/tune.py", "--repo-root", str(copy_root), "apply", "--check")
+            self.assertEqual(p_check.returncode, 0, msg=p_check.stdout + p_check.stderr)
+
+    def test_tune_reset_leaves_unregistered_agent_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            stray = copy_root / "agents" / "hand-written.md"
+            stray.write_text("# Hand written, never registered\n", encoding="utf-8")
+
+            p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
+            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            self.assertTrue(stray.is_file())
+            self.assertEqual(stray.read_text(encoding="utf-8"), "# Hand written, never registered\n")
+            self.assertIn("agents/hand-written.md", p_reset.stderr)
+            self.assertIn("Warning", p_reset.stderr)
+
+    def test_tune_reset_does_not_follow_symlinked_agent_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            self._create_custom_agent(copy_root, "schema-migrator")
+            outside = Path(tmp) / "outside-target.md"
+            outside.write_text("precious content\n", encoding="utf-8")
+            agent_file = copy_root / "agents" / "schema-migrator.md"
+            agent_file.unlink()
+            try:
+                agent_file.symlink_to(outside)
+            except (OSError, NotImplementedError) as exc:  # pragma: no cover - platform dependent
+                self.skipTest(f"symlinks unsupported: {exc}")
+
+            p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
+            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            # The target outside the repo is never touched or deleted.
+            self.assertTrue(outside.is_file())
+            self.assertEqual(outside.read_text(encoding="utf-8"), "precious content\n")
+            # The symlink is refused (left as-is, not followed) with a warning.
+            self.assertTrue(agent_file.is_symlink())
+            self.assertNotIn("Removed custom agent file agents/schema-migrator.md", p_reset.stdout)
+            self.assertIn("agents/schema-migrator.md", p_reset.stderr)
+            self.assertEqual(
+                (copy_root / "config" / "config.json").read_text(encoding="utf-8"),
+                (copy_root / "config" / "defaults.json").read_text(encoding="utf-8"),
+            )
+
+    def _add_unsafe_custom_agents(self, copy_root: Path, tmp: str) -> list[str]:
+        """Register custom agents whose names must never become file paths."""
+        cfg_path = copy_root / "config" / "config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        spec = cfg["agents"]["developer"]
+        # The absolute name points inside the temp dir so a regression never writes to `/`.
+        names = ["../escape", "Upper", "a/b", str(Path(tmp) / "abs" / "x")]
+        for name in names:
+            cfg["agents"][name] = dict(spec)
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        return names
+
+    def test_tune_reset_skips_unsafe_custom_agent_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            names = self._add_unsafe_custom_agents(copy_root, tmp)
+            targets = [
+                copy_root / "escape.md",
+                copy_root / "agents" / "Upper.md",
+                copy_root / "agents" / "a" / "b.md",
+                Path(tmp) / "abs" / "x.md",
+            ]
+            for target in targets:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("keep me\n", encoding="utf-8")
+
+            p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
+            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            for target in targets:
+                self.assertTrue(target.is_file(), msg=str(target))
+                self.assertEqual(target.read_text(encoding="utf-8"), "keep me\n")
+            for name in names:
+                self.assertIn(f"skipped custom agent {name!r}", p_reset.stderr)
+            self.assertNotIn("Removed custom agent file", p_reset.stdout)
+            self.assertEqual(
+                (copy_root / "config" / "config.json").read_text(encoding="utf-8"),
+                (copy_root / "config" / "defaults.json").read_text(encoding="utf-8"),
+            )
+
+    def test_tune_reset_keep_custom_agents_drops_unsafe_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            names = self._add_unsafe_custom_agents(copy_root, tmp)
+
+            p_reset = run_script(
+                "scripts/tune.py", "--repo-root", str(copy_root), "reset", "--keep-custom-agents"
+            )
+            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            for name in names:
+                self.assertIn(f"not keeping custom agent {name!r}", p_reset.stderr)
+            defaults = json.loads((copy_root / "config" / "defaults.json").read_text(encoding="utf-8"))
+            cfg = json.loads((copy_root / "config" / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(set(cfg["agents"]), set(defaults["agents"]))
+            # No agent document was rendered outside agents/ or into a subdirectory.
+            self.assertFalse((copy_root / "escape.md").exists())
+            self.assertFalse((copy_root / "agents" / "Upper.md").exists())
+            self.assertFalse((copy_root / "agents" / "a").exists())
+            self.assertFalse((Path(tmp) / "abs").exists())
+            self.assertIn("Reset config to defaults (kept 0 custom agent(s)).", p_reset.stdout)
+            self._assert_validate_clean(copy_root)
+
+    def test_tune_reset_keep_custom_agents_warns_missing_skill(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            self._create_custom_agent(copy_root, "schema-migrator")
+            cfg_path = copy_root / "config" / "config.json"
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            cfg["agents"]["schema-migrator"]["skills"].append("no-such-skill")
+            cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+
+            p_reset = run_script(
+                "scripts/tune.py", "--repo-root", str(copy_root), "reset", "--keep-custom-agents"
+            )
+            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            self.assertIn("'schema-migrator'", p_reset.stderr)
+            self.assertIn("'no-such-skill'", p_reset.stderr)
+            self.assertNotIn("'tdd-implementation'", p_reset.stderr)
+            self.assertIn("Reset config to defaults (kept 1 custom agent(s)).", p_reset.stdout)
+
+            p_plain = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
+            self.assertEqual(p_plain.returncode, 0, msg=p_plain.stdout + p_plain.stderr)
+            self.assertIn("Reset config to defaults. Synced", p_plain.stdout)
+
+    def test_tune_reset_refuses_symlinked_agents_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            self._create_custom_agent(copy_root, "schema-migrator")
+            outside_dir = Path(tmp) / "outside-agents"
+            (copy_root / "agents").rename(outside_dir)
+            try:
+                (copy_root / "agents").symlink_to(outside_dir, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:  # pragma: no cover - platform dependent
+                self.skipTest(f"symlinks unsupported: {exc}")
+            target = outside_dir / "schema-migrator.md"
+            original = target.read_text(encoding="utf-8")
+
+            p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
+            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            self.assertTrue(target.is_file())
+            self.assertEqual(target.read_text(encoding="utf-8"), original)
+            self.assertNotIn("Removed custom agent file", p_reset.stdout)
+            self.assertIn("agents/schema-migrator.md", p_reset.stderr)
+            self.assertIn("agents directory is a symlink", p_reset.stderr)
+
+    def test_tune_reset_tolerates_unreadable_config(self) -> None:
+        cases = {
+            "missing": None,
+            "invalid-json": "{not json\n",
+            "list-root": "[]\n",
+            "agents-not-dict": json.dumps({"agents": ["schema-migrator"]}) + "\n",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            cfg_path = copy_root / "config" / "config.json"
+            defaults_text = (copy_root / "config" / "defaults.json").read_text(encoding="utf-8")
+            for label, content in cases.items():
+                for extra in ([], ["--keep-custom-agents"]):
+                    with self.subTest(config=label, args=extra):
+                        if content is None:
+                            cfg_path.unlink(missing_ok=True)
+                        else:
+                            cfg_path.write_text(content, encoding="utf-8")
+                        p_reset = run_script(
+                            "scripts/tune.py", "--repo-root", str(copy_root), "reset", *extra
+                        )
+                        self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+                        self.assertIn("Warning", p_reset.stderr)
+                        self.assertIn("config.json", p_reset.stderr)
+                        self.assertNotIn("Removed custom agent file", p_reset.stdout)
+                        self.assertEqual(
+                            json.loads(cfg_path.read_text(encoding="utf-8")), json.loads(defaults_text)
+                        )
 
     def test_aidlc_state_gates_and_collisions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
