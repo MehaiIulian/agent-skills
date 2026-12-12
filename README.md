@@ -7,7 +7,7 @@ An **Antigravity-first plugin** and **portable Agent Skills (`SKILL.md`) suite**
 This repository packages the **AI-DLC** methodology as a reusable plugin. It contains:
 
 - `agents/` – 7 specialist agents, one per role in the lifecycle.
-- `skills/` – 16 portable `SKILL.md` runbooks the agents are bound to.
+- `skills/` – 17 portable `SKILL.md` runbooks the agents are bound to.
 - `rules/` and `hooks.json` – verification gates and a guard hook enforcing them.
 - `config/` – a single JSON config (with schema) that drives agent models, skills and gate strictness.
 - `scripts/` – CLIs to install, tune, validate, and track workflow state.
@@ -81,7 +81,36 @@ python3 scripts/install.py antigravity --scope project --project /path/to/your/r
 
 ### 3. Start an AI-DLC Workflow in a Project
 
-Initialize state tracking in a target project (or ask `orchestrator` / `/workflow` in chat):
+There are **two ways to start**, and the lifecycle after the start is the same for both. The outcome path is optional and additive: it changes nothing in the existing flow.
+
+**(a) Without an outcome (as before).** Give `orchestrator` the task in chat (or ask for `/workflow`). It triages and initializes the run itself.
+
+**(b) With a strict outcome.** Write down the result you want first, then hand it over with the [outcome-intake](skills/outcome-intake/SKILL.md) skill (supported harnesses: Claude Code and Google Antigravity):
+
+```bash
+# 1. Scaffold the outcome file from the template, fill in all 7 sections
+#    (rules + examples: skills/outcome-intake/references/outcome-authoring.md)
+python3 skills/outcome-intake/scripts/outcome.py new --out /path/to/outcome.md --title "Password reset by email"
+
+# 2. Lint it until it prints READY (exit 0); NOT_READY lists each error with its line
+python3 skills/outcome-intake/scripts/outcome.py check /path/to/outcome.md
+
+# 3. Write the intake: <project>/.aidlc/intake/{outcome.md,intake.json,intent.md,kickoff.md}
+python3 skills/outcome-intake/scripts/outcome.py prepare /path/to/outcome.md --project /path/to/project --harness both
+```
+
+- The skill **stops** after `prepare` and the report: it never runs `scripts/state.py` and never starts the orchestrator. `prepare` refuses a `NOT_READY` outcome and a project that already has a run (`.aidlc/state.json`).
+- **You** start the orchestrator by pasting the start prompt from `.aidlc/intake/kickoff.md` (section 1). Claude Code: paste it into the **main** session, which acts as orchestrator. Antigravity: **select the `orchestrator` agent first**, then paste it.
+- The orchestrator first runs the scope-drift check (`INTACT` or `DRIFT`), then initializes the run with the `init` command from `kickoff.md` and treats `.aidlc/intake/outcome.md` as the authoritative outcome: every `BR-*`/`FR-*`/`NFR-*` cites at least one `OC-n` (the numbered Success Criteria).
+
+```bash
+python3 skills/outcome-intake/scripts/outcome.py verify --project /path/to/project
+```
+
+- `.aidlc/intake/` holds absolute, machine-local paths (`kickoff.md`, `intake.json`): do not commit it.
+- The paths above are for running from this repo. For installed copies (`.claude/skills/...`, Antigravity plugin dir) see [harness-adapters.md](skills/outcome-intake/references/harness-adapters.md).
+
+Without an outcome, initialize state tracking in a target project directly (or ask `orchestrator` / `/workflow` in chat):
 
 ```bash
 python3 scripts/state.py init --project /path/to/project --title "Add OAuth device flow" --intent "Support CLI device login"
@@ -138,7 +167,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 
 ---
 
-## 16-Skill Catalog (`skills/`)
+## 17-Skill Catalog (`skills/`)
 
 ### Orchestration & Meta Skills
 | Skill | Purpose |
@@ -151,6 +180,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 ### Inception Skills
 | Skill | Purpose |
 | :--- | :--- |
+| [outcome-intake](skills/outcome-intake/SKILL.md) | Pre-orchestrator: author and lint a strict outcome file (`READY` / `NOT READY`), write `.aidlc/intake/` kickoff files with a start prompt per harness, then stop (Claude Code + Antigravity) |
 | [requirements-discovery](skills/requirements-discovery/SKILL.md) | Problem framing, clarifying questions, NFRs, non-goals, and Given/When/Then acceptance criteria |
 | [architecture-ddd](skills/architecture-ddd/SKILL.md) | Bounded contexts, ubiquitous language, invariants, interface contracts, failure modes, and ADRs |
 | [task-decomposition](skills/task-decomposition/SKILL.md) | Split designs into disjoint-file Units of Work verified against collisions via `state.py register-unit` |
