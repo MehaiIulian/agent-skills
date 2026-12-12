@@ -30,7 +30,10 @@ All tuning changes live in [config/config.json](../config/config.json) and propa
   python3 scripts/tune.py tune-agent security --disable
   ```
   Disabling writes `mainAgent: false` and `subagent: false` into `agents/security.md` while keeping your config and prose intact. Re-enable later with `--enable`.
-- **Inspect or reset**: `python3 scripts/tune.py show` prints the active profile; `python3 scripts/tune.py reset` restores [config/defaults.json](../config/defaults.json).
+- **Inspect or reset**: `python3 scripts/tune.py show` prints the active profile; `python3 scripts/tune.py reset` restores [config/defaults.json](../config/defaults.json) and re-applies it.
+  - Custom agents (from `create-agent`, i.e. in the current config but not in defaults) lose their config entry, and reset deletes their `agents/<name>.md`, printing one `Removed custom agent file agents/<name>.md (not in defaults).` line per file.
+  - `python3 scripts/tune.py reset --keep-custom-agents` keeps custom agents registered (and their files), while built-in agents and all governance/orchestration settings are still reset.
+  - Files in `agents/` that were never registered in config are left in place and listed in a warning.
 
 Model tiers (`inherit`, `flash_lite`, `flash`, `pro`) are Antigravity's. In Claude Code, [CLAUDE.md](../CLAUDE.md) maps them when it spawns a role.
 
@@ -49,13 +52,13 @@ The hook uses Antigravity's hook format and is not active in Claude Code; there,
 
 1. Copy [skills/skill-authoring/assets/SKILL-template.md](../skills/skill-authoring/assets/SKILL-template.md) into `skills/<new-skill>/SKILL.md`.
 2. Ensure YAML frontmatter `name` matches `<new-skill>` (lowercase kebab-case, 1–64 chars) and `description` (≤ 1024 chars) explains both what it does and when to load it.
-3. Add behavioral evals in `skills/<new-skill>/evals/evals.json` (`skill`, `version: 1`, non-empty `cases`; use any existing skill's file as a model). `scripts/validate.py` reports a skill without it as an error.
+3. Add behavioral evals in `skills/<new-skill>/evals/evals.json` (required): `skill`, `version: 1`, and `cases` with at least 2 positive and 2 negative trigger cases and 2 output cases (each with ≥ 2 assertions, ≥ 1 not `rubric`). The full schema is in [skill-authoring Step 4](../skills/skill-authoring/SKILL.md); use any existing skill's file as a model. `scripts/validate.py` and `scripts/evals.py validate` report a skill without valid evals as an error.
 4. Optionally bind it to a specialist agent, so the agent's tuning block tells it to read the skill:
    ```bash
    python3 scripts/tune.py tune-agent developer --add-skill <new-skill>
    ```
    Binding is not required: `outcome-intake` and `skill-authoring` are bound to no agent and are invoked on request.
-5. Validate: `python3 scripts/validate.py` and `python3 scripts/evals.py validate`.
+5. Validate: `python3 scripts/validate.py` and `python3 scripts/evals.py validate`. In this repository, also update the skill count in `tests/test_governance_hardening.py` and the catalog counts in `README.md` / `docs/architecture.md`, then run `python3 -m unittest discover -s tests`.
 
 ## 4. Syncing to Other Tools (`scripts/install.py`)
 
