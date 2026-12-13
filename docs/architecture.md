@@ -19,6 +19,7 @@ flowchart TD
    - **Dynamic Subagent Spawning (`define_subagent`)**: Parent or authorized specialist creates bespoke child agents on the fly with explicit `SKILL.md` instructions, bounded by `max_nesting_depth` and `max_subagents`.
    - **Peer-to-Peer Loops (`send_message` / user `/swarm`)**: Spawned subagents exchange Handoff Envelopes directly via `send_message` up to `max_review_rounds` before escalating; when the user explicitly invokes `/swarm` on the main session, the coordinator can run the same loop on a Swarm board.
    - **Scripted Pipelines (`workflows/pipeline.py`)**: Deterministic `run_workflow` script using `phase`, `agent`, `parallel`, and `pipeline`.
+   - **On Claude Code**: no `run_workflow` or `/swarm`, and subagents cannot spawn or message peers, so the main session (`orchestrator`) runs the phases with `Agent` calls and relays Handoff Envelopes. The same `gate_guard` hook is wired through `.claude/settings.json`.
 
 ## Adaptive Depth & Governance Gate Matrix
 
@@ -36,6 +37,9 @@ When running AI-DLC on any repository, `scripts/state.py` manages:
 ```text
 <target-project>/.aidlc/
 ├── state.json                         # Current phase, mode, depth, gate statuses, units, handoff summary
+├── profile.json                       # Per-project volume level and change history (`state.py volume`)
+├── audit/
+│   └── audit.jsonl                    # Hash-chained append-only audit trail (`state.py audit --verify`)
 ├── inception/
 │   ├── intent.md
 │   ├── requirements.md

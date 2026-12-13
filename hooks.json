@@ -1,6 +1,6 @@
 {
   "gate-guard": {
-    "enabled": false,
+    "enabled": true,
     "SessionStart": [
       {
         "type": "command",

@@ -169,19 +169,18 @@ class TestUntunedInstallUnchanged(_TmpCase):
         self.assertTrue((tuned_user / "agents" / "operator.md").is_file())
         self.assertFalse((tuned_user / "aidlc-managed.json").exists())
 
-    def test_nfr_1_cursor_and_codex_ignore_project_tuning(self) -> None:
+    def test_nfr_1_antigravity_ignores_project_tuning(self) -> None:
         # Covers: NFR-1
         plain = self.tmp / "plain"
         plain.mkdir()
         write_tuning(self.proj, TUNING)
-        for fn in (install.install_cursor, install.install_codex):
-            outs = []
-            for proj in (self.proj, plain):
-                dst = self.tmp / f"{fn.__name__}-{proj.name}"
-                fn(repo_root=REPO_ROOT, scope="project", project=proj, target_dir=dst,
-                   method="copy", dry_run=False, uninstall=False, force=True)
-                outs.append(tree(dst))
-            self.assertEqual(outs[0], outs[1], msg=fn.__name__)
+        outs = []
+        for proj in (self.proj, plain):
+            dst = self.tmp / f"antigravity-{proj.name}"
+            install.install_antigravity(repo_root=REPO_ROOT, scope="project", project=proj, target_dir=dst,
+                                        method="copy", dry_run=False, uninstall=False, force=True)
+            outs.append(tree(dst))
+        self.assertEqual(outs[0], outs[1])
 
 
 class TestTunedInstall(_TmpCase):
@@ -314,7 +313,7 @@ class TestSkillsOption(_TmpCase):
     def test_skills_option_rejections(self) -> None:
         # Covers: FR-9
         cases = [
-            ("cursor", "--project", str(self.proj), "--skills", "workflow"),
+            ("antigravity", "--project", str(self.proj), "--skills", "workflow"),
             ("claude-code", "--project", str(self.proj), "--skills", "no-such-skill"),
             ("claude-code", "--project", str(self.proj), "--skills", " , "),
             ("claude-code", "--scope", "user", "--target-dir", str(self.tmp / "u"), "--skills", ",".join(REPO_SKILLS)),

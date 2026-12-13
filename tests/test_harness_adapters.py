@@ -19,7 +19,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import install  # noqa: E402
-from _frontmatter import CODEX_START_MARKER, parse_frontmatter  # noqa: E402
+from _frontmatter import parse_frontmatter  # noqa: E402
 
 
 def run_script(script_rel: str, *args: str, stdin_text: str | None = None, root: Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
@@ -70,27 +70,6 @@ class TestHarnessToolMapping(unittest.TestCase):
                 self.assertIn("## Harness Tool Mapping (Claude Code)", body)
             _, researcher_body = parse_frontmatter((dst / "agents" / "researcher.md").read_text(encoding="utf-8"))
             self.assertIn("| `send_message` | _none_ |", researcher_body)
-
-    def test_cursor_and_codex_exports_carry_their_own_tool_notes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            cursor = Path(tmp) / "cursor"
-            install.install_cursor(
-                repo_root=REPO_ROOT, scope="project", project=None, target_dir=cursor,
-                method="copy", dry_run=False, uninstall=False, force=True,
-            )
-            dev = (cursor / "agents" / "developer.md").read_text(encoding="utf-8")
-            self.assertIn("## Harness Tool Mapping (Cursor)", dev)
-            self.assertNotIn("(Claude Code)", dev)
-
-            codex = Path(tmp) / "codex"
-            install.install_codex(
-                repo_root=REPO_ROOT, scope="user", project=None, target_dir=codex,
-                method="copy", dry_run=False, uninstall=False, force=True,
-            )
-            agents_md = (codex / "AGENTS.md").read_text(encoding="utf-8")
-            self.assertIn(CODEX_START_MARKER, agents_md)
-            self.assertIn("## Harness Tool Mapping (Codex)", agents_md)
-            self.assertIn("`apply_patch`", agents_md)
 
     def test_antigravity_copy_excludes_claude_only_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -147,7 +126,7 @@ class TestClaudeComponentsAndHooks(unittest.TestCase):
             self.assertTrue((base / "agents" / "verifier.md").is_file())
 
     def test_component_flags_rejected_for_other_targets_and_unknown_values(self) -> None:
-        p = run_script("scripts/install.py", "cursor", "--project", "/nonexistent", "--only", "agents", "--dry-run")
+        p = run_script("scripts/install.py", "antigravity", "--target-dir", "/nonexistent", "--only", "agents", "--dry-run")
         self.assertEqual(p.returncode, 1)
         p2 = run_script("scripts/install.py", "claude-code", "--target-dir", "/nonexistent", "--only", "bogus", "--dry-run")
         self.assertEqual(p2.returncode, 1)
@@ -247,6 +226,16 @@ class TestClaudeComponentsAndHooks(unittest.TestCase):
         settings = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
         cmds = [h["command"] for groups in settings["hooks"].values() for g in groups for h in g["hooks"]]
         self.assertTrue(cmds and all("$CLAUDE_PROJECT_DIR" in c for c in cmds))
+
+    def test_antigravity_hooks_json_is_enabled_with_plugin_relative_commands(self) -> None:
+        # Antigravity runs plugin hook commands with cwd = plugin root, so the path stays relative.
+        hook = json.loads((REPO_ROOT / "hooks.json").read_text(encoding="utf-8"))["gate-guard"]
+        self.assertIs(hook["enabled"], True)
+        self.assertEqual(set(hook) - {"enabled"}, {"SessionStart", "PreInvocation", "PreToolUse"})
+        cmds = [h["command"] for h in hook["SessionStart"] + hook["PreInvocation"]]
+        cmds += [h["command"] for g in hook["PreToolUse"] for h in g["hooks"]]
+        self.assertEqual(len(cmds), 3)
+        self.assertTrue(all(c == "python3 ./scripts/hooks/gate_guard.py" for c in cmds), msg=cmds)
 
 
 class TestGateGuardDualHarness(unittest.TestCase):
@@ -478,6 +467,66 @@ class TestVolumeRocker(unittest.TestCase):
         self.assertIn("Loud", ctx)
         self.assertIn("volume 3/4 (strict)", ctx)
 
+    def rotation(self, **extra: object) -> dict:
+        """PreInvocation well past the step threshold, with an isolated HOME."""
+        payload = {"hookEventName": "PreInvocation", "cwd": str(self.proj), "initialNumSteps": 99, **extra}
+        return guard_env(payload, home=Path(self._tmp.name) / "home")
+
+    def assert_rotation(self, out: dict) -> None:
+        self.assertIn("CONTEXT ROTATION GUARD", out["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+    def test_hook_is_silent_in_projects_without_aidlc(self) -> None:
+        self.assertEqual(self.rotation(), {})
+        big = Path(self._tmp.name) / "big.jsonl"
+        big.write_text("x" * 420_000, encoding="utf-8")
+        self.assertEqual(self.rotation(initialNumSteps=3, transcriptPath=str(big)), {})
+        home = Path(self._tmp.name) / "home"
+        self.assertEqual(guard_env({"hookEventName": "SessionStart", "cwd": str(self.proj)}, home=home), {})
+        self.assertEqual(guard_env({
+            "hookEventName": "PreToolUse", "cwd": str(self.proj),
+            "toolCall": {"id": "t", "name": "edit_file", "args": {"Path": str(self.proj / "a.py")}},
+        }, home=home), {})
+
+    def test_rotation_fires_with_volume_profile_and_no_run(self) -> None:
+        for level in ("1", "4"):
+            self.assertEqual(self.state("volume", "--project", str(self.proj), level, "--yes").returncode, 0)
+            self.assertFalse((self.proj / ".aidlc" / "state.json").exists())
+            self.assert_rotation(self.rotation())
+
+    def test_rotation_fires_for_active_run_without_profile(self) -> None:
+        self.assertEqual(self.state("init", "--project", str(self.proj), "--title", "T").returncode, 0)
+        self.assertFalse((self.proj / ".aidlc" / "profile.json").exists())
+        self.assert_rotation(self.rotation())
+
+    def test_rotation_fires_for_active_run_even_when_volume_is_off(self) -> None:
+        self.assertEqual(self.state("volume", "--project", str(self.proj), "3").returncode, 0)
+        self.assertEqual(self.state("init", "--project", str(self.proj), "--title", "T").returncode, 0)
+        self.assertEqual(self.state("volume", "--project", str(self.proj), "0", "--yes").returncode, 0)
+        self.assert_rotation(self.rotation())
+
+    def complete_run(self) -> None:
+        """Start a run, then mark it completed in state.json (a finished run, no longer active)."""
+        self.assertEqual(self.state("init", "--project", str(self.proj), "--title", "T").returncode, 0)
+        path = self.proj / ".aidlc" / "state.json"
+        st = json.loads(path.read_text(encoding="utf-8"))
+        st["phase"] = "completed"
+        path.write_text(json.dumps(st), encoding="utf-8")
+
+    def test_completed_run_without_profile_does_not_fire_rotation(self) -> None:
+        self.complete_run()
+        self.assertFalse((self.proj / ".aidlc" / "profile.json").exists())
+        self.assertEqual(self.rotation(), {})
+
+    def test_completed_run_with_volume_profile_fires_rotation(self) -> None:
+        self.complete_run()
+        self.assertEqual(self.state("volume", "--project", str(self.proj), "2", "--yes").returncode, 0)
+        self.assert_rotation(self.rotation())
+
+    def test_completed_run_with_volume_off_does_not_fire_rotation(self) -> None:
+        self.complete_run()
+        self.assertEqual(self.state("volume", "--project", str(self.proj), "0", "--yes").returncode, 0)
+        self.assertEqual(self.rotation(), {})
+
     def test_off_does_not_silence_an_active_run(self) -> None:
         self.state("volume", "--project", str(self.proj), "3")
         self.state("init", "--project", str(self.proj), "--title", "T", "--depth", "standard")
@@ -571,6 +620,105 @@ class TestVolumeRocker(unittest.TestCase):
             p = self.state("init", "--project", str(child), "--title", "Kid", "--mode", "strict", "--depth", "standard")
             self.assertEqual(p.returncode, 0, msg=p.stderr)
             self.assertIn("Title: Kid", self.ctx({"hook_event_name": "SessionStart", "cwd": str(child)}))
+
+    def _init(self, project: Path, title: str) -> None:
+        p = self.state("init", "--project", str(project), "--title", title, "--mode", "strict", "--depth", "standard")
+        self.assertEqual(p.returncode, 0, msg=p.stderr)
+
+    @staticmethod
+    def _edit(cwd: Path, target: Path) -> dict:
+        return {"hook_event_name": "PreToolUse", "cwd": str(cwd), "tool_name": "Edit",
+                "tool_input": {"file_path": str(target)}}
+
+    def test_monorepo_package_state_found_from_package_subdir(self) -> None:
+        mono = self.proj / "mono"
+        pkg = mono / "pkg"
+        (mono / ".git").mkdir(parents=True)
+        self._init(pkg, "Pkg")
+        (pkg / "src").mkdir()
+        for cwd in (pkg, pkg / "src"):
+            self.assertIn("Title: Pkg", self.ctx({"hook_event_name": "SessionStart", "cwd": str(cwd)}), msg=cwd)
+            out = guard_env(self._edit(cwd, pkg / "src" / "a.py"))
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask", msg=cwd)
+        # A sibling package without its own .aidlc does not inherit pkg's run.
+        (mono / "other").mkdir()
+        self.assertEqual(guard_env({"hook_event_name": "SessionStart", "cwd": str(mono / "other")}), {})
+
+    def test_nearest_marker_wins_inside_project_dir(self) -> None:
+        mono = self.proj / "mono"
+        pkg = mono / "pkg"
+        self._init(mono, "Mono")
+        self._init(pkg, "Pkg")
+        (pkg / "src").mkdir()
+        for cwd in (pkg, pkg / "src"):
+            ctx = self.ctx({"hook_event_name": "SessionStart", "cwd": str(cwd)}, project_dir=mono)
+            self.assertIn("Title: Pkg", ctx, msg=cwd)
+        self.assertIn("Title: Mono", self.ctx({"hook_event_name": "SessionStart", "cwd": str(mono)}, project_dir=mono))
+        (mono / "docs").mkdir()
+        self.assertIn("Title: Mono", self.ctx({"hook_event_name": "SessionStart", "cwd": str(mono / "docs")}, project_dir=mono))
+        # A profile alone is a marker too: an "off" package is not gated by the parent's run.
+        quiet = mono / "quiet"
+        quiet.mkdir()
+        self.assertEqual(self.state("volume", "--project", str(quiet), "0", "--yes").returncode, 0)
+        ctx = self.ctx({"hook_event_name": "SessionStart", "cwd": str(quiet)}, project_dir=mono)
+        self.assertIn("OFF for this project", ctx)
+        self.assertNotIn("Title: Mono", ctx)
+
+    def test_cwd_outside_project_dir_gates_that_projects_run(self) -> None:
+        work = self.proj / "work"
+        proj_a = self.proj / "projA"
+        work.mkdir()
+        (proj_a / ".git").mkdir(parents=True)
+        (proj_a / "src").mkdir()
+        self._init(work, "Work")
+        self._init(proj_a, "ProjA")
+        out = guard_env(self._edit(proj_a / "src", proj_a / "src" / "a.py"), project_dir=work)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+        ctx = self.ctx({"hook_event_name": "SessionStart", "cwd": str(proj_a / "src")}, project_dir=work)
+        self.assertIn("Title: ProjA", ctx)
+        # No cwd in the payload: the session project applies.
+        self.assertIn("Title: Work", self.ctx({"hook_event_name": "SessionStart"}, project_dir=work))
+
+    def test_home_state_ignored_from_home_child_with_and_without_git(self) -> None:
+        home = self.proj / "home"
+        child = home / "proj"
+        (child / "src").mkdir(parents=True)
+        self._init(home, "Stray")
+        start = {"hook_event_name": "SessionStart", "cwd": str(child / "src")}
+        edit = self._edit(child / "src", child / "src" / "a.py")
+        for git_at in (None, child, home):
+            if git_at is not None:
+                (git_at / ".git").mkdir()
+            for kw in ({}, {"project_dir": child}, {"project_dir": home}):
+                self.assertEqual(guard_env(start, home=home, **kw), {}, msg=(git_at, kw))
+                self.assertEqual(guard_env(edit, home=home, **kw), {}, msg=(git_at, kw))
+        # A session whose project / cwd is $HOME itself does use $HOME/.aidlc.
+        home_start = {"hook_event_name": "SessionStart", "cwd": str(home)}
+        self.assertIn("Title: Stray", self.ctx(home_start, home=home))
+        self.assertIn("Title: Stray", self.ctx(home_start, home=home, project_dir=home))
+
+    def test_multi_root_messages_name_the_root(self) -> None:
+        a = self.proj / "a"
+        b = self.proj / "b"
+        a.mkdir()
+        b.mkdir()
+        self.assertEqual(self.state("volume", "--project", str(b), "0", "--yes").returncode, 0)
+
+        def message(paths: list[Path]) -> str:
+            out = guard_env({"hookEventName": "SessionStart", "workspacePaths": [str(p) for p in paths]})
+            return out["injectSteps"][0]["userMessage"]
+
+        multi = message([a, b])
+        self.assertIn(f"AI-DLC volume 0/4 (off) for {b}:", multi)
+        self.assertIn("OFF for this project", multi)
+        single = message([b])
+        self.assertNotIn(str(b), single)
+        self.assertIn("AI-DLC volume 0/4 (off): OFF", single)
+
+        self.state("volume", "--project", str(b), "3")
+        self._init(b, "Multi")
+        self.assertIn(f"[AI-DLC Active Session for {b}] Title: Multi", message([a, b]))
+        self.assertIn("[AI-DLC Active Session] Title: Multi", message([b]))
 
     def test_active_run_describes_recorded_settings(self) -> None:
         self.state("volume", "--project", str(self.proj), "4")
@@ -699,21 +847,6 @@ class TestWorkspaceWideInstall(unittest.TestCase):
             self.assertNotIn("## AI-DLC Home", content)
         self.assertNotIn("--user-scope", install.claude_hook_command(REPO_ROOT, REPO_ROOT, "project", None))
 
-    def test_cursor_and_codex_exports_carry_home_note(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            cursor = Path(tmp) / "cursor"
-            install.install_cursor(
-                repo_root=REPO_ROOT, scope="project", project=None, target_dir=cursor,
-                method="copy", dry_run=False, uninstall=False, force=True,
-            )
-            self.assertIn("## AI-DLC Home", (cursor / "rules" / "core.mdc").read_text(encoding="utf-8"))
-            codex = Path(tmp) / "codex"
-            install.install_codex(
-                repo_root=REPO_ROOT, scope="user", project=None, target_dir=codex,
-                method="copy", dry_run=False, uninstall=False, force=True,
-            )
-            self.assertIn("## AI-DLC Home", (codex / "AGENTS.md").read_text(encoding="utf-8"))
-
     def test_user_scope_hook_defers_to_project_hook(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / "proj"
@@ -814,6 +947,55 @@ class TestWorkspaceWideInstall(unittest.TestCase):
             (proj / ".claude" / "settings.json").write_text(json.dumps(self._hook(cmd)), encoding="utf-8")
             self.assertEqual(guard_env(payload, "--user-scope", home=home), {}, msg=cmd)
             self.assertIn("hookSpecificOutput", guard_env(payload, "--user-scope", home=Path(tmp) / "other"), msg=cmd)
+
+    def test_user_scope_hook_reads_loaded_project_dir_settings_when_cwd_elsewhere(self) -> None:
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        work = Path(tmp) / "work"
+        proj_a = Path(tmp) / "projA"
+        (proj_a / ".git").mkdir(parents=True)
+        run_script("scripts/state.py", "init", "--project", str(proj_a), "--title", "A", "--mode", "strict", "--depth", "standard")
+        script = work / "scripts" / "hooks" / "gate_guard.py"
+        script.parent.mkdir(parents=True)
+        shutil.copy2(REPO_ROOT / "scripts" / "hooks" / "gate_guard.py", script)
+        (work / ".claude").mkdir()
+        (work / ".claude" / "settings.json").write_text(
+            json.dumps(self._hook('python3 "$CLAUDE_PROJECT_DIR"/scripts/hooks/gate_guard.py', event="PreToolUse")),
+            encoding="utf-8",
+        )
+        payload = {"hook_event_name": "PreToolUse", "cwd": str(proj_a), "tool_name": "Edit",
+                   "tool_input": {"file_path": str(proj_a / "a.py")}}
+        # Claude Code loaded work's settings (they run gate_guard), so the user-scope copy stays silent.
+        self.assertEqual(guard_env(payload, "--user-scope", project_dir=work, home=Path(tmp) / "home"), {})
+        # projA's own settings were never loaded by this session: they must not silence the user hook.
+        shutil.rmtree(work / ".claude")
+        (proj_a / ".claude").mkdir()
+        (proj_a / ".claude" / "settings.json").write_text(
+            json.dumps(self._hook(f'python3 "{REPO_ROOT / "scripts" / "hooks" / "gate_guard.py"}"', event="PreToolUse")),
+            encoding="utf-8",
+        )
+        out = guard_env(payload, "--user-scope", project_dir=work, home=Path(tmp) / "home")
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+        # Without CLAUDE_PROJECT_DIR the resolved project root (projA) is the one inspected.
+        self.assertEqual(guard_env({**payload, "cwd": str(proj_a)}, "--user-scope", home=Path(tmp) / "home"), {})
+
+    def test_user_scope_hook_dedup_uses_resolved_root_without_env(self) -> None:
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mono = Path(tmp) / "mono"
+        pkg = mono / "pkg"
+        (mono / ".git").mkdir(parents=True)
+        run_script("scripts/state.py", "init", "--project", str(pkg), "--title", "P", "--mode", "strict", "--depth", "standard")
+        (pkg / "src").mkdir()
+        (pkg / ".claude").mkdir()
+        (pkg / ".claude" / "settings.json").write_text(
+            json.dumps(self._hook(f'python3 "{REPO_ROOT / "scripts" / "hooks" / "gate_guard.py"}"', event="PreToolUse")),
+            encoding="utf-8",
+        )
+        payload = {"hook_event_name": "PreToolUse", "cwd": str(pkg / "src"), "tool_name": "Edit",
+                   "tool_input": {"file_path": str(pkg / "src" / "a.py")}}
+        self.assertEqual(guard_env(payload, "--user-scope", home=Path(tmp) / "home"), {})
+        self.assertEqual(guard_env(payload, home=Path(tmp) / "home")["hookSpecificOutput"]["permissionDecision"], "ask")
 
 
 if __name__ == "__main__":
