@@ -49,11 +49,31 @@ def _load_context_policy() -> dict[str, int | bool]:
     return defaults
 
 
+def _safe_is_file(p: Path) -> bool:
+    """`p.is_file()`, False on any OSError.
+
+    Python <= 3.12 re-raises errors such as EACCES (e.g. an untraversable `.aidlc/`) where 3.14
+    returns False; the hook treats such paths as absent on every version.
+    """
+    try:
+        return p.is_file()
+    except OSError:
+        return False
+
+
+def _safe_exists(p: Path) -> bool:
+    """`p.exists()`, False on any OSError (see `_safe_is_file`)."""
+    try:
+        return p.exists()
+    except OSError:
+        return False
+
+
 def _find_aidlc_state(payload: dict[str, Any]) -> tuple[Path, dict[str, Any]] | tuple[None, None]:
     """First candidate root (see `_candidate_roots`) holding a readable `.aidlc/state.json`."""
     for root in _candidate_roots(payload):
         state_file = root / ".aidlc" / "state.json"
-        if state_file.is_file():
+        if _safe_is_file(state_file):
             try:
                 data = json.loads(state_file.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
@@ -249,7 +269,7 @@ _ROOT_MARKERS = ("state.json", "profile.json")
 
 
 def _has_aidlc_marker(d: Path) -> bool:
-    return any((d / ".aidlc" / name).is_file() for name in _ROOT_MARKERS)
+    return any(_safe_is_file(d / ".aidlc" / name) for name in _ROOT_MARKERS)
 
 
 def _is_home_or_above(d: Path, home: Path | None) -> bool:
@@ -291,7 +311,7 @@ def _root_from_cwd(cwd: Path, home: Path | None) -> Path:
     for d in (cwd, *cwd.parents):
         if _is_home_or_above(d, home):
             break
-        if (d / ".git").exists():
+        if _safe_exists(d / ".git"):
             return _nearest_marker(cwd, d)
     return cwd
 

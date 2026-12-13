@@ -5,9 +5,11 @@ Covers: BR-6, BR-7, BR-8, FR-11, FR-12.
 
 from __future__ import annotations
 
+import errno
 import importlib.util
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -340,6 +342,45 @@ class TestHookReportsTuning(_Project):
             self.assertIn("[Project tuning unreadable: ", session_text(self.session()))
         finally:
             aidlc.chmod(0o755)
+
+    def test_br_6_fr_12_session_start_survives_untraversable_aidlc_py312_semantics(self) -> None:
+        # Covers: BR-6, FR-12 (Python <= 3.12 Path.is_file/exists re-raise EACCES; 3.14 returns
+        # False). An untraversable .aidlc must read as "no state / no marker", not abort SessionStart.
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root ignores directory permissions")
+        ignored = {errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP}
+
+        def is_file_312(path: Path) -> bool:
+            try:
+                return stat.S_ISREG(path.stat().st_mode)
+            except OSError as exc:
+                if exc.errno not in ignored:
+                    raise
+                return False
+
+        def exists_312(path: Path, *, follow_symlinks: bool = True) -> bool:
+            try:
+                path.stat(follow_symlinks=follow_symlinks)
+            except OSError as exc:
+                if exc.errno not in ignored:
+                    raise
+                return False
+            return True
+
+        guard = load_gate_guard()
+        self.write_tuning(TUNING)
+        aidlc = self.proj / ".aidlc"
+        aidlc.chmod(0)
+        payload = {"hook_event_name": "SessionStart", "cwd": str(self.proj)}
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+        try:
+            with mock.patch.object(Path, "is_file", is_file_312), \
+                    mock.patch.object(Path, "exists", exists_312), \
+                    mock.patch.dict(os.environ, env, clear=True):
+                text = session_text(guard.handle_payload(payload))
+        finally:
+            aidlc.chmod(0o755)
+        self.assertIn("[Project tuning unreadable: ", text)
 
     def test_br_1_untuned_hook_line_stays_empty_after_lstat_check(self) -> None:
         # Covers: BR-1, FR-12 (LOW-1 fix keeps untuned projects silent)
