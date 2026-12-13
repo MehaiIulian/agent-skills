@@ -242,6 +242,83 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             p_check = run_script("scripts/tune.py", "--repo-root", str(copy_root), "apply", "--check")
             self.assertEqual(p_check.returncode, 0, msg=p_check.stdout + p_check.stderr)
 
+    def test_tune_reset_removes_generated_claude_agent_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            self._create_custom_agent(copy_root, "perf-auditor")
+            claude_file = copy_root / ".claude" / "agents" / "perf-auditor.md"
+            self.assertTrue(claude_file.is_file())
+
+            p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
+            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            self.assertFalse((copy_root / "agents" / "perf-auditor.md").exists())
+            self.assertFalse(claude_file.exists())
+            self.assertIn(
+                "Removed custom agent file .claude/agents/perf-auditor.md (not in defaults).",
+                p_reset.stdout,
+            )
+            # Built-in Claude agent files are still in place and in sync.
+            self.assertTrue((copy_root / ".claude" / "agents" / "developer.md").is_file())
+            p_check = run_script("scripts/tune.py", "--repo-root", str(copy_root), "apply", "--check")
+            self.assertEqual(p_check.returncode, 0, msg=p_check.stdout + p_check.stderr)
+
+    def test_tune_reset_keep_custom_agents_keeps_claude_agent_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            self._create_custom_agent(copy_root, "perf-auditor")
+            claude_file = copy_root / ".claude" / "agents" / "perf-auditor.md"
+
+            p_reset = run_script(
+                "scripts/tune.py", "--repo-root", str(copy_root), "reset", "--keep-custom-agents"
+            )
+            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            self.assertTrue((copy_root / "agents" / "perf-auditor.md").is_file())
+            self.assertTrue(claude_file.is_file())
+            self.assertNotIn("Removed custom agent file", p_reset.stdout)
+
+    def test_tune_reset_does_not_follow_symlinked_claude_agent_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            self._create_custom_agent(copy_root, "perf-auditor")
+            outside = Path(tmp) / "outside.md"
+            outside.write_text("# outside\n", encoding="utf-8")
+            claude_file = copy_root / ".claude" / "agents" / "perf-auditor.md"
+            claude_file.unlink()
+            claude_file.symlink_to(outside)
+
+            p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
+            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            self.assertTrue(outside.is_file())
+            self.assertTrue(claude_file.is_symlink())
+            self.assertIn("refused to remove .claude/agents/perf-auditor.md", p_reset.stderr)
+
+    def test_tune_reset_rejects_project_with_keep_custom_agents(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            proj = Path(tmp) / "proj"
+            proj.mkdir()
+            before = (copy_root / "config" / "config.json").read_text(encoding="utf-8")
+            proc = run_script(
+                "scripts/tune.py", "--repo-root", str(copy_root),
+                "reset", "--project", str(proj), "--keep-custom-agents",
+            )
+            self.assertEqual(proc.returncode, 1, msg=proc.stdout + proc.stderr)
+            self.assertIn("Error:", proc.stderr)
+            self.assertIn("--keep-custom-agents", proc.stderr)
+            self.assertEqual((copy_root / "config" / "config.json").read_text(encoding="utf-8"), before)
+
+    def test_tune_reset_rejects_yes_without_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_root = self._copy_repo(tmp)
+            p_mode = run_script("scripts/tune.py", "--repo-root", str(copy_root), "set-mode", "strict")
+            self.assertEqual(p_mode.returncode, 0, msg=p_mode.stderr)
+            before = (copy_root / "config" / "config.json").read_text(encoding="utf-8")
+            proc = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset", "--yes")
+            self.assertEqual(proc.returncode, 1, msg=proc.stdout + proc.stderr)
+            self.assertIn("Error:", proc.stderr)
+            self.assertIn("--yes", proc.stderr)
+            self.assertEqual((copy_root / "config" / "config.json").read_text(encoding="utf-8"), before)
+
     def test_tune_reset_leaves_unregistered_agent_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = self._copy_repo(tmp)
@@ -382,7 +459,8 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
             self.assertTrue(target.is_file())
             self.assertEqual(target.read_text(encoding="utf-8"), original)
-            self.assertNotIn("Removed custom agent file", p_reset.stdout)
+            # Only the regular generated .claude/agents/ copy may go; the symlinked source stays.
+            self.assertNotIn("Removed custom agent file agents/", p_reset.stdout)
             self.assertIn("agents/schema-migrator.md", p_reset.stderr)
             self.assertIn("agents directory is a symlink", p_reset.stderr)
 

@@ -377,5 +377,56 @@ class TestHookReportsTuning(_Project):
         }), {})
 
 
+class TestHookMultiRootSessionStart(unittest.TestCase):
+    """Antigravity multi-root (`workspacePaths`) SessionStart: volume and tuning name one root."""
+
+    TUNING_A = {"version": 1, "agents": {"developer": {"model": "pro"}}}
+    TUNING_B = {"version": 1, "agents": {"verifier": {"model": "pro"}}}
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.a = base / "a"
+        self.b = base / "b"
+        for root, tuning in ((self.a, self.TUNING_A), (self.b, self.TUNING_B)):
+            root.mkdir()
+            p = run_state("volume", "--project", str(root), "2", "--yes")
+            self.assertEqual(p.returncode, 0, msg=p.stderr)
+            (root / ".aidlc" / "tuning.json").write_text(json.dumps(tuning), encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def message(self) -> str:
+        out = run_guard({"hookEventName": "SessionStart", "workspacePaths": [str(self.a), str(self.b)]})
+        steps = out.get("injectSteps", [])
+        self.assertEqual(len(steps), 1, msg=out)
+        return steps[0]["userMessage"]
+
+    def test_fr_12_multi_root_no_state_names_root_and_reports_its_tuning(self) -> None:
+        text = self.message()
+        self.assertIn(f"for {self.a}", text)
+        self.assertNotIn(str(self.b), text)
+        self.assertIn("[Project tuning:", text)
+        self.assertIn(f"[{_tuning.describe_tuning(self.TUNING_A)}]", text)
+        self.assertNotIn(_tuning.describe_tuning(self.TUNING_B), text)
+
+    def test_fr_12_multi_root_completed_run_names_root_and_reports_its_tuning(self) -> None:
+        p = run_state("init", "--project", str(self.b), "--title", "Done")
+        self.assertEqual(p.returncode, 0, msg=p.stderr)
+        state_file = self.b / ".aidlc" / "state.json"
+        st = json.loads(state_file.read_text(encoding="utf-8"))
+        st["phase"] = "completed"
+        state_file.write_text(json.dumps(st), encoding="utf-8")
+
+        text = self.message()
+        # The completed run lives in b, so volume and tuning both describe b (not the first root).
+        self.assertIn(f"for {self.b}", text)
+        self.assertNotIn(f"for {self.a}", text)
+        self.assertIn("[Project tuning:", text)
+        self.assertIn(f"[{_tuning.describe_tuning(self.TUNING_B)}]", text)
+        self.assertNotIn(_tuning.describe_tuning(self.TUNING_A), text)
+
+
 if __name__ == "__main__":
     unittest.main()

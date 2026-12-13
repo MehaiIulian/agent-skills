@@ -2,7 +2,7 @@
 
 A **plugin** and **portable Agent Skills (`SKILL.md`) suite** built to ease day-to-day software development with AI coding agents, implementing the **AI-Driven Development Life Cycle (AI-DLC)** — complete with tunable specialist agents, automatic dynamic subagent spawning, peer-to-peer handoffs, Swarm & `run_workflow` orchestration, adaptive human verification gates, and installers for Antigravity and Claude Code.
 
-- **Install once, use everywhere**: a user-wide install puts the skills, roles and rules in your home directory, so every project on the machine can use them; the `gate_guard` hook is on by default for Antigravity (set `"enabled": false` in `hooks.json` to turn it off) and opt-in for Claude Code (`--with-hooks`); it stays silent in projects with no `.aidlc/` (no state, no volume profile), shows only a one-line "off" notice at session start at volume 0 with no active run, and gives the context-rotation reminder only for an active run or a volume of 1 or more ([Workspace-Wide Install](#workspace-wide-install-every-project-on-this-machine)).
+- **Install once, use everywhere**: a user-wide install puts the skills, roles and rules in your home directory, so every project on the machine can use them; the `gate_guard` hook is on by default for Antigravity (set `"enabled": false` in `hooks.json` to turn it off) and opt-in for Claude Code (`--with-hooks`); it stays silent in projects with no `.aidlc/` (no state, volume profile or project tuning), at session start reports the run, volume and project tuning (`.aidlc/tuning.json`) plus any audit-trail integrity warning, shows only a one-line "off" notice (and any tuning line) at volume 0 with no active run, and gives the context-rotation reminder only for an active run or a volume of 1 or more ([Workspace-Wide Install](#workspace-wide-install-every-project-on-this-machine)).
 - **Turn it up or down per project**: a volume from `0` (off) to `4` (max) sets how much process each project gets ([Per-Project Volume](#per-project-volume-statepy-volume)).
 - **Same flow on both harnesses**: canonical tool names are translated for Claude Code (Antigravity uses them natively), and the same guard hook runs in Antigravity and Claude Code once enabled.
 
@@ -322,11 +322,11 @@ python3 scripts/tune.py create-agent perf-auditor \
 
 # Verify config and markdown files have zero drift, or reset to defaults
 python3 scripts/tune.py apply --check
-python3 scripts/tune.py reset                       # also deletes agents/<name>.md of create-agent agents
+python3 scripts/tune.py reset                       # also deletes agents/<name>.md (+ .claude/agents/<name>.md) of create-agent agents
 python3 scripts/tune.py reset --keep-custom-agents  # same reset, but custom agents stay registered
 ```
 
-More recipes (disabling an agent, the optional hook, adding and binding skills) are in [docs/customization-guide.md](docs/customization-guide.md).
+More recipes (disabling an agent, the lifecycle hook, adding and binding skills) are in [docs/customization-guide.md](docs/customization-guide.md).
 
 ---
 

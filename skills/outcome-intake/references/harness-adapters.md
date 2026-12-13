@@ -1,6 +1,6 @@
 # Harness Adapters (Claude Code and Google Antigravity)
 
-This file is the **only** place where `outcome-intake` differs between harnesses. `SKILL.md` and `scripts/outcome.py` stay harness-neutral. Supported harnesses: **Claude Code** and **Google Antigravity**. Other install targets of `scripts/install.py` (Cursor, Codex) receive a copy of the skill but are not supported.
+This file is the **only** place where `outcome-intake` differs between harnesses. `SKILL.md` and `scripts/outcome.py` stay harness-neutral. Supported harnesses: **Claude Code** and **Google Antigravity**, the only install targets of `scripts/install.py`. On any other platform you may copy the skill by hand, but that setup is not supported.
 
 ## 1. Invoking the skill
 
