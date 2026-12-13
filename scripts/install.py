@@ -802,6 +802,36 @@ def _check_plan_destinations(plan: _ProjectPlan) -> None:
     _guard(plan.base / MANIFEST_FILE, plan.base, follow=True)
 
 
+def _check_plain_destinations(
+    project: Path,
+    base: Path,
+    check_project_base: bool,
+    comps: frozenset[str],
+    skill_names: list[str],
+    agent_names: list[str],
+) -> None:
+    """BR-1/FR-1/FR-2: validate the plain project install/uninstall up front (writes nothing).
+
+    `check_project_base` (no `--target-dir`) refuses a symlinked/outside `<project>/.claude`;
+    `<base>/skills|agents|rules` must not escape the resolved base; every destination of the
+    selected components (skill entries unlinked, not followed; files followed) must stay inside.
+    """
+    if check_project_base:
+        _check_project_base(project, base)
+    root = base.resolve()
+    _check_component_dirs(root)
+    if "skills" in comps:
+        for name in skill_names:
+            _guard(base / "skills" / name, root, follow=False)
+    if "agents" in comps:
+        for name in agent_names:
+            _guard(base / "agents" / name, root, follow=True)
+    if "rules" in comps:
+        _guard(base / "rules" / "aidlc.md", root, follow=True)
+    if "hooks" in comps:
+        _guard(base / "settings.json", root, follow=True)
+
+
 def _manifest_text(manifest: dict[str, Any]) -> str:
     return json.dumps(manifest, indent=2) + "\n"
 
@@ -999,6 +1029,11 @@ def install_claude_code(
     tuning, `skills` or that manifest the output is unchanged. A self-install (the AI-DLC home
     itself) ignores project tuning and the manifest, prints a note when tuning exists and
     rejects `skills`.
+
+    The plain project path (project dir, no tuning/manifest) refuses a destination outside
+    `<base>`: up front with no writes, and again right before each write/removal, so a mid-run
+    refusal (an earlier write re-pointing a later path outside) can leave skills already
+    written inside the project.
     """
     if target_dir is not None:
         base = target_dir
@@ -1042,13 +1077,27 @@ def install_claude_code(
             return _apply_plan(plan, dry_run, force)
 
     settings_path = base / "settings.json"
+    skills_dirs = _iter_skills(repo_root)
+    agents = _iter_enabled_agents(repo_root)
+    rule_dst = base / "rules" / "aidlc.md"
+    if project_aware:
+        # Containment first (install and uninstall): a static escape is refused before any write.
+        _check_plain_destinations(
+            project, base, target_dir is None, comps,
+            [s.name for s in skills_dirs], [f.name for f, _, _ in agents],
+        )
+    # H1: an earlier write (e.g. replacing `skills/<name>`) can re-point a later destination
+    # outside, so every plain project write/removal is re-checked against the base resolved now.
+    root = base.resolve() if project_aware else None
+
+    def reguard(path: Path, follow: bool) -> None:
+        if root is not None:
+            _guard(path, root, follow=follow)
+
     if "hooks" in comps:
         # Fail before writing anything else, so a bad settings.json never leaves a partial install.
         _load_claude_settings(settings_path)
     logs: list[str] = []
-    skills_dirs = _iter_skills(repo_root)
-    agents = _iter_enabled_agents(repo_root)
-    rule_dst = base / "rules" / "aidlc.md"
 
     if uninstall:
         # Managed deny entries/manifest from a project-aware install (validated before removing).
@@ -1057,21 +1106,25 @@ def install_claude_code(
         )
         if "skills" in comps:
             for s in skills_dirs:
+                reguard(base / "skills" / s.name, follow=False)
                 res = _remove_path(base / "skills" / s.name, dry_run)
                 if res:
                     logs.append(res)
         if "agents" in comps:
             for agent_file, _, _ in agents:
+                reguard(base / "agents" / agent_file.name, follow=True)
                 res = _remove_path(base / "agents" / agent_file.name, dry_run)
                 if res:
                     logs.append(res)
         if "rules" in comps:
+            reguard(rule_dst, follow=True)
             res = _remove_path(rule_dst, dry_run)
             if res:
                 logs.append(res)
         if manifest_cleanup is not None:
             logs.extend(manifest_cleanup())
         if "hooks" in comps:
+            reguard(settings_path, follow=True)
             res = _write_claude_settings(settings_path, None, dry_run)
             if res:
                 logs.append(res)
@@ -1079,6 +1132,7 @@ def install_claude_code(
 
     if "skills" in comps:
         for s in skills_dirs:
+            reguard(base / "skills" / s.name, follow=False)
             logs.append(_install_dir_entry(s, base / "skills" / s.name, method, dry_run, force))
 
     home = None if self_install else repo_root
@@ -1088,6 +1142,7 @@ def install_claude_code(
             if dry_run:
                 logs.append(f"[dry-run] write {dst}")
             else:
+                reguard(dst, follow=True)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_text(content, encoding="utf-8")
                 logs.append(f"wrote: {dst}")
@@ -1103,11 +1158,13 @@ def install_claude_code(
         if dry_run:
             logs.append(f"[dry-run] write {rule_dst}")
         else:
+            reguard(rule_dst, follow=True)
             rule_dst.parent.mkdir(parents=True, exist_ok=True)
             rule_dst.write_text(combined_rule, encoding="utf-8")
             logs.append(f"wrote: {rule_dst}")
 
     if "hooks" in comps:
+        reguard(settings_path, follow=True)
         res = _write_claude_settings(
             settings_path, claude_hook_command(repo_root, project, scope, target_dir), dry_run
         )
