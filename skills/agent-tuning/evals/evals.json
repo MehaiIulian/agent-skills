@@ -21,6 +21,12 @@
       "should_trigger": true
     },
     {
+      "id": "trigger-per-project-tuning",
+      "kind": "trigger",
+      "prompt": "Only for the billing-service project, disable the operator agent and limit it to two parallel subagents; leave the global AI-DLC config alone.",
+      "should_trigger": true
+    },
+    {
       "id": "trigger-neg-dynamic-subagent",
       "kind": "trigger",
       "prompt": "Spawn a one-off read-only subagent right now to check OpenAPI compatibility on this branch and send its findings to verifier.",
@@ -92,6 +98,42 @@
         {
           "type": "rubric",
           "criteria": "Constructs a valid scripts/tune.py create-agent command with --description, --model pro, --skills, and valid Antigravity tool names, and documents scripts/tune.py reset to restore config/defaults.json."
+        }
+      ]
+    },
+    {
+      "id": "output-per-project-tuning",
+      "kind": "output",
+      "prompt": "For the project at /work/billing-service only, disable the operator agent, use the pro model for developer, cap parallel subagents at 2, and install the result into that project's Claude Code setup. Also turn off the verifier requirement for that project. Do not change the global AI-DLC config.",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "--project /work/billing-service",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "tune-agent operator",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "--max-parallel 2",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "install.py claude-code",
+          "ignore_case": false
+        },
+        {
+          "type": "output_not_contains",
+          "value": "--require-verifier false --project",
+          "ignore_case": false
+        },
+        {
+          "type": "rubric",
+          "criteria": "Uses scripts/tune.py tune-agent and set-orchestration with --project so overrides land in <project>/.aidlc/tuning.json without touching config/config.json, installs with scripts/install.py claude-code --project, and explains that the verifier requirement is locked (global-only) per project instead of trying to bypass it."
         }
       ]
     }

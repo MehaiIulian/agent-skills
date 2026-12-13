@@ -991,7 +991,7 @@ class TestVerifierCrossPlatformInstallAndValidation(unittest.TestCase):
             for skill in REQUIRED_SKILLS:
                 self.assertTrue((dst / "skills" / skill / "SKILL.md").is_file())
 
-    def test_cursor_antigravity_and_codex_exports_include_verifier(self) -> None:
+    def test_antigravity_export_includes_verifier(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ag_dst = Path(tmp) / "ag"
             install.install_antigravity(
@@ -1005,39 +1005,6 @@ class TestVerifierCrossPlatformInstallAndValidation(unittest.TestCase):
                 force=True,
             )
             self.assertTrue((ag_dst / "agent-skills" / "agents" / "verifier.md").is_file())
-
-            cur_dst = Path(tmp) / "cursor"
-            install.install_cursor(
-                repo_root=REPO_ROOT,
-                scope="project",
-                project=None,
-                target_dir=cur_dst,
-                method="copy",
-                dry_run=False,
-                uninstall=False,
-                force=True,
-            )
-            cur_ver = cur_dst / "agents" / "verifier.md"
-            self.assertTrue(cur_ver.is_file())
-            cur_fm, _ = split_agent_doc(cur_ver)
-            self.assertEqual(set(cur_fm.keys()), {"name", "description"})
-
-            codex_dst = Path(tmp) / "codex"
-            install.install_codex(
-                repo_root=REPO_ROOT,
-                scope="user",
-                project=None,
-                target_dir=codex_dst,
-                method="copy",
-                dry_run=False,
-                uninstall=False,
-                force=True,
-            )
-            for skill in REQUIRED_SKILLS:
-                self.assertTrue((codex_dst / "skills" / skill / "SKILL.md").is_file(), skill)
-            agents_md = (codex_dst / "AGENTS.md").read_text(encoding="utf-8")
-            self.assertIn("construction -> operation", agents_md)
-            self.assertIn("verifier", agents_md)
 
     def test_validator_catches_verifier_drift_and_invalid_mutations(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

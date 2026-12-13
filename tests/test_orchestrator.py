@@ -1115,7 +1115,7 @@ class TestOrchestratorCrossPlatformInstallAndValidation(unittest.TestCase):
             for skill in REQUIRED_SKILLS:
                 self.assertTrue((dst / "skills" / skill / "SKILL.md").is_file())
 
-    def test_cursor_antigravity_and_codex_exports_include_orchestrator(self) -> None:
+    def test_antigravity_export_includes_orchestrator(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ag_dst = Path(tmp) / "ag"
             install.install_antigravity(
@@ -1129,38 +1129,6 @@ class TestOrchestratorCrossPlatformInstallAndValidation(unittest.TestCase):
                 force=True,
             )
             self.assertTrue((ag_dst / "agent-skills" / "agents" / "orchestrator.md").is_file())
-
-            cur_dst = Path(tmp) / "cursor"
-            install.install_cursor(
-                repo_root=REPO_ROOT,
-                scope="project",
-                project=None,
-                target_dir=cur_dst,
-                method="copy",
-                dry_run=False,
-                uninstall=False,
-                force=True,
-            )
-            cur_orch = cur_dst / "agents" / "orchestrator.md"
-            self.assertTrue(cur_orch.is_file())
-            cur_fm, _ = split_agent_doc(cur_orch)
-            self.assertEqual(set(cur_fm.keys()), {"name", "description"})
-
-            codex_dst = Path(tmp) / "codex"
-            install.install_codex(
-                repo_root=REPO_ROOT,
-                scope="user",
-                project=None,
-                target_dir=codex_dst,
-                method="copy",
-                dry_run=False,
-                uninstall=False,
-                force=True,
-            )
-            for skill in REQUIRED_SKILLS:
-                self.assertTrue((codex_dst / "skills" / skill / "SKILL.md").is_file(), skill)
-            agents_md = (codex_dst / "AGENTS.md").read_text(encoding="utf-8")
-            self.assertIn("AI-DLC Governance Gates", agents_md)
 
     def test_disabled_orchestrator_is_skipped_by_enabled_agent_exporters(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

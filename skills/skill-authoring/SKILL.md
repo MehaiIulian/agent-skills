@@ -13,7 +13,7 @@ metadata:
 
 # Authoring Portable Agent Skills
 
-Skills in this repository follow both **Google Antigravity** plugin discovery and the open **`agentskills.io`** specification so one `SKILL.md` works across Antigravity, Claude Code, Cursor, and Codex.
+Skills in this repository follow both **Google Antigravity** plugin discovery and the open **`agentskills.io`** specification so one `SKILL.md` works across Antigravity and Claude Code.
 
 ## Step 1: Choose Name & Directory Layout
 

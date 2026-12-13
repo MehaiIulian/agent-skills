@@ -747,7 +747,20 @@ class TestArchitectInceptionLifecycleAndHooks(unittest.TestCase):
             self.assertEqual(json.loads(p_auto_src.stdout), {})
 
     def test_gate_guard_preinvocation_context_rotation_thresholds(self) -> None:
+        import os
+        from unittest import mock
+
         with tempfile.TemporaryDirectory() as tmp:
+            # Rotation fires only in AI-DLC projects: give the hook a project with an active run
+            # and an isolated HOME (inherited by every spawned script below).
+            home_patch = mock.patch.dict(os.environ, {"HOME": str(Path(tmp) / "home")})
+            home_patch.start()
+            self.addCleanup(home_patch.stop)
+            proj = Path(tmp) / "proj"
+            proj.mkdir()
+            p_init = run_script("scripts/state.py", "init", "--project", str(proj), "--title", "T")
+            self.assertEqual(p_init.returncode, 0, msg=p_init.stderr)
+
             small_tx = Path(tmp) / "small.jsonl"
             small_tx.write_text("x" * 1024, encoding="utf-8")
 
@@ -756,6 +769,7 @@ class TestArchitectInceptionLifecycleAndHooks(unittest.TestCase):
                 stdin_text=json.dumps(
                     {
                         "hookEventName": "PreInvocation",
+                        "cwd": str(proj),
                         "initialNumSteps": 5,
                         "transcriptPath": str(small_tx),
                     }
@@ -770,6 +784,7 @@ class TestArchitectInceptionLifecycleAndHooks(unittest.TestCase):
                 stdin_text=json.dumps(
                     {
                         "hookEventName": "PreInvocation",
+                        "cwd": str(proj),
                         "initialNumSteps": 25,
                         "transcriptPath": str(small_tx),
                     }
@@ -789,6 +804,7 @@ class TestArchitectInceptionLifecycleAndHooks(unittest.TestCase):
                 stdin_text=json.dumps(
                     {
                         "hookEventName": "PreInvocation",
+                        "cwd": str(proj),
                         "initialNumSteps": 3,
                         "transcriptPath": str(large_tx),
                     }
@@ -829,7 +845,7 @@ class TestArchitectCrossPlatformInstallAndValidation(unittest.TestCase):
             for skill in REQUIRED_SKILLS:
                 self.assertTrue((dst / "skills" / skill / "SKILL.md").is_file())
 
-    def test_cursor_and_antigravity_exports_include_architect(self) -> None:
+    def test_antigravity_export_includes_architect(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ag_dst = Path(tmp) / "ag"
             install.install_antigravity(
@@ -845,40 +861,6 @@ class TestArchitectCrossPlatformInstallAndValidation(unittest.TestCase):
             ag_arch = ag_dst / "agent-skills" / "agents" / "architect.md"
             self.assertTrue(ag_arch.is_file())
             self.assertFalse((ag_dst / "agent-skills" / "tests").exists())
-
-            cur_dst = Path(tmp) / "cursor"
-            install.install_cursor(
-                repo_root=REPO_ROOT,
-                scope="project",
-                project=None,
-                target_dir=cur_dst,
-                method="copy",
-                dry_run=False,
-                uninstall=False,
-                force=True,
-            )
-            cur_arch = cur_dst / "agents" / "architect.md"
-            self.assertTrue(cur_arch.is_file())
-            cur_fm, _ = split_agent_doc(cur_arch)
-            self.assertEqual(set(cur_fm.keys()), {"name", "description"})
-
-    def test_codex_export_includes_architect_skills_and_rules(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            codex_dst = Path(tmp) / "codex"
-            install.install_codex(
-                repo_root=REPO_ROOT,
-                scope="user",
-                project=None,
-                target_dir=codex_dst,
-                method="copy",
-                dry_run=False,
-                uninstall=False,
-                force=True,
-            )
-            for skill in REQUIRED_SKILLS:
-                self.assertTrue((codex_dst / "skills" / skill / "SKILL.md").is_file(), skill)
-            agents_md = (codex_dst / "AGENTS.md").read_text(encoding="utf-8")
-            self.assertIn("architect", agents_md)
 
     def test_disabled_architect_is_skipped_by_enabled_agent_exporters(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

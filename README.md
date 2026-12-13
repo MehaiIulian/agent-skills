@@ -1,6 +1,10 @@
 # AI-DLC Agent Skills (`agent-skills`)
 
-An **Antigravity-first plugin** and **portable Agent Skills (`SKILL.md`) suite** implementing the **AI-Driven Development Life Cycle (AI-DLC)**: tunable specialist agents, dynamic subagent spawning, peer-to-peer handoffs, Swarm & `run_workflow` orchestration, adaptive human verification gates, a Claude Code adaptation ([CLAUDE.md](CLAUDE.md)), and cross-tool exporters (Claude Code, Cursor, Codex).
+A **plugin** and **portable Agent Skills (`SKILL.md`) suite** built to ease day-to-day software development with AI coding agents, implementing the **AI-Driven Development Life Cycle (AI-DLC)** — complete with tunable specialist agents, automatic dynamic subagent spawning, peer-to-peer handoffs, Swarm & `run_workflow` orchestration, adaptive human verification gates, and installers for Antigravity and Claude Code.
+
+- **Install once, use everywhere**: a user-wide install puts the skills, roles and rules in your home directory, so every project on the machine can use them; the `gate_guard` hook is on by default for Antigravity (set `"enabled": false` in `hooks.json` to turn it off) and opt-in for Claude Code (`--with-hooks`); it stays silent in projects with no `.aidlc/` (no state, volume profile or project tuning), at session start reports the run, volume and project tuning (`.aidlc/tuning.json`) plus any audit-trail integrity warning, shows only a one-line "off" notice (and any tuning line) at volume 0 with no active run, and gives the context-rotation reminder only for an active run or a volume of 1 or more ([Workspace-Wide Install](#workspace-wide-install-every-project-on-this-machine)).
+- **Turn it up or down per project**: a volume from `0` (off) to `4` (max) sets how much process each project gets ([Per-Project Volume](#per-project-volume-statepy-volume)).
+- **Same flow on both harnesses**: canonical tool names are translated for Claude Code (Antigravity uses them natively), and the same guard hook runs in Antigravity and Claude Code once enabled.
 
 ## About This Repository
 
@@ -11,12 +15,13 @@ This repository packages the **AI-DLC** methodology as a reusable plugin. It con
 | `agents/` | 7 specialist agents, one per lifecycle role |
 | `skills/` | 17 portable `SKILL.md` runbooks, each with behavioral evals in `evals/evals.json` |
 | `rules/` | Core operating principles (`AGENTS.md`) and the generated gate policy (`gates.md`) |
-| `hooks.json` | Optional `gate-guard` lifecycle hook for Antigravity (disabled by default) |
-| `config/` | One JSON config (with schema and factory defaults) driving agent models, skills and gate strictness |
-| `scripts/` | Stdlib-only Python CLIs to install, tune, validate, run evals, and track workflow state |
+| `hooks.json`, `scripts/hooks/gate_guard.py` | The `gate-guard` lifecycle hook: enabled by default for Antigravity (`hooks.json`), wired for Claude Code in `.claude/settings.json` |
+| `config/` | One JSON config (with schema and factory defaults) driving agent models, skills, gate strictness and per-project volume levels |
+| `scripts/` | Stdlib-only Python CLIs to install, tune (globally or per project), validate, run evals, and track workflow state and volume |
 | `workflows/pipeline.py` | Scripted pipeline for Antigravity's `run_workflow` tool |
-| `CLAUDE.md` | How Claude Code runs the same flow inside this repository |
-| `tests/`, `docs/` | Unit tests; architecture and customization guides |
+| `CLAUDE.md`, `.claude/` | Claude Code adaptation: working rules for Claude Code in this repo, the 7 roles as Claude Code agents (generated) and the hook wiring |
+| `plugin.json`, `assets/` | Antigravity plugin manifest and logo |
+| `tests/`, `docs/` | Unit tests; [architecture](docs/architecture.md) and [customization](docs/customization-guide.md) guides |
 
 ## Lifecycle Overview
 
@@ -24,7 +29,7 @@ This repository packages the **AI-DLC** methodology as a reusable plugin. It con
 flowchart LR
     Intake["0. Outcome intake (optional)\noutcome-intake skill, then stop"] -. "human pastes start prompt" .-> Triage
     Triage["1. Adaptive Triage\n(fast-track | standard | deep)"] --> Inception["2. Inception\nresearcher + architect"]
-    Triage -. "fast-track (balanced / autonomous)" .-> Construction
+    Triage -. "fast-track (balanced / autonomous)\norchestrator may author" .-> Construction
     Inception --> Gate1{"Gate: Inception -> Construction\n(human in strict/balanced)"}
     Gate1 --> Construction["3. Construction\ndeveloper + dynamic subagents\n(subagents / run_workflow / user /swarm)"]
     Construction --> PeerLoop["Peer Verification Loop\nverifier <-> security"]
@@ -47,60 +52,69 @@ cd agent-skills
 
 ### 1. Install
 
+Fastest start: install once for every project on this machine with the [Workspace-Wide Install](#workspace-wide-install-every-project-on-this-machine) commands, then set a [volume](#per-project-volume-statepy-volume) in the projects where you want AI-DLC.
+
 Every target of [scripts/install.py](scripts/install.py) accepts `--dry-run` (print what would happen), `--uninstall` (remove what it installed), `--method copy|symlink` (default `copy`), and `--target-dir <dir>` (explicit destination, not combinable with `all`). Run it from the repository root.
 
-#### Google Antigravity
-
-Install into your global Antigravity plugins directory (`~/.gemini/config/plugins/agent-skills`) or project scope (`<project>/.agents/plugins/agent-skills`):
+Use the installer to export skills, rules, and agent definitions to Antigravity or Claude Code (`antigravity`, `claude-code`, or `all`):
 
 ```bash
-# User-wide plugin install (copy or symlink)
-python3 scripts/install.py antigravity --scope user --method symlink
+# Claude Code (skills, translated agents, and rules)
+python3 scripts/install.py claude-code --scope user
 
-# Or project-local plugin install
+# Claude Code: pick components and opt in to the gate_guard hooks (merged into settings.json)
+python3 scripts/install.py claude-code --scope project --project /path/to/your/repo --only agents,rules --with-hooks
+
+# Hooks are opt-in: a plain --uninstall keeps them; remove them explicitly
+python3 scripts/install.py claude-code --scope project --project /path/to/your/repo --only hooks --uninstall
+
+# Antigravity: plugin in ~/.gemini/config/plugins/agent-skills (user) or .agents/plugins/agent-skills (project)
+python3 scripts/install.py antigravity --scope user --method symlink
 python3 scripts/install.py antigravity --scope project --project /path/to/your/repo
 ```
 
-#### Claude Code
+`--scope` defaults to `project` when `--project` is given and to `user` otherwise; pass `--scope user` explicitly to install user-wide.
 
-**Inside this repository** nothing needs installing: Claude Code loads [CLAUDE.md](CLAUDE.md), which maps the Antigravity flow onto Claude Code without changing it:
+#### Workspace-Wide Install (Every Project on This Machine)
 
-- The **main session acts as `orchestrator`**; every other role is spawned as a subagent with the `Agent` tool (subagents cannot spawn subagents, so the main session spawns them all).
-- **Human gates** are asked with `AskUserQuestion`.
-- **Interactive sign-off** (`state.py signoff`) needs a real TTY: Claude prints the command and **you run it in your own terminal**; only then does it advance the gate with `--approved-by human`.
-- `run_workflow`, `/swarm` and the `gate-guard` hook are not available; the orchestrator runs the phases with `Agent` calls and enforces the hook's rules itself.
-
-**For another project**, export the skills, the agents (tool names translated to Claude Code) and the rules (`rules/AGENTS.md` + `rules/gates.md` as `rules/aidlc.md`):
+Install once into your home directory so every project sees the skills, roles and rules (for Claude Code the hook only with `--with-hooks`; for Antigravity it is enabled by default, set `"enabled": false` in `hooks.json` to turn it off):
 
 ```bash
-# User scope: ~/.claude/{skills,agents,rules}
-python3 scripts/install.py claude-code --scope user
+# Claude Code: ~/.claude/{skills,agents,rules/aidlc.md,settings.json}; skills symlinked to this repo
+python3 scripts/install.py claude-code --scope user --method symlink --with-hooks
 
-# Project scope: <project>/.claude/{skills,agents,rules}
-python3 scripts/install.py claude-code --scope project --project /path/to/your/repo
+# Antigravity: ~/.gemini/config/plugins/agent-skills -> this repo
+python3 scripts/install.py antigravity --scope user --method symlink
 ```
 
-`CLAUDE.md` and `scripts/state.py` are not copied: keep this clone and run `scripts/state.py` from it with `--project <dir>`.
+User-wide installs add an **AI-DLC Home** section to the rules and roles with this repository's absolute path, so agents working in another project run `python3 <home>/scripts/state.py ... --project <that project>`. The user-level hook runs with `--user-scope` and stays silent only where the project whose settings Claude Code actually loaded (`$CLAUDE_PROJECT_DIR`, even when the working directory resolves to another project; without it, the project root the hook resolves, see below; parent directories are not inspected) has a `.claude/settings.json` (or `settings.local.json`) that really runs `gate_guard` on the same event: the command must point at an existing `gate_guard.py` (`$CLAUDE_PROJECT_DIR` resolves to that same directory; other `$VARS` and `~` are expanded) and the project must not set `disableAllHooks`. A deny rule or a stale path does not count, so the guard never fires twice and is never silently dropped. Symlinked skills follow this repository; generated roles and rules do not, so re-run the Claude command after tuning.
 
-#### Cursor, Codex and other platforms
+#### How Tools Are Handled per Harness
 
-```bash
-# Cursor (project skills, .mdc rules, and agent guides)
-python3 scripts/install.py cursor --project /path/to/your/repo
+Agents and skills use canonical tool names (`read_file`, `invoke_subagent`, `send_message`, ...). The Claude Code exporter translates them (`HARNESS_TOOL_MAPS` in `scripts/install.py`):
 
-# Codex (skills and managed AGENTS.md block)
-python3 scripts/install.py codex --scope user
-```
+| Harness | Tool allowlist | Model tiers | Appended to each agent |
+| :--- | :--- | :--- | :--- |
+| Antigravity | Native (unchanged) | Native | — |
+| Claude Code | Translated (`invoke_subagent` → `Agent`, `ask_question` → `AskUserQuestion`, `run_command` → `Bash`, ...) | `pro` → `opus`, `flash`/`flash_lite` → `haiku`, `inherit` kept | "Harness Tool Mapping (Claude Code)" table |
 
-For any other AI coding platform (e.g., Windsurf, GitHub Copilot, Cline, Roo Code, OpenCode, or custom agents), set it up manually. The skills follow the portable `agentskills.io` (`SKILL.md`) specification and the rules/agents are plain Markdown:
+Tools with no equivalent (for example `run_workflow`, or peer-to-peer `send_message` in Claude Code) are listed with how the flow is carried out instead.
+
+#### Claude Code Inside This Repository
+
+Nothing needs installing: Claude Code loads [CLAUDE.md](CLAUDE.md), the generated roles in `.claude/agents/` and the hook in `.claude/settings.json` (see [Working on This Repository with Claude Code](#working-on-this-repository-with-claude-code)). Installs into other projects do not copy `CLAUDE.md` or `scripts/state.py`: keep this clone and run `scripts/state.py` from it with `--project <dir>`.
+
+#### Manual Setup (Any AI Platform)
+
+Because the skills follow the portable `agentskills.io` (`SKILL.md`) specification and the rules/agents are plain Markdown, you can use this repository with any AI coding platform (for example Windsurf, GitHub Copilot, Cline, Roo Code, OpenCode, or custom agents):
 
 1. **Skills**: Copy or symlink the directories under `skills/` (each containing a `SKILL.md`) into your platform's skills directory (for example `.agents/skills/` or your tool's configured skills path).
-2. **Rules & Gates**: Include `rules/AGENTS.md` and `rules/gates.md` in your platform's global or project-level instructions file (e.g., `AGENTS.md`, `.github/copilot-instructions.md`, or system rules).
+2. **Rules & Gates**: Include `rules/AGENTS.md` and `rules/gates.md` in your platform's global or project-level instructions file (e.g., `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, or system rules).
 3. **Specialist Agents (Optional)**: Import or reference the role prompts in `agents/*.md` if your platform supports custom agents or subagents.
-4. **State & Tuning CLIs**: The scripts in `scripts/` (`state.py`, `tune.py`, `validate.py`, `evals.py`) need only Python 3 (stdlib; CI uses 3.12) and work independently of the AI platform.
+4. **State & Tuning CLIs**: The helper scripts in `scripts/` (`state.py`, `tune.py`, `validate.py`, `evals.py`) need only Python 3 (stdlib; CI uses 3.12) and work independently of the AI platform.
 
 > [!NOTE]
-> **Compatibility:** The flow is built and tested for **Google Antigravity**. **Claude Code** runs it through [CLAUDE.md](CLAUDE.md). The Cursor and Codex exporters and the manual setup are provided for portability and may need platform-specific adjustments; the [outcome-intake](skills/outcome-intake/SKILL.md) skill is copied there too but is supported only in Claude Code and Antigravity.
+> **Compatibility Notice:** Antigravity and Claude Code are supported through `scripts/install.py`, and the exporters are covered by unit tests. Each platform evolves on its own, so an install may need minor platform-specific adjustments. The manual setup is provided for portability; the [outcome-intake](skills/outcome-intake/SKILL.md) skill is supported only in Claude Code and Antigravity.
 
 ### 2. Start an AI-DLC workflow
 
@@ -111,7 +125,7 @@ There are **two ways to start**. Both end in the same lifecycle; the outcome pat
 | Use when | You can state the task in a chat message | You want the expected result pinned down and checked first |
 | You do | Give the task to the orchestrator | Write an outcome file, run the outcome intake, paste the start prompt |
 | Who runs `state.py init` | The orchestrator | The orchestrator, with the `init` command from `kickoff.md` |
-| Harnesses | All | Claude Code and Google Antigravity |
+| Harnesses | Claude Code and Google Antigravity | Claude Code and Google Antigravity |
 
 **Starting the orchestrator**: in Claude Code, talk to the **main** session (it is the orchestrator). In Antigravity, **select the `orchestrator` agent first**: four agents declare `mainAgent: true`, so the default main agent may not be the orchestrator.
 
@@ -184,6 +198,33 @@ python3 scripts/evals.py run --runner-cmd "<your-agent-runner-cmd>" --judge-cmd 
 
 ---
 
+## Working on This Repository with Claude Code
+
+Open the repository in Claude Code and it picks up:
+
+- [CLAUDE.md](CLAUDE.md) – how Claude Code follows the AI-DLC flow here (main session = `orchestrator`, tool mapping, gates, git rules, CI checks).
+- `.claude/agents/` – the 7 roles as Claude Code agent types. Generated from `agents/*.md`; `python3 scripts/tune.py apply` keeps them in sync and `scripts/validate.py` reports drift.
+- [.claude/settings.json](.claude/settings.json) – the `gate_guard` hook (SessionStart + PreToolUse on file edits), using `$CLAUDE_PROJECT_DIR`.
+
+Reinstall them with:
+
+```bash
+python3 scripts/install.py claude-code --scope project --project . --only agents --with-hooks
+```
+
+None of this changes the Antigravity plugin: `.claude/` and `CLAUDE.md` are excluded from the Antigravity copy install.
+
+### Differences on Claude Code
+
+The flow is identical; only the mechanics differ (details in [CLAUDE.md](CLAUDE.md)):
+
+- No `run_workflow` and no `/swarm` board: the main session (`orchestrator`) runs the same phases with `Agent` calls, in parallel only for disjoint units and up to `max_parallel_subagents`.
+- Subagents cannot spawn subagents or message each other: a role that needs a helper returns `READY`/`BLOCKED`, and the orchestrator relays Handoff Envelopes between roles and counts review rounds.
+- Parallel authors run with worktree isolation, each on its own `unit/<id>-<slug>` branch.
+- The `gate_guard` hook is enabled in this repository's `.claude/settings.json`; everywhere else it is opt-in (`--with-hooks`). Context rotation is not hooked, so it is handled by the orchestrator.
+
+---
+
 ## Specialist Agent Roster (`agents/`)
 
 Every specialist is defined in `agents/<name>.md` and controlled from [config/config.json](config/config.json) (model tiers are Antigravity's; see [CLAUDE.md](CLAUDE.md) for the Claude Code mapping):
@@ -242,7 +283,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 ### Operation & Collaboration Skills
 | Skill | Purpose |
 | :--- | :--- |
-| [git-pr-workflow](skills/git-pr-workflow/SKILL.md) | Safe branching, conventional commits, secret/diff self-audits, and evidence-backed PR summaries |
+| [git-pr-workflow](skills/git-pr-workflow/SKILL.md) | Branch strategy by depth (`<type>/<slug>` task branches, `unit/<id>-<slug>` unit branches, never on `main`), conventional commits, secret/diff self-audits, base syncing, evidence-backed PR summaries, and post-merge cleanup |
 | [technical-documentation](skills/technical-documentation/SKILL.md) | Keep READMEs, API docs, architecture diagrams, and runbooks truthful to verified code & commands |
 | [release-operations](skills/release-operations/SKILL.md) | Pre-release gate verification, migration/rollback safety, observability checks, and release checklists |
 | [incident-postmortem](skills/incident-postmortem/SKILL.md) | Mitigation-first incident triage, timeline reconstruction, blameless analysis, and Inception follow-ups |
@@ -253,7 +294,7 @@ In Claude Code, the built-in `/code-review`, `/security-review` and `/simplify` 
 
 ## Manual Tuning (`scripts/tune.py`)
 
-Adjust gate strictness, subagent caps, models, bound skills, tools, or custom instructions from one CLI. Changes are written to [config/config.json](config/config.json) and synced to `agents/*.md` and [rules/gates.md](rules/gates.md) (both generated: do not hand-edit them):
+Adjust gate strictness, subagent caps, models, bound skills, tools, or custom instructions from one CLI. Changes are written to [config/config.json](config/config.json) and synced to `agents/*.md`, [rules/gates.md](rules/gates.md) and (when present) the Claude Code roles in `.claude/agents/` (all generated: do not hand-edit them):
 
 ```bash
 # Inspect active governance mode, orchestration caps, and all agents
@@ -264,6 +305,9 @@ python3 scripts/tune.py set-mode strict
 
 # Tune orchestration limits for dynamic subagents
 python3 scripts/tune.py set-orchestration --max-depth 2 --max-parallel 3 --default-model flash
+
+# Allow (or forbid) orchestrator to author fast-track changes itself; verifier approval is still required
+python3 scripts/tune.py set-orchestration --fast-track-self-author true
 
 # Tune an individual agent (model, skills, instructions, tools)
 python3 scripts/tune.py tune-agent developer \
@@ -278,21 +322,90 @@ python3 scripts/tune.py create-agent perf-auditor \
 
 # Verify config and markdown files have zero drift, or reset to defaults
 python3 scripts/tune.py apply --check
-python3 scripts/tune.py reset                       # also deletes agents/<name>.md of create-agent agents
+python3 scripts/tune.py reset                       # also deletes agents/<name>.md (+ .claude/agents/<name>.md) of create-agent agents
 python3 scripts/tune.py reset --keep-custom-agents  # same reset, but custom agents stay registered
 ```
 
-More recipes (disabling an agent, the optional hook, adding and binding skills) are in [docs/customization-guide.md](docs/customization-guide.md).
+More recipes (disabling an agent, the lifecycle hook, adding and binding skills) are in [docs/customization-guide.md](docs/customization-guide.md).
 
 ---
+
+## Per-Project Volume (`state.py volume`)
+
+Turn AI-DLC up or down per project, like a volume rocker. The level is stored in `<project>/.aidlc/profile.json`. The levels themselves are defined once in `config/config.json` (`volume.levels`) and listed in [rules/gates.md](rules/gates.md).
+
+| Level | Name | What it means for that project |
+| :--- | :--- | :--- |
+| `0` | `off` | AI-DLC dormant: no lifecycle, `state.py init` refuses, the hook only says AI-DLC is off |
+| `1` | `light` | Autonomous gates, fast-track by default, 1 subagent at a time; verifier still required for code |
+| `2` | `balanced` | Human gate after Inception and before release, adaptive depth |
+| `3` | `strict` | Human approval at every gate; Inception never skipped |
+| `4` | `max` | Strict, deep depth by default, security audit on every change |
+
+```bash
+python3 scripts/state.py volume --project /path/to/project          # show the level (and all levels if unset)
+python3 scripts/state.py volume --project /path/to/project 3        # set it
+python3 scripts/state.py volume --project /path/to/project 1 --yes  # lowering the level (or below the global mode, or to 0) needs --yes
+python3 scripts/state.py volume --project /path/to/project --list   # show the level and all levels
+```
+
+- Projects without a profile keep using the global settings, so nothing changes until you set a level.
+- `--mode` / `--depth` passed to `state.py init` still win over the level.
+- What is enforced: `state.py init` applies the level's mode and default depth and refuses to start at `0`. The level's subagent cap and security-audit scope are instructions to the agents (shown by the hook and `state.py volume`), not enforced by `state.py` or the hook.
+- Changing the volume never loosens an active run: `init` records the level's settings in `.aidlc/state.json`, the run keeps its mode, gates and recorded settings until it completes, and the new level applies to the next `init`. Turning a project to `0` does not silence the hook while a run is still active.
+- A level lower than the project's current level, one that turns AI-DLC off, or one that runs a less strict mode than the global `governance.mode` prints a warning and is written only with `--yes`; raising the volume needs no confirmation. Agents change a project's volume only when the user asks.
+- The hook reads state and volume from one project root. From the working directory it walks up to the nearest directory holding `.aidlc/state.json` or `.aidlc/profile.json`, bounded by `$CLAUDE_PROJECT_DIR` when the working directory is inside it (no marker found: `$CLAUDE_PROJECT_DIR`), otherwise by the nearest `.git` directory (no marker found: that directory; no `.git` at all: the working directory itself). A working directory outside `$CLAUDE_PROJECT_DIR` is resolved on its own; without a working directory `$CLAUDE_PROJECT_DIR` is used. The walk never climbs into `$HOME` or above, but a session whose project or working directory is `$HOME` itself uses `$HOME/.aidlc`. Any Antigravity `workspacePaths` follow as given; with several roots the hook's volume and active-session messages name the root they describe. A `.aidlc/` above the resolved root never applies.
+- Every change is kept in `profile.json` (`history`: from, to, set_by, at; last 50) and, while a run exists, in the audit trail.
+
+## Per-Project Tuning (`tune.py --project`)
+
+Tune agents, skills and orchestration limits for one project without touching the global `config/config.json`, `agents/*.md` or `rules/gates.md`. Overrides live in `<project>/.aidlc/tuning.json` and are sparse: only the fields you set are stored, everything else keeps following the global config. Volume and tuning split the work: `state.py volume` owns the gate mode, default depth and security-audit scope; tuning owns agents, skills and orchestration limits.
+
+```bash
+# Effective config for the project; overridden fields are marked *
+python3 scripts/tune.py show --project /path/to/project
+
+# Agent overrides
+python3 scripts/tune.py tune-agent developer --project /path/to/project --model pro --instruction "Run mypy before NEEDS_REVIEW."
+python3 scripts/tune.py tune-agent operator --project /path/to/project --disable
+
+# Orchestration limits
+python3 scripts/tune.py set-orchestration --project /path/to/project --max-parallel 2
+
+# Skill allow-list (every skill bound to an enabled agent must be listed); --all clears it
+python3 scripts/tune.py set-skills --project /path/to/project \
+  --skills workflow,subagent-orchestration,agent-tuning,task-decomposition,requirements-discovery,architecture-ddd,tdd-implementation,systematic-debugging,refactoring,git-pr-workflow,code-review,security-audit
+python3 scripts/tune.py set-skills --project /path/to/project --all
+
+# Install the project's Claude Code files from the effective config and check them for drift
+python3 scripts/install.py claude-code --project /path/to/project
+python3 scripts/tune.py apply --project /path/to/project --check   # exit 1 on drift; --dry-run lists what would change
+
+# Drop one agent's overrides, or all of them (deletes tuning.json)
+python3 scripts/tune.py tune-agent operator --project /path/to/project --reset
+python3 scripts/tune.py reset --project /path/to/project --yes
+```
+
+- **What can be tuned per project**: per agent `--enable`/`--disable`, `--model`, `--add-tool`/`--remove-tool`, `--add-skill`/`--remove-skill`, `--instruction`/`--clear-instructions`, `--can-spawn`, `--max-subagents`; the `set-orchestration` flags `--protocol`, `--dynamic-subagents`, `--max-depth`, `--max-parallel`, `--default-model`, `--max-review-rounds`, `--workspace-isolation`, `--context-threshold-pct`, `--max-steps-handoff`, `--fresh-per-unit` (same ranges as the global command); and the skill allow-list.
+- **Locked (global-only)**: verification settings (`--require-verifier`, `--require-security`, `--fast-track-self-author`, and `require_traceability_for_operation` in the file), disabling `orchestrator` or `verifier`, and giving `edit_file`/`write_file` to the read-only roles `researcher`, `verifier`, `security`. `set-mode` (use `state.py volume`), `create-agent`, and `tune-agent --exec-policy`/`--main-agent`/`--subagent`/`--description` are global-only too. A rejected change exits 1 and writes nothing.
+- **Lists replace**: a list you set (an agent's tools, skills or custom instructions, or the skill allow-list) is stored whole and replaces the global list, so later global additions to that list do not reach the project. `--add-skill` with `--project` copies the effective list, adds to it and stores the result.
+- **Allow-list consistency**: with an allow-list set, every skill bound to an enabled agent must be in it. To re-enable an agent whose skills are not listed, add them (or run `set-skills --all`) first.
+- **Subagent cap precedence**: tuning `max_parallel_subagents` > volume level > global.
+- **What the installer writes** (Claude Code, project scope): `.claude/agents/` for enabled agents only (their tuning heading names `<project>/.aidlc/tuning.json`), `.claude/rules/aidlc.md` with a `## Project Tuning` section, and only the allow-listed skills (`--skills a,b,c` replaces the allow-list for that install). AI-DLC agents and skills that are not selected are removed from `<project>/.claude/` (only names that exist in this repository) and denied in `<project>/.claude/settings.json` `permissions.deny` as `Agent(<name>)` / `Skill(<name>)`. Claude Code prefers a user-scope `~/.claude/skills/<name>` over the project's copy, so a deny rule is the only way to hide a user-wide install; it applies in that project only. The managed entries are tracked in `.claude/aidlc-managed.json`: a reinstall replaces only those, your own deny entries are kept, and `--uninstall` removes the managed entries and the manifest (it leaves `.aidlc/tuning.json`).
+- **Sync**: after a `tune.py ... --project` write, a project with `.claude/aidlc-managed.json` is re-synced at once; otherwise the command prints the `install.py` line to run. A plain `install.py claude-code --project <dir>` with no `tuning.json` and no `--skills` records no manifest (untuned installs stay as before), so tuning such a project prints "AI-DLC files in `<dir>/.claude` are not tracked by an install manifest; re-run `python3 <repo>/scripts/install.py claude-code --project <dir>` to apply the project tuning." and, while a `tuning.json` exists, `tune.py apply --project <dir> --check` exits 1; re-running `install.py` records the manifest and later changes re-sync automatically. If the sync after `reset --project --yes` fails, the error says the tuning was removed. A `--skills` selection is kept by `tune.py apply --project` and that re-sync, but a plain `install.py claude-code --project <dir>` goes back to the tuning allow-list.
+- **Scope**: only Claude Code project installs read `tuning.json`; user-scope installs and the Antigravity exporter use the global config. A project install into the AI-DLC home itself ignores project tuning (`--skills` is refused there) and prints a note; tune the home with global `tune.py`.
+- **Runs**: `state.py init` refuses an invalid `tuning.json` (exit 1) and records a snapshot in `.aidlc/state.json` (`tuning`: digest, summary, effective subagent cap). `state.py status` prints a `Tuning :` line and the hook adds `[Project tuning: ...]` at session start; both add "applies to next run" when the file changed after `init`. An invalid file makes `tune.py`, `install.py` and `init` exit 1; the hook only reports it and never blocks.
 
 ## Dynamic Subagents & Peer-to-Peer Prompting
 
 1. **Pre-Defined & Dynamic Creation**: Agents with `can_spawn_subagents: true` (`orchestrator`, `architect`, `developer`) can both invoke pre-defined specialists (`invoke_subagent`) and create new task-specific subagents automatically (`define_subagent`), assigning explicit `skills/<name>/SKILL.md` runbooks and least-privilege tool grants within `max_nesting_depth` and `max_parallel_subagents`. In Claude Code only the main session spawns subagents (see [CLAUDE.md](CLAUDE.md)).
 2. **Inter-Agent Handoff Envelope**: Peer prompts via `send_message` follow [handoff-protocol.md](skills/subagent-orchestration/references/handoff-protocol.md) (`READY` -> `NEEDS_REVIEW` -> `CHANGES_REQUESTED` <-> `APPROVED` / `BLOCKED`) and are persistently logged to `.aidlc/handoffs/` via `scripts/state.py record-handoff`.
 3. **Parallel Isolation**: Concurrent authors run in `workspace: "share"` with disjoint file ownership enforced at registration time (`state.py register-unit`), while `verifier` and `security` run read/test checks in an `inherit` workspace.
-4. **User-Invoked Swarm (`/swarm`)**: Shared Swarm boards are available when the user explicitly invokes `/swarm` on the main Antigravity session. Spawned plugin subagents (including `orchestrator`) do not receive the `swarm` tool and instead coordinate Construction via `invoke_subagent`, `define_subagent`, `send_message`, and `run_workflow`.
+4. **Fast-Track Exception**: With `orchestration.fast_track_conductor_may_author` enabled (default), `orchestrator` may author a `fast-track` change itself (≤ 2 files, no API/schema/security impact) instead of spawning `developer`. This works the same on every supported harness. The unit is still registered and still needs an independent `verifier` `APPROVED`.
+5. **User-Invoked Swarm (`/swarm`)**: Shared Swarm boards are available when the user explicitly invokes `/swarm` on the main Antigravity session. Spawned plugin subagents (including `orchestrator`) do not receive the `swarm` tool and instead coordinate Construction via `invoke_subagent`, `define_subagent`, `send_message`, and `run_workflow`.
 
 ---
+
+## Further Reading
 
 See [docs/architecture.md](docs/architecture.md) and [docs/customization-guide.md](docs/customization-guide.md) for deeper design and tuning guides.

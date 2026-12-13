@@ -812,7 +812,7 @@ class TestSecurityCrossPlatformInstallAndValidation(unittest.TestCase):
             for skill in REQUIRED_SKILLS:
                 self.assertTrue((dst / "skills" / skill / "SKILL.md").is_file())
 
-    def test_cursor_antigravity_and_codex_exports_include_security(self) -> None:
+    def test_antigravity_export_includes_security(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ag_dst = Path(tmp) / "ag"
             install.install_antigravity(
@@ -826,38 +826,6 @@ class TestSecurityCrossPlatformInstallAndValidation(unittest.TestCase):
                 force=True,
             )
             self.assertTrue((ag_dst / "agent-skills" / "agents" / "security.md").is_file())
-
-            cur_dst = Path(tmp) / "cursor"
-            install.install_cursor(
-                repo_root=REPO_ROOT,
-                scope="project",
-                project=None,
-                target_dir=cur_dst,
-                method="copy",
-                dry_run=False,
-                uninstall=False,
-                force=True,
-            )
-            cur_sec = cur_dst / "agents" / "security.md"
-            self.assertTrue(cur_sec.is_file())
-            cur_fm, _ = split_agent_doc(cur_sec)
-            self.assertEqual(set(cur_fm.keys()), {"name", "description"})
-
-            codex_dst = Path(tmp) / "codex"
-            install.install_codex(
-                repo_root=REPO_ROOT,
-                scope="user",
-                project=None,
-                target_dir=codex_dst,
-                method="copy",
-                dry_run=False,
-                uninstall=False,
-                force=True,
-            )
-            for skill in REQUIRED_SKILLS:
-                self.assertTrue((codex_dst / "skills" / skill / "SKILL.md").is_file(), skill)
-            agents_md = (codex_dst / "AGENTS.md").read_text(encoding="utf-8")
-            self.assertIn("security", agents_md)
 
     def test_disabled_security_is_skipped_by_enabled_agent_exporters(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

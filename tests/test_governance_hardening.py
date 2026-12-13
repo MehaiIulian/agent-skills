@@ -46,6 +46,24 @@ def run_script(
     )
 
 
+def _rid(kind: str, n: int) -> str:
+    """Build a requirement ID at runtime.
+
+    `state.py trace` scans this repo's own tests for requirement IDs, so fixture
+    IDs written as literals here would be counted as coverage (or as orphans) for
+    the repo's real requirements. Building them at runtime keeps them invisible.
+    """
+    return f"{kind}-{n}"
+
+
+def _rid_test_name(rid: str) -> str:
+    """Normalize a requirement ID into a test-name fragment (e.g. kind_n)."""
+    return rid.lower().replace("-", "_")
+
+
+BR1, FR1, FR2, NFR1, FR99 = _rid("BR", 1), _rid("FR", 1), _rid("FR", 2), _rid("NFR", 1), _rid("FR", 99)
+
+
 def init_standard_project(proj: Path, mode: str = "balanced") -> None:
     p1 = run_script(
         "scripts/state.py",
@@ -365,23 +383,23 @@ class TestRequirementsToTestsTraceability(unittest.TestCase):
             proj.mkdir()
             init_standard_project(proj, mode="balanced")
 
-            # Write requirements.md with BR-1, FR-1, FR-2, NFR-1
+            # Write requirements.md with BR1, FR1, FR2, NFR1
             req_md = proj / ".aidlc" / "inception" / "requirements.md"
             req_md.write_text(
                 "# Requirements\n\n"
                 "## 1. Business Rules\n\n"
                 "| ID | Status | Business Rule | Enforcement |\n"
                 "| :--- | :--- | :--- | :--- |\n"
-                "| BR-1 | New | Prices must be non-negative | Reject negative values |\n\n"
+                f"| {BR1} | New | Prices must be non-negative | Reject negative values |\n\n"
                 "## 2. Functional Requirements\n\n"
                 "| ID | Requirement | Linked Business Rules | Priority | Acceptance Criteria |\n"
                 "| :--- | :--- | :--- | :--- | :--- |\n"
-                "| FR-1 | Compute cart total | BR-1 | Must | Given items When summed Then total returned |\n"
-                "| FR-2 | Apply coupon | BR-1 | Should | Given coupon When applied Then discount subtracted |\n\n"
+                f"| {FR1} | Compute cart total | {BR1} | Must | Given items When summed Then total returned |\n"
+                f"| {FR2} | Apply coupon | {BR1} | Should | Given coupon When applied Then discount subtracted |\n\n"
                 "## 3. Non-Functional Requirements\n\n"
                 "| ID | Category | Requirement | Priority | Verification |\n"
                 "| :--- | :--- | :--- | :--- | :--- |\n"
-                "| NFR-1 | Performance | Compute under 10ms | Must | Timing test |\n",
+                f"| {NFR1} | Performance | Compute under 10ms | Must | Timing test |\n",
                 encoding="utf-8",
             )
 
@@ -400,7 +418,7 @@ class TestRequirementsToTestsTraceability(unittest.TestCase):
                 "--files",
                 "src/pricing.py,tests/test_pricing.py",
                 "--requirements",
-                "BR-1,FR-1,NFR-1",
+                f"{BR1},{FR1},{NFR1}",
                 "--tests",
                 "tests/test_pricing.py",
             )
@@ -421,15 +439,15 @@ class TestRequirementsToTestsTraceability(unittest.TestCase):
                 0,
             )
 
-            # Partial tests: covers BR-1 and FR-1, misses NFR-1, plus cites orphan FR-99
+            # Partial tests: covers BR1 and FR1, misses NFR1, plus cites orphan FR99
             tests_dir = proj / "tests"
             tests_dir.mkdir()
             (tests_dir / "test_pricing.py").write_text(
                 "def test_total():\n"
-                "    # Covers: BR-1, FR-1\n"
+                f"    # Covers: {BR1}, {FR1}\n"
                 "    assert True\n\n"
                 "def test_orphan():\n"
-                "    # Covers: FR-99\n"
+                f"    # Covers: {FR99}\n"
                 "    assert True\n",
                 encoding="utf-8",
             )
@@ -439,10 +457,10 @@ class TestRequirementsToTestsTraceability(unittest.TestCase):
             rep = json.loads(p_tr_strict.stdout)
             self.assertEqual(rep["total"], 4)
             self.assertEqual(rep["covered"], 2)
-            self.assertIn("NFR-1", rep["must_uncovered"])
-            self.assertIn("FR-99", rep["orphan_test_refs"])
+            self.assertIn(NFR1, rep["must_uncovered"])
+            self.assertIn(FR99, rep["orphan_test_refs"])
 
-            # Construction -> Operation must be blocked by verifier due to uncovered Must NFR-1
+            # Construction -> Operation must be blocked by verifier due to uncovered Must NFR1
             p_block = run_script(
                 "scripts/state.py",
                 "advance",
@@ -454,14 +472,14 @@ class TestRequirementsToTestsTraceability(unittest.TestCase):
                 "verifier",
             )
             self.assertNotEqual(p_block.returncode, 0)
-            self.assertIn("NFR-1", p_block.stderr)
+            self.assertIn(NFR1, p_block.stderr)
 
-            # Cover all requirements (using test function name for NFR-1 and comment for FR-2) and remove orphan
+            # Cover all requirements (using test function name for NFR1 and comment for FR2) and remove orphan
             (tests_dir / "test_pricing.py").write_text(
                 "def test_total():\n"
-                "    # Covers: BR-1, FR-1, FR-2\n"
+                f"    # Covers: {BR1}, {FR1}, {FR2}\n"
                 "    assert True\n\n"
-                "def test_nfr_1_latency():\n"
+                f"def test_{_rid_test_name(NFR1)}_latency():\n"
                 "    assert True\n",
                 encoding="utf-8",
             )
@@ -595,8 +613,8 @@ class TestSkillBehavioralEvals(unittest.TestCase):
                 "    print(json.dumps({'selected_skills': sel}))\n"
                 "else:\n"
                 "    ws = Path(req['workspace'])\n"
-                "    (ws / 'result.txt').write_text('Covers: BR-1, FR-1\\n', encoding='utf-8')\n"
-                "    print(json.dumps({'output': 'Ran Red-Green-Refactor; Covers: BR-1, FR-1'}))\n",
+                f"    (ws / 'result.txt').write_text('Covers: {BR1}, {FR1}\\n', encoding='utf-8')\n"
+                f"    print(json.dumps({{'output': 'Ran Red-Green-Refactor; Covers: {BR1}, {FR1}'}}))\n",
                 encoding="utf-8",
             )
             judge = tmp_path / "stub_judge.py"
@@ -633,9 +651,9 @@ class TestSkillBehavioralEvals(unittest.TestCase):
                         "assertions": [
                             {"type": "output_contains", "value": "Red-Green-Refactor"},
                             {"type": "output_not_contains", "value": "ERROR"},
-                            {"type": "output_matches", "pattern": r"BR-1,\s*FR-1"},
+                            {"type": "output_matches", "pattern": rf"{BR1},\s*{FR1}"},
                             {"type": "file_exists", "path": "result.txt"},
-                            {"type": "file_contains", "path": "result.txt", "value": "FR-1"},
+                            {"type": "file_contains", "path": "result.txt", "value": FR1},
                             {"type": "command_succeeds", "command": [sys.executable, "check.py"]},
                             {"type": "rubric", "criteria": "Follows Red-Green-Refactor"},
                         ],
@@ -645,7 +663,7 @@ class TestSkillBehavioralEvals(unittest.TestCase):
                         "kind": "output",
                         "prompt": "Run demo 2",
                         "assertions": [
-                            {"type": "output_contains", "value": "BR-1"},
+                            {"type": "output_contains", "value": BR1},
                             {"type": "output_not_contains", "value": "CRASH"},
                         ],
                     },
