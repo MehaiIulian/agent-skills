@@ -1,6 +1,6 @@
 # CLAUDE.md — Working on `agent-skills` with Claude Code
 
-This repository is the **AI-DLC (AI-Driven Development Life Cycle)** plugin: 7 specialist agents (`agents/`), 16 portable skills (`skills/`), governance gates (`rules/`, `config/`), and stdlib-only Python CLIs (`scripts/`, `workflows/`). It is built to ease AI-assisted development work and runs on two harnesses (Claude Code and Antigravity). This file says *how Claude Code works inside it*. It does **not** change the flow: the flow is defined by the files below, and they always win over this file.
+This repository is the **AI-DLC (AI-Driven Development Life Cycle)** plugin: 7 specialist agents (`agents/`), 17 portable skills (`skills/`), governance gates (`rules/`, `config/`), and stdlib-only Python CLIs (`scripts/`, `workflows/`). It is built to ease AI-assisted development work and runs on two harnesses (Claude Code and Antigravity). This file says *how Claude Code works inside it*. It does **not** change the flow: the flow is defined by the files below, and they always win over this file.
 
 ## 0. Sources of truth (read before acting, never contradict)
 
@@ -31,6 +31,8 @@ I follow [agents/orchestrator.md](agents/orchestrator.md):
 - If the user explicitly says their request is the approved spec, I may skip the `.aidlc/` run for that request, but I still use a task branch, an independent `verifier` review, and the CI checks in §8.
 
 Only answer directly (no lifecycle) for pure questions, reads, and explanations that change no files.
+
+**Outcome intake is not a run.** When the user asks to write, check, prepare or intake an outcome, I run **only** [skills/outcome-intake/SKILL.md](skills/outcome-intake/SKILL.md): no `state.py init`/`triage`, no lifecycle, no subagents. I stop after reporting `READY` / `NOT READY`. The user then starts the orchestrator (e.g. by pasting the start prompt from `<project>/.aidlc/intake/kickoff.md`); from that message on the normal flow applies, with `.aidlc/intake/` as its input.
 
 ## 2. Flow tools → Claude Code mapping
 
@@ -120,4 +122,6 @@ python3 scripts/tune.py apply --check
 python3 -m unittest discover -s tests -v
 ```
 
-Baseline on 2026-12-10: 16 skills / 7 agents, 0 errors; 120 eval cases, 0 errors; config in sync; 372 tests OK. Never claim "passing" without running these after the final change.
+On this repo, `state.py trace --project . --strict` reports the orphan ref `FR-99` from existing tests; scope it to the run's own tests with `--test-paths <files>` (e.g. `tests/test_outcome_intake.py` for the outcome-intake run).
+
+Baseline on 2026-12-13: 17 skills / 7 agents, 0 errors, 0 warnings; 132 eval cases, 0 errors; config in sync; 719 tests OK, 0 skipped (the SSH sign-off test is skipped when `ssh-keygen` is not installed, so a local run may show 1 skipped). Never claim "passing" without running these after the final change.
