@@ -845,7 +845,7 @@ class TestArchitectCrossPlatformInstallAndValidation(unittest.TestCase):
             for skill in REQUIRED_SKILLS:
                 self.assertTrue((dst / "skills" / skill / "SKILL.md").is_file())
 
-    def test_cursor_and_antigravity_exports_include_architect(self) -> None:
+    def test_antigravity_export_includes_architect(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ag_dst = Path(tmp) / "ag"
             install.install_antigravity(
@@ -861,40 +861,6 @@ class TestArchitectCrossPlatformInstallAndValidation(unittest.TestCase):
             ag_arch = ag_dst / "agent-skills" / "agents" / "architect.md"
             self.assertTrue(ag_arch.is_file())
             self.assertFalse((ag_dst / "agent-skills" / "tests").exists())
-
-            cur_dst = Path(tmp) / "cursor"
-            install.install_cursor(
-                repo_root=REPO_ROOT,
-                scope="project",
-                project=None,
-                target_dir=cur_dst,
-                method="copy",
-                dry_run=False,
-                uninstall=False,
-                force=True,
-            )
-            cur_arch = cur_dst / "agents" / "architect.md"
-            self.assertTrue(cur_arch.is_file())
-            cur_fm, _ = split_agent_doc(cur_arch)
-            self.assertEqual(set(cur_fm.keys()), {"name", "description"})
-
-    def test_codex_export_includes_architect_skills_and_rules(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            codex_dst = Path(tmp) / "codex"
-            install.install_codex(
-                repo_root=REPO_ROOT,
-                scope="user",
-                project=None,
-                target_dir=codex_dst,
-                method="copy",
-                dry_run=False,
-                uninstall=False,
-                force=True,
-            )
-            for skill in REQUIRED_SKILLS:
-                self.assertTrue((codex_dst / "skills" / skill / "SKILL.md").is_file(), skill)
-            agents_md = (codex_dst / "AGENTS.md").read_text(encoding="utf-8")
-            self.assertIn("architect", agents_md)
 
     def test_disabled_architect_is_skipped_by_enabled_agent_exporters(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

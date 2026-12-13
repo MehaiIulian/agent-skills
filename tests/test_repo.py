@@ -16,7 +16,7 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from _frontmatter import CODEX_END_MARKER, CODEX_START_MARKER, parse_frontmatter
+from _frontmatter import parse_frontmatter
 
 
 def run_script(script_rel: str, *args: str, stdin_text: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -441,34 +441,6 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             run_script("scripts/install.py", "claude-code", "--target-dir", str(claude_dir), "--uninstall")
             self.assertFalse((claude_dir / "skills" / "workflow").exists())
             self.assertFalse((claude_dir / "agents" / "developer.md").exists())
-
-            # 3. Cursor project export (.mdc rules + skills + agents)
-            cursor_proj = root / "cursor_proj"
-            cursor_proj.mkdir()
-            p_cur = run_script("scripts/install.py", "cursor", "--project", str(cursor_proj))
-            self.assertEqual(p_cur.returncode, 0, msg=p_cur.stderr)
-            self.assertTrue((cursor_proj / ".cursor" / "rules" / "core.mdc").is_file())
-            self.assertTrue((cursor_proj / ".cursor" / "rules" / "gates.mdc").is_file())
-            self.assertTrue((cursor_proj / ".cursor" / "skills" / "tdd-implementation" / "SKILL.md").is_file())
-            run_script("scripts/install.py", "cursor", "--project", str(cursor_proj), "--uninstall")
-            self.assertFalse((cursor_proj / ".cursor" / "rules" / "core.mdc").exists())
-
-            # 4. Codex managed AGENTS.md block preservation + clean uninstall
-            codex_dir = root / "codex_home"
-            codex_dir.mkdir()
-            existing_agents = codex_dir / "AGENTS.md"
-            existing_agents.write_text("# My Custom Codex Rules\n\nAlways keep tests fast.\n", encoding="utf-8")
-            p_cdx = run_script("scripts/install.py", "codex", "--target-dir", str(codex_dir))
-            self.assertEqual(p_cdx.returncode, 0, msg=p_cdx.stderr)
-            updated_text = existing_agents.read_text(encoding="utf-8")
-            self.assertIn("# My Custom Codex Rules", updated_text)
-            self.assertIn(CODEX_START_MARKER, updated_text)
-            self.assertIn(CODEX_END_MARKER, updated_text)
-
-            run_script("scripts/install.py", "codex", "--target-dir", str(codex_dir), "--uninstall")
-            reverted_text = existing_agents.read_text(encoding="utf-8")
-            self.assertIn("# My Custom Codex Rules", reverted_text)
-            self.assertNotIn(CODEX_START_MARKER, reverted_text)
 
     def test_hook_gate_guard_contract(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -2,7 +2,7 @@
 
 Use the **C4 Model** (Simon Brown) to visualize software architecture at progressive zoom levels inside `.aidlc/inception/design.md` or `docs/architecture.md`.
 
-By default, render C4 levels using portable **Mermaid `flowchart` and `classDiagram`** blocks (which render natively in Antigravity, GitHub, Cursor, and Obsidian without external plugins). When the user explicitly requests **Structurizr DSL** or **PlantUML C4**, emit that format alongside or instead.
+By default, render C4 levels using portable **Mermaid `flowchart` and `classDiagram`** blocks (which render natively in Antigravity, GitHub, and Obsidian without external plugins). When the user explicitly requests **Structurizr DSL** or **PlantUML C4**, emit that format alongside or instead.
 
 ## Which C4 Levels to Generate
 

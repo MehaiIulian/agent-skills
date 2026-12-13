@@ -70,14 +70,13 @@ This repository ships the hooks enabled for Claude Code in [.claude/settings.jso
    ```
 4. Validate: `python3 scripts/validate.py`.
 
-## 5. Syncing to Other Tools (`scripts/install.py`)
+## 5. Syncing to Antigravity and Claude Code (`scripts/install.py`)
 
 Re-run `scripts/install.py` after customizing agents or adding skills when using `--method copy`:
 
 ```bash
 python3 scripts/install.py claude-code --scope user
-python3 scripts/install.py cursor --project /path/to/repo
-python3 scripts/install.py codex --scope user
+python3 scripts/install.py antigravity --scope user
 ```
 
-Use `--uninstall` with the same target/scope flags to cleanly remove installed files or Codex's managed `AGENTS.md` block.
+Use `--uninstall` with the same target/scope flags to cleanly remove installed files (Claude Code hooks are removed only with `--only hooks --uninstall`).

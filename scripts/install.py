@@ -16,12 +16,8 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from _frontmatter import (
-    CODEX_END_MARKER,
-    CODEX_START_MARKER,
     dump_frontmatter,
     parse_frontmatter,
-    remove_managed_block,
-    replace_managed_block,
 )
 
 PLUGIN_NAME = "agent-skills"
@@ -39,8 +35,6 @@ PLUGIN_IGNORED_ENTRIES = {".git", "__pycache__", ".aidlc", "tests", ".pytest_cac
 # equivalent; the note explains how the flow is carried out instead.
 HARNESS_LABELS: dict[str, str] = {
     "claude-code": "Claude Code",
-    "cursor": "Cursor",
-    "codex": "Codex",
 }
 
 HARNESS_TOOL_MAPS: dict[str, dict[str, tuple[list[str], str]]] = {
@@ -70,36 +64,6 @@ HARNESS_TOOL_MAPS: dict[str, dict[str, tuple[list[str], str]]] = {
         "manage_subagents": ([], "the parent session stops stalled agents"),
         "run_workflow": ([], "not available; the parent runs the same phases with `Agent` calls"),
         "schedule": ([], "not available inside a subagent"),
-    },
-    "cursor": {
-        "read_file": (["file read / codebase search"], ""),
-        "edit_file": (["file edit"], ""),
-        "write_file": (["file create"], ""),
-        "run_command": (["terminal"], ""),
-        "manage_task": (["terminal"], ""),
-        "search_web": (["web search"], ""),
-        "ask_question": (["ask the user in chat"], ""),
-        "define_subagent": ([], "delegate to a Cursor subagent if available, else run the role inline"),
-        "invoke_subagent": ([], "delegate to a Cursor subagent if available, else run the role inline"),
-        "send_message": ([], "write the Handoff Envelope in your response"),
-        "manage_subagents": ([], "not available"),
-        "run_workflow": ([], "not available; run the phases sequentially"),
-        "schedule": ([], "not available"),
-    },
-    "codex": {
-        "read_file": (["shell (cat, rg)"], ""),
-        "edit_file": (["apply_patch"], ""),
-        "write_file": (["apply_patch"], ""),
-        "run_command": (["shell"], ""),
-        "manage_task": (["shell"], ""),
-        "search_web": (["web_search (if enabled)"], ""),
-        "ask_question": (["ask the user in chat"], ""),
-        "define_subagent": ([], "not available; play the role inline, one role at a time"),
-        "invoke_subagent": ([], "not available; play the role inline, one role at a time"),
-        "send_message": ([], "write the Handoff Envelope in your response"),
-        "manage_subagents": ([], "not available"),
-        "run_workflow": ([], "not available; run the phases sequentially"),
-        "schedule": ([], "not available"),
     },
 }
 
@@ -522,166 +486,13 @@ def install_claude_code(
     return logs
 
 
-def install_cursor(
-    repo_root: Path,
-    scope: str,
-    project: Path | None,
-    target_dir: Path | None,
-    method: str,
-    dry_run: bool,
-    uninstall: bool,
-    force: bool,
-    components: frozenset[str] | None = None,
-) -> list[str]:
-    if target_dir is not None:
-        base = target_dir
-    elif project is not None:
-        base = project / ".cursor"
-    else:
-        raise ValueError("Cursor installation requires --project or --target-dir.")
-
-    logs: list[str] = []
-    skills = _iter_skills(repo_root)
-    agents = _iter_enabled_agents(repo_root)
-    core_mdc = base / "rules" / "core.mdc"
-    gates_mdc = base / "rules" / "gates.mdc"
-
-    if uninstall:
-        for s in skills:
-            res = _remove_path(base / "skills" / s.name, dry_run)
-            if res:
-                logs.append(res)
-        for agent_file, _, _ in agents:
-            res = _remove_path(base / "agents" / agent_file.name, dry_run)
-            if res:
-                logs.append(res)
-        for p in (core_mdc, gates_mdc):
-            res = _remove_path(p, dry_run)
-            if res:
-                logs.append(res)
-        return logs or [f"nothing to uninstall in {base}"]
-
-    for s in skills:
-        logs.append(_install_dir_entry(s, base / "skills" / s.name, method, dry_run, force))
-
-    cursor_home = None if is_self_install(repo_root, project, "project", target_dir) else repo_root
-    core_body = (repo_root / "rules" / "AGENTS.md").read_text(encoding="utf-8")
-    if cursor_home is not None:
-        core_body = f"{core_body.rstrip()}\n\n{render_home_note(cursor_home)}"
-    core_content = (
-        f"{dump_frontmatter({'description': 'AI-DLC Agent Skills core guidelines', 'alwaysApply': True})}\n"
-        f"{core_body.lstrip()}"
-    )
-    gates_fm, gates_body = parse_frontmatter(
-        (repo_root / "rules" / "gates.md").read_text(encoding="utf-8")
-    )
-    gates_content = (
-        f"{dump_frontmatter({'description': (gates_fm or {}).get('description', 'AI-DLC governance gates'), 'alwaysApply': False})}\n"
-        f"{gates_body.lstrip()}"
-    )
-    for dst, text in ((core_mdc, core_content), (gates_mdc, gates_content)):
-        if dry_run:
-            logs.append(f"[dry-run] write {dst}")
-        else:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_text(text, encoding="utf-8")
-            logs.append(f"wrote: {dst}")
-
-    for agent_file, fm, body in agents:
-        cursor_fm = {
-            "name": fm.get("name", agent_file.stem),
-            "description": fm.get("description", ""),
-        }
-        dst = base / "agents" / agent_file.name
-        notes = render_harness_tool_notes("cursor", list(fm.get("tools", [])))
-        home_note = f"\n{render_home_note(cursor_home)}" if cursor_home is not None else ""
-        content = f"{dump_frontmatter(cursor_fm)}\n{body.strip()}\n\n{notes}{home_note}"
-        if dry_run:
-            logs.append(f"[dry-run] write {dst}")
-        else:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_text(content, encoding="utf-8")
-            logs.append(f"wrote: {dst}")
-
-    return logs
-
-
-def install_codex(
-    repo_root: Path,
-    scope: str,
-    project: Path | None,
-    target_dir: Path | None,
-    method: str,
-    dry_run: bool,
-    uninstall: bool,
-    force: bool,
-    components: frozenset[str] | None = None,
-) -> list[str]:
-    if target_dir is not None:
-        base = target_dir
-    elif scope == "user":
-        base = Path.home() / ".codex"
-    else:
-        if project is None:
-            raise ValueError("--project is required for project scope.")
-        base = project / ".codex"
-
-    logs: list[str] = []
-    skills = _iter_skills(repo_root)
-    agents_md = base / "AGENTS.md"
-
-    if uninstall:
-        for s in skills:
-            res = _remove_path(base / "skills" / s.name, dry_run)
-            if res:
-                logs.append(res)
-        if agents_md.is_file():
-            old = agents_md.read_text(encoding="utf-8")
-            cleaned = remove_managed_block(old, CODEX_START_MARKER, CODEX_END_MARKER)
-            if cleaned != old:
-                if dry_run:
-                    logs.append(f"[dry-run] strip managed block in {agents_md}")
-                elif cleaned.strip():
-                    agents_md.write_text(cleaned, encoding="utf-8")
-                    logs.append(f"updated (removed AIDLC block): {agents_md}")
-                else:
-                    agents_md.unlink()
-                    logs.append(f"removed empty: {agents_md}")
-        return logs or [f"nothing to uninstall in {base}"]
-
-    for s in skills:
-        logs.append(_install_dir_entry(s, base / "skills" / s.name, method, dry_run, force))
-
-    core_rules = (repo_root / "rules" / "AGENTS.md").read_text(encoding="utf-8").strip()
-    _, gates_body = parse_frontmatter(
-        (repo_root / "rules" / "gates.md").read_text(encoding="utf-8")
-    )
-    all_tools = sorted({str(t) for _, fm, _ in _iter_enabled_agents(repo_root) for t in fm.get("tools", [])})
-    codex_notes = render_harness_tool_notes("codex", all_tools).strip()
-    managed_inner = f"{core_rules}\n\n{gates_body.strip()}\n\n{codex_notes}"
-    if not is_self_install(repo_root, project, scope, target_dir):
-        managed_inner = f"{managed_inner}\n\n{render_home_note(repo_root).strip()}"
-    existing = agents_md.read_text(encoding="utf-8") if agents_md.is_file() else ""
-    updated = replace_managed_block(
-        existing, CODEX_START_MARKER, CODEX_END_MARKER, managed_inner
-    )
-    if dry_run:
-        logs.append(f"[dry-run] upsert managed block in {agents_md}")
-    else:
-        agents_md.parent.mkdir(parents=True, exist_ok=True)
-        agents_md.write_text(updated, encoding="utf-8")
-        logs.append(f"updated: {agents_md}")
-
-    return logs
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Install or export AI-DLC Agent Skills across coding agent platforms."
     )
     parser.add_argument(
         "target",
-        choices=["antigravity", "claude-code", "cursor", "codex", "all"],
+        choices=["antigravity", "claude-code", "all"],
     )
     parser.add_argument(
         "--scope",
@@ -689,7 +500,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Install scope. Default: 'project' when --project is given, otherwise 'user'.",
     )
-    parser.add_argument("--project", help="Target project directory (for project scope / cursor).")
+    parser.add_argument("--project", help="Target project directory (for project scope).")
     parser.add_argument(
         "--target-dir",
         help="Explicit destination root override (primarily for isolated installs/tests).",
@@ -731,9 +542,7 @@ def main(argv: list[str] | None = None) -> int:
     target_dir = Path(args.target_dir).resolve() if args.target_dir else None
 
     targets = (
-        ["antigravity", "claude-code", "cursor", "codex"]
-        if args.target == "all"
-        else [args.target]
+        ["antigravity", "claude-code"] if args.target == "all" else [args.target]
     )
     if args.target == "all" and target_dir is not None:
         print("Error: --target-dir cannot be combined with 'all'.", file=sys.stderr)
@@ -756,17 +565,9 @@ def main(argv: list[str] | None = None) -> int:
     dispatch = {
         "antigravity": install_antigravity,
         "claude-code": install_claude_code,
-        "cursor": install_cursor,
-        "codex": install_codex,
     }
 
     for t in targets:
-        if t == "cursor" and project is None and target_dir is None:
-            print(
-                "Error: cursor target requires --project PATH (or --target-dir PATH).",
-                file=sys.stderr,
-            )
-            return 1
         try:
             logs = dispatch[t](
                 repo_root=repo_root,

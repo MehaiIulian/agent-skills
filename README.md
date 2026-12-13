@@ -1,10 +1,10 @@
 # AI-DLC Agent Skills (`agent-skills`)
 
-A **plugin** and **portable Agent Skills (`SKILL.md`) suite** built to ease day-to-day software development with AI coding agents, implementing the **AI-Driven Development Life Cycle (AI-DLC)** — complete with tunable specialist agents, automatic dynamic subagent spawning, peer-to-peer handoffs, Swarm & `run_workflow` orchestration, adaptive human verification gates, and installers for Antigravity, Claude Code, Cursor and Codex.
+A **plugin** and **portable Agent Skills (`SKILL.md`) suite** built to ease day-to-day software development with AI coding agents, implementing the **AI-Driven Development Life Cycle (AI-DLC)** — complete with tunable specialist agents, automatic dynamic subagent spawning, peer-to-peer handoffs, Swarm & `run_workflow` orchestration, adaptive human verification gates, and installers for Antigravity and Claude Code.
 
 - **Install once, use everywhere**: a user-wide install puts the skills, roles and rules in your home directory, so every project on the machine can use them; the `gate_guard` hook is on by default for Antigravity (set `"enabled": false` in `hooks.json` to turn it off) and opt-in for Claude Code (`--with-hooks`); it stays silent in projects with no `.aidlc/` (no state, no volume profile), shows only a one-line "off" notice at session start at volume 0 with no active run, and gives the context-rotation reminder only for an active run or a volume of 1 or more ([Workspace-Wide Install](#workspace-wide-install-every-project-on-this-machine)).
 - **Turn it up or down per project**: a volume from `0` (off) to `4` (max) sets how much process each project gets ([Per-Project Volume](#per-project-volume-statepy-volume)).
-- **Same flow on every harness**: canonical tool names are translated for each harness that does not use them natively, and the same guard hook runs in Antigravity and Claude Code once enabled.
+- **Same flow on both harnesses**: canonical tool names are translated for Claude Code (Antigravity uses them natively), and the same guard hook runs in Antigravity and Claude Code once enabled.
 
 ## About This Repository
 
@@ -12,12 +12,16 @@ This repository packages the **AI-DLC** methodology as a reusable plugin. It con
 
 - `agents/` – 7 specialist agents, one per role in the lifecycle.
 - `skills/` – 16 portable `SKILL.md` runbooks the agents are bound to.
-- `rules/` and `hooks.json` – verification gates and the `gate_guard` hook enforcing them (Antigravity via `hooks.json`, Claude Code via `settings.json`).
+- `rules/` and `hooks.json` – verification gates and the `gate_guard` hook config enforcing them (Antigravity via `hooks.json`, Claude Code via `settings.json`).
 - `config/` – a single JSON config (with schema) that drives agent models, skills and gate strictness.
 - `scripts/` – CLIs to install, tune, validate, and track workflow state, including the per-project volume (`state.py volume`).
 - `CLAUDE.md` and `.claude/` – Claude Code adaptation: working rules for Claude Code in this repo, the 7 roles installed as Claude Code agents (generated), and the `gate_guard` hook wiring.
 - `workflows/pipeline.py` – scripted pipeline for `run_workflow`.
-- `tests/` and `docs/` – unit tests plus architecture and customization guides.
+- `scripts/hooks/gate_guard.py` – the hook script behind `hooks.json` and `.claude/settings.json`.
+- `plugin.json` – Antigravity plugin manifest.
+- `assets/` – plugin assets (`logo.svg`).
+- `tests/` and `docs/` – unit tests plus [architecture](docs/architecture.md) and [customization](docs/customization-guide.md) guides.
+- `LICENSE` – license terms.
 
 ## Hybrid AI-DLC Lifecycle
 
@@ -43,13 +47,13 @@ git clone https://github.com/MehaiIulian/agent-skills.git
 cd agent-skills
 ```
 
-### 1. Install into Your Coding Agent
+### 1. Install
 
 Fastest start: install once for every project on this machine with the [Workspace-Wide Install](#workspace-wide-install-every-project-on-this-machine) commands, then set a [volume](#per-project-volume-statepy-volume) in the projects where you want AI-DLC.
 
 #### Built-in Exporters (`scripts/install.py`)
 
-For supported coding agents, use the cross-tool installer to export skills, rules, and agent definitions:
+Use the installer to export skills, rules, and agent definitions to Antigravity or Claude Code (`antigravity`, `claude-code`, or `all`):
 
 ```bash
 # Claude Code (skills, translated agents, and rules)
@@ -61,11 +65,9 @@ python3 scripts/install.py claude-code --scope project --project /path/to/your/r
 # Hooks are opt-in: a plain --uninstall keeps them; remove them explicitly
 python3 scripts/install.py claude-code --scope project --project /path/to/your/repo --only hooks --uninstall
 
-# Cursor (project skills, .mdc rules, and agent guides)
-python3 scripts/install.py cursor --project /path/to/your/repo
-
-# Codex (skills and managed AGENTS.md block)
-python3 scripts/install.py codex --scope user
+# Antigravity: plugin in ~/.gemini/config/plugins/agent-skills (user) or .agents/plugins/agent-skills (project)
+python3 scripts/install.py antigravity --scope user --method symlink
+python3 scripts/install.py antigravity --scope project --project /path/to/your/repo
 ```
 
 `--scope` defaults to `project` when `--project` is given and to `user` otherwise; pass `--scope user` explicitly to install user-wide.
@@ -86,20 +88,18 @@ User-wide installs add an **AI-DLC Home** section to the rules and roles with th
 
 #### How Tools Are Handled per Harness
 
-Agents and skills use canonical tool names (`read_file`, `invoke_subagent`, `send_message`, ...). Each exporter translates them for its harness (`HARNESS_TOOL_MAPS` in `scripts/install.py`):
+Agents and skills use canonical tool names (`read_file`, `invoke_subagent`, `send_message`, ...). The Claude Code exporter translates them (`HARNESS_TOOL_MAPS` in `scripts/install.py`):
 
 | Harness | Tool allowlist | Model tiers | Appended to each agent |
 | :--- | :--- | :--- | :--- |
 | Antigravity | Native (unchanged) | Native | — |
 | Claude Code | Translated (`invoke_subagent` → `Agent`, `ask_question` → `AskUserQuestion`, `run_command` → `Bash`, ...) | `pro` → `opus`, `flash`/`flash_lite` → `haiku`, `inherit` kept | "Harness Tool Mapping (Claude Code)" table |
-| Cursor | Not set (Cursor has no per-agent allowlist in the export) | Not set | "Harness Tool Mapping (Cursor)" table |
-| Codex | Not set (no agent files) | Not set | One mapping table inside the managed `AGENTS.md` block |
 
 Tools with no equivalent (for example `run_workflow`, or peer-to-peer `send_message` in Claude Code) are listed with how the flow is carried out instead.
 
 #### Manual Setup (Any AI Platform)
 
-Because the skills follow the portable `agentskills.io` (`SKILL.md`) specification and the rules/agents are plain Markdown, you can use this repository with any AI coding platform (e.g., Windsurf, GitHub Copilot, Cline, Roo Code, OpenCode, or custom agents):
+Because the skills follow the portable `agentskills.io` (`SKILL.md`) specification and the rules/agents are plain Markdown, you can use this repository with any AI coding platform (for example Windsurf, GitHub Copilot, Cline, Roo Code, OpenCode, or custom agents):
 
 1. **Skills**: Copy or symlink the directories under `skills/` (each containing a `SKILL.md`) into your platform's skills directory (for example `.agents/skills/` or your tool's configured skills path).
 2. **Rules & Gates**: Include `rules/AGENTS.md` and `rules/gates.md` in your platform's global or project-level instructions file (e.g., `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, or system rules).
@@ -107,37 +107,9 @@ Because the skills follow the portable `agentskills.io` (`SKILL.md`) specificati
 4. **State & Tuning CLIs**: The helper scripts in `scripts/` (`state.py`, `tune.py`, `validate.py`, `evals.py`) only require Python 3 and work independently of the AI platform.
 
 > [!NOTE]
-> **Compatibility Notice:** Antigravity, Claude Code, Cursor and Codex are supported through `scripts/install.py`, and the exporters are covered by unit tests. Each platform evolves on its own, so an install may need minor platform-specific adjustments.
+> **Compatibility Notice:** Antigravity and Claude Code are supported through `scripts/install.py`, and the exporters are covered by unit tests. Each platform evolves on its own, so an install may need minor platform-specific adjustments.
 
-### Working on This Repository with Claude Code
-
-Open the repository in Claude Code and it picks up:
-
-- [CLAUDE.md](CLAUDE.md) – how Claude Code follows the AI-DLC flow here (main session = `orchestrator`, tool mapping, gates, git rules, CI checks).
-- `.claude/agents/` – the 7 roles as Claude Code agent types. Generated from `agents/*.md`; `python3 scripts/tune.py apply` keeps them in sync and `scripts/validate.py` reports drift.
-- [.claude/settings.json](.claude/settings.json) – the `gate_guard` hook (SessionStart + PreToolUse on file edits), using `$CLAUDE_PROJECT_DIR`.
-
-Reinstall them with:
-
-```bash
-python3 scripts/install.py claude-code --scope project --project . --only agents --with-hooks
-```
-
-None of this changes the Antigravity plugin: `.claude/` and `CLAUDE.md` are excluded from the Antigravity copy install.
-
-### 2. Install into Antigravity
-
-Install into your global Antigravity plugins directory (`~/.gemini/config/plugins/agent-skills`) or project scope (`.agents/plugins/agent-skills`):
-
-```bash
-# User-wide plugin install (copy or symlink)
-python3 scripts/install.py antigravity --scope user --method symlink
-
-# Or project-local plugin install
-python3 scripts/install.py antigravity --scope project --project /path/to/your/repo
-```
-
-### 3. Start an AI-DLC Workflow in a Project
+### 2. Start an AI-DLC Workflow in a Project
 
 Initialize state tracking in a target project (or ask `orchestrator` / `/workflow` in chat):
 
@@ -155,7 +127,7 @@ python3 scripts/state.py trace --project /path/to/project --write --strict
 python3 scripts/state.py audit --project /path/to/project --verify
 ```
 
-### 4. Validate & Run Skill Behavioral Evals
+### 3. Validate & Run Skill Behavioral Evals
 
 Every skill under `skills/<name>/` ships with trigger and output behavioral eval cases in `skills/<name>/evals/evals.json`:
 
@@ -167,6 +139,33 @@ python3 scripts/evals.py run --runner-cmd "<your-agent-runner-cmd>" --judge-cmd 
 ```
 
 To execute the scripted pipeline via Antigravity's `run_workflow` tool, pass [workflows/pipeline.py](workflows/pipeline.py) with `{"intent": "...", "depth": "standard"}`.
+
+---
+
+## Working on This Repository with Claude Code
+
+Open the repository in Claude Code and it picks up:
+
+- [CLAUDE.md](CLAUDE.md) – how Claude Code follows the AI-DLC flow here (main session = `orchestrator`, tool mapping, gates, git rules, CI checks).
+- `.claude/agents/` – the 7 roles as Claude Code agent types. Generated from `agents/*.md`; `python3 scripts/tune.py apply` keeps them in sync and `scripts/validate.py` reports drift.
+- [.claude/settings.json](.claude/settings.json) – the `gate_guard` hook (SessionStart + PreToolUse on file edits), using `$CLAUDE_PROJECT_DIR`.
+
+Reinstall them with:
+
+```bash
+python3 scripts/install.py claude-code --scope project --project . --only agents --with-hooks
+```
+
+None of this changes the Antigravity plugin: `.claude/` and `CLAUDE.md` are excluded from the Antigravity copy install.
+
+### Differences on Claude Code
+
+The flow is identical; only the mechanics differ (details in [CLAUDE.md](CLAUDE.md)):
+
+- No `run_workflow` and no `/swarm` board: the main session (`orchestrator`) runs the same phases with `Agent` calls, in parallel only for disjoint units and up to `max_parallel_subagents`.
+- Subagents cannot spawn subagents or message each other: a role that needs a helper returns `READY`/`BLOCKED`, and the orchestrator relays Handoff Envelopes between roles and counts review rounds.
+- Parallel authors run with worktree isolation, each on its own `unit/<id>-<slug>` branch.
+- The `gate_guard` hook is enabled in this repository's `.claude/settings.json`; everywhere else it is opt-in (`--with-hooks`). Context rotation is not hooked, so it is handled by the orchestrator.
 
 ---
 

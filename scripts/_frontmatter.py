@@ -38,8 +38,6 @@ KEBAB_CASE_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 TUNING_START_MARKER = "<!-- AIDLC:TUNING:START -->"
 TUNING_END_MARKER = "<!-- AIDLC:TUNING:END -->"
-CODEX_START_MARKER = "<!-- AIDLC:CODEX:START -->"
-CODEX_END_MARKER = "<!-- AIDLC:CODEX:END -->"
 
 
 class FrontmatterError(ValueError):

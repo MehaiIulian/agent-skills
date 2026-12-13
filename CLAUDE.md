@@ -1,6 +1,6 @@
 # CLAUDE.md — Working on `agent-skills` with Claude Code
 
-This repository is the **AI-DLC (AI-Driven Development Life Cycle)** plugin: 7 specialist agents (`agents/`), 16 portable skills (`skills/`), governance gates (`rules/`, `config/`), and stdlib-only Python CLIs (`scripts/`, `workflows/`). It is built to ease AI-assisted development work and runs on several harnesses (Claude Code, Antigravity, Cursor, Codex). This file says *how Claude Code works inside it*. It does **not** change the flow: the flow is defined by the files below, and they always win over this file.
+This repository is the **AI-DLC (AI-Driven Development Life Cycle)** plugin: 7 specialist agents (`agents/`), 16 portable skills (`skills/`), governance gates (`rules/`, `config/`), and stdlib-only Python CLIs (`scripts/`, `workflows/`). It is built to ease AI-assisted development work and runs on two harnesses (Claude Code and Antigravity). This file says *how Claude Code works inside it*. It does **not** change the flow: the flow is defined by the files below, and they always win over this file.
 
 ## 0. Sources of truth (read before acting, never contradict)
 
@@ -120,4 +120,4 @@ python3 scripts/tune.py apply --check
 python3 -m unittest discover -s tests -v
 ```
 
-Baseline on 2026-12-09: 16 skills / 7 agents, 0 errors; 120 eval cases, 0 errors; config in sync; 375 tests OK. Never claim "passing" without running these after the final change.
+Baseline on 2026-12-10: 16 skills / 7 agents, 0 errors; 120 eval cases, 0 errors; config in sync; 372 tests OK. Never claim "passing" without running these after the final change.

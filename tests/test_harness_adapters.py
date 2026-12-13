@@ -19,7 +19,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import install  # noqa: E402
-from _frontmatter import CODEX_START_MARKER, parse_frontmatter  # noqa: E402
+from _frontmatter import parse_frontmatter  # noqa: E402
 
 
 def run_script(script_rel: str, *args: str, stdin_text: str | None = None, root: Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
@@ -70,27 +70,6 @@ class TestHarnessToolMapping(unittest.TestCase):
                 self.assertIn("## Harness Tool Mapping (Claude Code)", body)
             _, researcher_body = parse_frontmatter((dst / "agents" / "researcher.md").read_text(encoding="utf-8"))
             self.assertIn("| `send_message` | _none_ |", researcher_body)
-
-    def test_cursor_and_codex_exports_carry_their_own_tool_notes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            cursor = Path(tmp) / "cursor"
-            install.install_cursor(
-                repo_root=REPO_ROOT, scope="project", project=None, target_dir=cursor,
-                method="copy", dry_run=False, uninstall=False, force=True,
-            )
-            dev = (cursor / "agents" / "developer.md").read_text(encoding="utf-8")
-            self.assertIn("## Harness Tool Mapping (Cursor)", dev)
-            self.assertNotIn("(Claude Code)", dev)
-
-            codex = Path(tmp) / "codex"
-            install.install_codex(
-                repo_root=REPO_ROOT, scope="user", project=None, target_dir=codex,
-                method="copy", dry_run=False, uninstall=False, force=True,
-            )
-            agents_md = (codex / "AGENTS.md").read_text(encoding="utf-8")
-            self.assertIn(CODEX_START_MARKER, agents_md)
-            self.assertIn("## Harness Tool Mapping (Codex)", agents_md)
-            self.assertIn("`apply_patch`", agents_md)
 
     def test_antigravity_copy_excludes_claude_only_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -147,7 +126,7 @@ class TestClaudeComponentsAndHooks(unittest.TestCase):
             self.assertTrue((base / "agents" / "verifier.md").is_file())
 
     def test_component_flags_rejected_for_other_targets_and_unknown_values(self) -> None:
-        p = run_script("scripts/install.py", "cursor", "--project", "/nonexistent", "--only", "agents", "--dry-run")
+        p = run_script("scripts/install.py", "antigravity", "--target-dir", "/nonexistent", "--only", "agents", "--dry-run")
         self.assertEqual(p.returncode, 1)
         p2 = run_script("scripts/install.py", "claude-code", "--target-dir", "/nonexistent", "--only", "bogus", "--dry-run")
         self.assertEqual(p2.returncode, 1)
@@ -867,21 +846,6 @@ class TestWorkspaceWideInstall(unittest.TestCase):
         for content in install.render_claude_agents(REPO_ROOT).values():
             self.assertNotIn("## AI-DLC Home", content)
         self.assertNotIn("--user-scope", install.claude_hook_command(REPO_ROOT, REPO_ROOT, "project", None))
-
-    def test_cursor_and_codex_exports_carry_home_note(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            cursor = Path(tmp) / "cursor"
-            install.install_cursor(
-                repo_root=REPO_ROOT, scope="project", project=None, target_dir=cursor,
-                method="copy", dry_run=False, uninstall=False, force=True,
-            )
-            self.assertIn("## AI-DLC Home", (cursor / "rules" / "core.mdc").read_text(encoding="utf-8"))
-            codex = Path(tmp) / "codex"
-            install.install_codex(
-                repo_root=REPO_ROOT, scope="user", project=None, target_dir=codex,
-                method="copy", dry_run=False, uninstall=False, force=True,
-            )
-            self.assertIn("## AI-DLC Home", (codex / "AGENTS.md").read_text(encoding="utf-8"))
 
     def test_user_scope_hook_defers_to_project_hook(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
