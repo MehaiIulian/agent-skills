@@ -6,7 +6,7 @@ immutable at every depth (`MappingProxyType` / `frozenset` / `tuple`), and chang
 
 - Registry: `HARNESSES`, `harness_dir`, `load_adapter` (by file path, lazy, no `sys.path` change,
   integrity-checked), `adapters`, `call_adapter`, `InstallRequest`.
-- Overlays: `load_overlay` (fail closed) and `validate_overlay` (errors + warnings as
+- Overlays: `load_overlay` (fail closed, deep-frozen; `thaw` for a mutable copy) and `validate_overlay` (errors + warnings as
   `(file, "<dotted.key>: reason")`), `effective_agent` (design §3.4 precedence, role floor asserted).
 - Policy: capability table (`NATIVE_CLASS`, `CANONICAL_CLASS`), `ROLE_TOOL_FLOOR`, `HOOK_FLOOR`,
   exec-policy bounds (`check_exec_policy`, D10), artifact paths (`check_artifact_path`), loaded-file
@@ -54,12 +54,27 @@ def _freeze(value: Any) -> Any:
     return value
 
 
+def thaw(value: Any) -> Any:
+    """Deep mutable copy of frozen data (e.g. `load_overlay` output) as plain JSON-ready values.
+
+    Mapping -> dict, list/tuple -> list, set/frozenset -> sorted list. The frozen input is untouched.
+    """
+    if isinstance(value, Mapping):
+        return {k: thaw(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [thaw(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted((thaw(v) for v in value), key=repr)
+    return value
+
+
 # ---------------------------------------------------------------------------
 # Registry tables
 # ---------------------------------------------------------------------------
 HARNESSES: tuple[str, ...] = ("antigravity", "claude-code")
 CORE_MODULES: tuple[str, ...] = ("_harness", "_install_lib", "_render", "_frontmatter", "_tuning")
 SUITE_TIMEOUT_SECONDS = 600
+SUITE_DRAIN_SECONDS = 5  # output drain bound after a timeout kill (security L-1)
 TOKEN_PATTERN = r"[A-Za-z0-9._:-]{1,64}"
 AGENT_NAME_PATTERN = r"[a-z][a-z0-9-]{0,63}"
 
@@ -499,9 +514,12 @@ def validate_hook_wiring(harness: str, data: Any, rel_path: str, expected_comman
     - `antigravity`: a whole `hooks.json` document; the command is fixed by the floor.
     - `claude-code` with `expected_command=None`: the overlay `hooks` section (`timeout`, `events`).
     - `claude-code` with a command: a `settings.json` `hooks` object (installed or tracked).
+
+    Plain JSON data and frozen data (`load_overlay` output) are both accepted (checked on a `thaw` copy).
     """
     if harness not in HOOK_FLOOR:
         raise ValueError(f"unknown harness {harness!r}")
+    data = thaw(data)
     issues = _Issues(rel_path)
     floor = HOOK_FLOOR[harness]
     if harness == "antigravity":
@@ -734,9 +752,13 @@ def _validate_agent_runtime(issues: _Issues, warnings: _Issues, runtime: Any, ag
 
 
 def validate_overlay(rel_path: str, data: Any, harness: str, cfg: Mapping[str, Any]) -> OverlayReport:
-    """Validate a harness overlay against the core allow-list and policy tables (deny by default)."""
+    """Validate a harness overlay against the core allow-list and policy tables (deny by default).
+
+    Accepts plain JSON data or the frozen `load_overlay` output (checked on a `thaw` copy).
+    """
     if harness not in HARNESSES:
         raise ValueError(f"unknown harness {harness!r} (allowed: {', '.join(HARNESSES)})")
+    data = thaw(data)
     issues, warnings = _Issues(rel_path), _Issues(rel_path)
     report = OverlayReport()
     agents = _cfg_agents(cfg)
@@ -808,7 +830,8 @@ def load_overlay(repo_root: Path, name: str, defaults: bool = False,
                  cfg: Mapping[str, Any] | None = None) -> Mapping[str, Any]:
     """Parse + validate `harnesses/<name>/overlay(.defaults).json`; OverlayError lists every problem.
 
-    Returns a deep-frozen mapping (lists become tuples) so no adapter can change the validated data.
+    Returns a deep-frozen mapping (lists become tuples) so no adapter can change the validated data;
+    `thaw()` gives a mutable JSON-ready copy, and `validate_overlay` accepts the frozen form as is.
     """
     filename = "overlay.defaults.json" if defaults else "overlay.json"
     rel = f"harnesses/{name}/{filename}"
@@ -1179,6 +1202,9 @@ def load_adapter(repo_root: Path, name: str) -> ModuleType:
             _restore(snap)
         if isinstance(exc, SystemExit):
             raise _exit_error(who, exc, changes) from None
+        if changes and isinstance(exc, Exception):
+            raise AdapterIntegrityError(
+                f"{who}: raised {type(exc).__name__}; changed core state ({', '.join(changes)})") from exc
         raise
     _adapter_cache[key] = module
     _adapter_labels[module_name] = who
@@ -1235,13 +1261,36 @@ def _kill_tree(proc: subprocess.Popen) -> None:
     proc.kill()
 
 
+def _communicate(proc: subprocess.Popen, timeout: int) -> tuple[Any, Any, bool]:
+    """`(stdout, stderr, timed_out)` of a suite; never leaves the suite's process tree running.
+
+    Any interruption (incl. KeyboardInterrupt: the suite has its own session, so Ctrl-C reaches only
+    this process) kills the tree and re-raises. After a timeout kill, output is drained for at most
+    `SUITE_DRAIN_SECONDS`; a descendant that escaped the group and holds the pipe cannot stall us.
+    """
+    try:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+            return stdout, stderr, False
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+        try:
+            stdout, stderr = proc.communicate(timeout=SUITE_DRAIN_SECONDS)
+        except subprocess.TimeoutExpired as exc:
+            stdout, stderr = exc.stdout, exc.stderr  # partial output
+        return stdout, stderr, True
+    except BaseException:
+        _kill_tree(proc)
+        raise
+
+
 def run_harness_suites(root: Path, timeout: int = SUITE_TIMEOUT_SECONDS) -> list[SuiteResult]:
     """Run each `<root>/harnesses/<h>/tests/` with `unittest discover` in a child process.
 
     A harness dir that does not exist, or holds no Python code yet, is skipped (no-op). A harness
     with Python code but no `tests/` dir fails, and unittest exit 5 (no tests ran) fails (L-a).
     Harness code is never imported in this process. On POSIX each suite runs in its own session and
-    a timeout kills the whole process group (no orphaned grandchildren).
+    a timeout or an interrupt (e.g. Ctrl-C) kills the whole process group (no orphaned grandchildren).
     """
     root = Path(root)
     results: list[SuiteResult] = []
@@ -1259,11 +1308,8 @@ def run_harness_suites(root: Path, timeout: int = SUITE_TIMEOUT_SECONDS) -> list
         session = {"start_new_session": True} if os.name == "posix" else {}
         with subprocess.Popen(list(argv), cwd=str(root), shell=False, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **session) as proc:
-            try:
-                stdout, stderr = proc.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                _kill_tree(proc)
-                stdout, stderr = proc.communicate()
+            stdout, stderr, timed_out = _communicate(proc, timeout)
+            if timed_out:
                 output = f"harness suite timed out after {timeout}s\n{_text(stdout)}{_text(stderr)}"
                 results.append(SuiteResult(name, argv, None, output))
                 continue

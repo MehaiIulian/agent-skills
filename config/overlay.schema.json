@@ -41,7 +41,7 @@
         "label": { "$ref": "#/$defs/line", "description": "Claude Code overlay only." },
         "map": {
           "type": "object",
-          "description": "Claude Code overlay only. Keys: exactly the 13 core canonical tools. Natives must belong to the class of the canonical tool (core capability table); coordination tools have no natives; every role-floor tool maps to at least one native.",
+          "description": "Claude Code overlay only. Keys: exactly the 13 core canonical tools. Natives must belong to the class of the canonical tool (core capability table); coordination tools have no natives; every role-floor tool must include its pinned core natives (FLOOR_NATIVES in scripts/_harness.py: read_file -> Read, run_command -> Bash, invoke_subagent -> Agent, ask_question -> AskUserQuestion), which apply whatever this map says.",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,

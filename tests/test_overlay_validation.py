@@ -510,6 +510,30 @@ class LoadOverlay(unittest.TestCase):
         with self.assertRaises(TypeError):
             loaded["agent_runtime"]["agents"]["verifier"]["commandExecutionPolicy"] = "eager"  # type: ignore[index]
 
+    def test_fr_6_frozen_overlay_revalidates_and_thaws(self) -> None:
+        # R2-1: callers (U4/U5/U6/U10) re-validate or serialise the frozen load_overlay output.
+        cfg = core_config()
+        cases = (("antigravity", antigravity_overlay_today()), ("claude-code", claude_overlay_today()))
+        for name, data in cases:
+            with self.subTest(harness=name):
+                hdir = self.tmp / "harnesses" / name
+                hdir.mkdir(parents=True, exist_ok=True)
+                (hdir / "overlay.json").write_text(json.dumps(data), encoding="utf-8")
+                loaded = _harness.load_overlay(self.tmp, name)
+                report = _harness.validate_overlay(f"harnesses/{name}/overlay.json", loaded, name, cfg)
+                self.assertEqual((report.errors, report.warnings), ([], []))
+                thawed = _harness.thaw(loaded)
+                self.assertEqual(json.loads(json.dumps(thawed)), data)
+                thawed["models"]["tier_map"]["pro"] = "x"  # a mutable copy, not a view
+                self.assertNotEqual(loaded["models"]["tier_map"]["pro"], "x")
+                with self.assertRaises(TypeError):
+                    loaded["models"]["tier_map"]["pro"] = "x"  # type: ignore[index]
+
+    def test_fr_6_thaw_plain_data(self) -> None:
+        frozen = _harness._freeze({"a": [1, {"b": ("c",)}], "s": {"y", "x"}})
+        self.assertEqual(_harness.thaw(frozen), {"a": [1, {"b": ["c"]}], "s": ["x", "y"]})
+        self.assertIs(type(_harness.thaw(MappingProxyType({}))), dict)
+
     def test_br_2_invalid_overlay_raises_with_all_lines(self) -> None:
         data = antigravity_overlay_today()
         data["volume"] = 3
@@ -549,6 +573,8 @@ class OverlaySchemaDoc(unittest.TestCase):
         )
         self.assertEqual(set(schema["properties"]["harness"]["enum"]), set(_harness.HARNESSES))
         self.assertEqual(tuple(schema["$defs"]["coreTier"]["enum"]), _harness._VALID_MODELS)  # F-4
+        tool_map = schema["properties"]["tools"]["properties"]["map"]["description"]
+        self.assertIn("FLOOR_NATIVES", tool_map)  # R2-4: the pinned floor natives, not the overlay map
 
 
 if __name__ == "__main__":

@@ -124,6 +124,13 @@ class CapabilityTable(unittest.TestCase):
         # Security 1: a same-class native does not satisfy the floor; the overlay map cannot loosen it.
         self.assertTrue(_harness.check_native_tools("orchestrator", ["Read", "Bash", "Agent", "WebSearch"]))
         self.assertTrue(_harness.check_native_tools("verifier", ["Glob", "Grep", "Bash"]))  # no Read
+        # R2-2: an install-style map ((natives, note) tuples, install.HARNESS_TOOL_MAPS) is read too.
+        self.assertEqual(_harness._mapped_natives((("Read", "Glob"), "note")), ("Read", "Glob"))
+        self.assertEqual(_harness._mapped_natives([["Bash", 3], "note"]), ("Bash",))
+        self.assertEqual(_harness._mapped_natives(()), ())
+        install_style = {"read_file": (("Read", "Glob"), "n"), "run_command": (("Bash",), "n")}
+        self.assertEqual(_harness.check_native_tools("verifier", ["Bash", "Glob", "Read"], install_style), [])
+        self.assertTrue(_harness.check_native_tools("verifier", ["Bash", "Read"], install_style))  # Glob mapped, missing
         loose = {"ask_question": {"native": ["Read"]}, "read_file": {"native": ["Read"]},
                  "run_command": {"native": ["Bash"]}, "invoke_subagent": {"native": ["Agent"]}}
         self.assertTrue(_harness.check_native_tools("orchestrator", ["Read", "Bash", "Agent"], loose))
@@ -203,6 +210,18 @@ class HookFloor(unittest.TestCase):
 
     def test_br_9_tracked_claude_settings_hooks_pass(self) -> None:
         self.assertEqual(_harness.validate_hook_wiring("claude-code", self._claude_hooks(), ".claude/settings.json", SELF_COMMAND), [])
+
+    def test_br_9_frozen_hooks_pass(self) -> None:
+        # R2-1: hook wiring read back from a frozen (load_overlay-style) document is still valid.
+        frozen = _harness._freeze
+        self.assertEqual(_harness.validate_hook_wiring("antigravity", frozen(antigravity_hooks_today()), AG_HOOKS_REL, None), [])
+        self.assertEqual(_harness.validate_hook_wiring("claude-code", frozen(self._claude_hooks()), ".claude/settings.json", SELF_COMMAND), [])
+        overlay_hooks = {"timeout": 10, "events": [{"event": "SessionStart"},
+                                                   {"event": "PreToolUse", "matcher": "Edit|Write|MultiEdit|NotebookEdit"}]}
+        self.assertEqual(_harness.validate_hook_wiring("claude-code", overlay_hooks, "o.json", None), [])
+        self.assertEqual(_harness.validate_hook_wiring("claude-code", frozen(overlay_hooks), "o.json", None), [])
+        bad = frozen({**antigravity_hooks_today(), "other": {}})
+        self.assertIn("other", keys_of(_harness.validate_hook_wiring("antigravity", bad, AG_HOOKS_REL, None)))
 
     def test_br_9_claude_installed_violations(self) -> None:
         cases = {
@@ -474,7 +493,7 @@ class Immutability(unittest.TestCase):
 
     def test_br_13_every_public_uppercase_name_is_listed(self) -> None:
         public = {n for n in vars(_harness) if n.isupper() and not n.startswith("_")}
-        self.assertEqual(public - set(self.TABLES) - {"TOKEN_PATTERN", "AGENT_NAME_PATTERN", "SUITE_TIMEOUT_SECONDS"}, set())
+        self.assertEqual(public - set(self.TABLES) - {"TOKEN_PATTERN", "AGENT_NAME_PATTERN", "SUITE_TIMEOUT_SECONDS", "SUITE_DRAIN_SECONDS"}, set())
 
 
 if __name__ == "__main__":

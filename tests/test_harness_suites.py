@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -92,7 +93,7 @@ def _kill_quietly(pid: int) -> None:
 
 
 class RunnerSelfTests(unittest.TestCase):
-    """Covers: FR-20, BR-13 (d), advisory L-a."""
+    """Covers: FR-20, BR-13 (d), advisory L-a, security M-1/L-1."""
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp())
@@ -187,6 +188,68 @@ class RunnerSelfTests(unittest.TestCase):
         self.addCleanup(_kill_quietly, pid)
         # The grandchild holds no pipe, so only a process-group kill ends it before its 60 s sleep.
         self.assertTrue(_wait_dead(pid), f"grandchild {pid} survived the suite timeout")
+
+
+    @unittest.skipUnless(os.name == "posix", "process groups are POSIX-only")
+    def test_l_1_descendant_holding_the_pipe_cannot_stall_the_runner(self) -> None:
+        # Security L-1: a descendant in its own session keeps stdout open after the group kill.
+        pidfile = self.root / "holder.pid"
+        body = (
+            "import pathlib, subprocess, sys, time, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_s(self):\n"
+            "        h = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)\n"
+            f"        pathlib.Path({str(pidfile)!r}).write_text(str(h.pid))\n"
+            "        print('PARTIAL-MARK', flush=True)\n"
+            "        time.sleep(30)\n"
+        )
+        self.harness("antigravity", {"test_hold.py": body})
+        started = time.monotonic()
+        res = _harness.run_harness_suites(self.root, timeout=2)[0]
+        elapsed = time.monotonic() - started
+        if pidfile.exists():
+            self.addCleanup(_kill_quietly, int(pidfile.read_text(encoding="utf-8")))
+        self.assertLess(elapsed, 2 + 10)
+        self.assertFalse(res.ok)
+        self.assertIn("timed out", res.output)
+        self.assertIn("PARTIAL-MARK", res.output)  # partial output kept
+
+    @unittest.skipUnless(os.name == "posix", "process groups and SIGINT delivery are POSIX-only")
+    def test_m_1_interrupting_the_runner_kills_the_suite_tree(self) -> None:
+        # Security M-1: Ctrl-C reaches only the runner (the suite has its own session); the runner
+        # must kill the suite's process group before re-raising, or the suite runs on unbounded.
+        pidfile = self.root / "suite.pid"
+        body = (
+            "import os, pathlib, subprocess, sys, time, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_s(self):\n"
+            "        gc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+            "                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            f"        pathlib.Path({str(pidfile) + '.tmp'!r}).write_text(f'{{os.getpid()}} {{gc.pid}}')\n"
+            f"        os.replace({str(pidfile) + '.tmp'!r}, {str(pidfile)!r})\n"
+            "        time.sleep(60)\n"
+        )
+        self.harness("antigravity", {"test_slow.py": body})
+        script = (
+            "import signal, sys\n"
+            "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+            f"sys.path.insert(0, {str(SCRIPTS_DIR)!r})\n"
+            "import _harness\n"
+            f"_harness.run_harness_suites({str(self.root)!r}, timeout=120)\n"
+        )
+        runner = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(_kill_quietly, runner.pid)
+        deadline = time.monotonic() + 20
+        while not pidfile.exists() and time.monotonic() < deadline and runner.poll() is None:
+            time.sleep(0.05)
+        self.assertTrue(pidfile.exists(), "fixture suite never started")
+        pids = [int(p) for p in pidfile.read_text(encoding="utf-8").split()]
+        for pid in pids:
+            self.addCleanup(_kill_quietly, pid)
+        runner.send_signal(signal.SIGINT)
+        self.assertNotEqual(runner.wait(timeout=10), 0)
+        for pid in pids:
+            self.assertTrue(_wait_dead(pid, 5.0), f"suite process {pid} survived the interrupted runner")
 
 
 if __name__ == "__main__":

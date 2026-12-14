@@ -175,8 +175,26 @@ class Integrity(_TempRepo):
                 with self.assertRaises(_harness.AdapterIntegrityError) as ctx:
                     _harness.load_adapter(self.repo, "antigravity")
                 self.assertIn("harnesses/antigravity/adapter.py: raised SystemExit(0)", str(ctx.exception))
+                if "sys.path" in body:  # R2-3: the changed core state is named
+                    self.assertIn("changed core state (sys.path", str(ctx.exception))
+                else:
+                    self.assertNotIn("changed core state", str(ctx.exception))
                 self.assertEqual(sys.path, before)
                 self.assertNotIn("_aidlc_adapter_antigravity", sys.modules)
+
+    def test_br_13_error_after_core_change_at_load_names_the_change(self) -> None:
+        # R2-5: a non-exit error must not hide that the adapter changed core state before raising.
+        before = list(sys.path)
+        self.write_adapter("antigravity", GOOD_ADAPTER.format(name="antigravity")
+                           + "import sys\nsys.path.insert(0, 'x')\nraise RuntimeError('boom')\n")
+        with self.assertRaises(_harness.AdapterIntegrityError) as ctx:
+            _harness.load_adapter(self.repo, "antigravity")
+        self.assertIn("harnesses/antigravity/adapter.py: raised RuntimeError", str(ctx.exception))
+        self.assertIn("changed core state (sys.path", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, RuntimeError)
+        self.assertEqual(str(ctx.exception.__cause__), "boom")
+        self.assertEqual(sys.path, before)
+        self.assertNotIn("_aidlc_adapter_antigravity", sys.modules)
 
     def test_br_13_system_exit_in_call_is_an_integrity_error(self) -> None:
         self.write_adapter("antigravity", GOOD_ADAPTER.format(name="antigravity")
