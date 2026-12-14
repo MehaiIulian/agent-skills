@@ -56,7 +56,7 @@ def baseline_scripts(case: unittest.TestCase, dest: Path, names: tuple[str, ...]
         case.skipTest("git not available")
     probe = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"{PRE_TUNING_BASELINE}^{{commit}}"],
-        capture_output=True, check=False,
+        capture_output=True, check=False, env=H.git_env(),
     )
     if probe.returncode != 0:
         case.skipTest(f"baseline commit {PRE_TUNING_BASELINE} not available (shallow clone?)")
@@ -64,7 +64,7 @@ def baseline_scripts(case: unittest.TestCase, dest: Path, names: tuple[str, ...]
     for name in names:
         shown = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "show", f"{PRE_TUNING_BASELINE}:scripts/{name}"],
-            text=True, capture_output=True, check=False,
+            text=True, capture_output=True, check=False, env=H.git_env(),
         )
         if shown.returncode != 0:
             case.skipTest(f"scripts/{name} not readable at {PRE_TUNING_BASELINE}")
@@ -87,7 +87,7 @@ def install_project(project: Path, **kw):
 
 
 def run_install(*args: str, home: Path, script: Path | None = None) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "HOME": str(home)}
+    env = {**H.git_env(), "HOME": str(home)}
     return subprocess.run(
         [sys.executable, str(script or SCRIPTS_DIR / "install.py"), *args],
         cwd=str(REPO_ROOT), env=env, text=True, capture_output=True, check=False,
@@ -592,7 +592,7 @@ class TestSelfInstall(_TmpCase):
 
         for cmd in (["scripts/validate.py"], ["scripts/tune.py", "apply", "--check"]):
             p = subprocess.run([sys.executable, *cmd], cwd=str(copy), text=True, capture_output=True,
-                               env={**os.environ, "HOME": str(self.home)}, check=False)
+                               env={**H.git_env(), "HOME": str(self.home)}, check=False)
             self.assertEqual(p.returncode, 0, msg=(cmd, p.stdout[-2000:], p.stderr[-2000:]))
 
     def test_br_2_self_install_rejects_skills_option(self) -> None:

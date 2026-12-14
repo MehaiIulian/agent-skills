@@ -106,6 +106,7 @@ def run_git(cwd: Path, *git_args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *git_args],
         cwd=str(cwd),
+        env=H.git_env(),
         text=True,
         capture_output=True,
         check=False,
@@ -353,6 +354,32 @@ class TestOrchestratorBody(OrchestratorTestBase):
                 self.assertIn(peer, self.cfg["agents"])
                 self.assertTrue(self.cfg["agents"][peer]["enabled"])
                 self.assertTrue((REPO_ROOT / "agents" / f"{peer}.md").is_file())
+
+
+class GitEnvHygieneTests(unittest.TestCase):
+    """U1 security r2 #4: test git helpers never inherit GIT_* (e.g. a hook's GIT_INDEX_FILE)."""
+
+    def test_git_env_strips_inherited_git_vars_but_keeps_exec_path(self) -> None:
+        from unittest import mock
+        fake = {"GIT_INDEX_FILE": "/nonexistent/index", "GIT_DIR": "/nonexistent/.git",
+                "GIT_EXEC_PATH": "/usr/lib/git-core", "HOME": "/tmp/h"}
+        with mock.patch.dict("os.environ", fake):
+            env = H.git_env()
+        self.assertFalse({"GIT_INDEX_FILE", "GIT_DIR"} & set(env))
+        self.assertEqual(env["GIT_EXEC_PATH"], "/usr/lib/git-core")
+        self.assertEqual(env["HOME"], "/tmp/h")
+
+    def test_run_git_ignores_an_inherited_git_dir(self) -> None:
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            with mock.patch.dict("os.environ", {"GIT_DIR": str(repo / "elsewhere" / ".git"),
+                                                "GIT_INDEX_FILE": str(repo / "bogus-index")}):
+                self.assertEqual(run_git(repo, "init", "-q").returncode, 0)
+                top = run_git(repo, "rev-parse", "--show-toplevel")
+            self.assertEqual(top.returncode, 0, top.stderr)
+            self.assertEqual(Path(top.stdout.strip()), repo)
+            self.assertFalse((repo / "elsewhere").exists())
 
 
 class TestOrchestratorTuningAndCLI(OrchestratorTestBase):

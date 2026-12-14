@@ -398,7 +398,7 @@ class TestNormalInstallUnchanged(_Case):
             self.skipTest("git not available")
         probe = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"{PRE_GUARD_BASELINE}^{{commit}}"],
-            capture_output=True, check=False,
+            capture_output=True, check=False, env=H.git_env(),
         )
         if probe.returncode != 0:
             self.skipTest(f"baseline commit {PRE_GUARD_BASELINE} not available (shallow clone?)")
@@ -407,7 +407,7 @@ class TestNormalInstallUnchanged(_Case):
         for name in OLD_SCRIPTS:
             shown = subprocess.run(
                 ["git", "-C", str(REPO_ROOT), "show", f"{PRE_GUARD_BASELINE}:scripts/{name}"],
-                text=True, capture_output=True, check=False,
+                text=True, capture_output=True, check=False, env=H.git_env(),
             )
             if shown.returncode != 0:
                 self.skipTest(f"scripts/{name} not readable at {PRE_GUARD_BASELINE}")
@@ -418,7 +418,7 @@ class TestNormalInstallUnchanged(_Case):
              repo_root: Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(script), *args, "--repo-root", str(repo_root)],
-            cwd=str(repo_root), env={**os.environ, "HOME": str(home)},
+            cwd=str(repo_root), env={**H.git_env(), "HOME": str(home)},
             text=True, capture_output=True, check=False,
         )
 

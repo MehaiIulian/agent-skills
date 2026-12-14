@@ -11,6 +11,7 @@ assertions keep proving the shipped behaviour.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -27,6 +28,15 @@ import install  # noqa: E402
 
 CLAUDE = "claude-code"
 ANTIGRAVITY = "antigravity"
+
+
+def git_env() -> dict[str, str]:
+    """`os.environ` without inherited `GIT_*` (index, repo, object dirs) except `GIT_EXEC_PATH`.
+
+    Same rule as `scripts/check_install_parity.py` `_git_env`: a test git call run from a git
+    hook (e.g. with `GIT_INDEX_FILE` set) must not act on the outer repository.
+    """
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k == "GIT_EXEC_PATH"}
 
 
 def _cfg(repo_root: Path) -> dict[str, Any]:

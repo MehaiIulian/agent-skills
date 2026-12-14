@@ -53,7 +53,7 @@ def baseline_scripts(case: unittest.TestCase, dest: Path, names: tuple[str, ...]
         case.skipTest("git not available")
     probe = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"{PRE_TUNING_BASELINE}^{{commit}}"],
-        capture_output=True, check=False,
+        capture_output=True, check=False, env=H.git_env(),
     )
     if probe.returncode != 0:
         case.skipTest(f"baseline commit {PRE_TUNING_BASELINE} not available (shallow clone?)")
@@ -61,7 +61,7 @@ def baseline_scripts(case: unittest.TestCase, dest: Path, names: tuple[str, ...]
     for name in names:
         shown = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "show", f"{PRE_TUNING_BASELINE}:scripts/{name}"],
-            text=True, capture_output=True, check=False,
+            text=True, capture_output=True, check=False, env=H.git_env(),
         )
         if shown.returncode != 0:
             case.skipTest(f"scripts/{name} not readable at {PRE_TUNING_BASELINE}")
@@ -104,7 +104,7 @@ class _CliCase(unittest.TestCase):
             self._tmp.cleanup()
 
     def tune(self, *args: str, script: Path | None = None) -> subprocess.CompletedProcess[str]:
-        env = {**os.environ, "HOME": str(self.home)}
+        env = {**H.git_env(), "HOME": str(self.home)}
         return subprocess.run(
             [sys.executable, str(script or SCRIPTS_DIR / "tune.py"), *args],
             cwd=str(self.tmp), env=env, text=True, capture_output=True, check=False,
@@ -827,7 +827,7 @@ class TestReadOnlySpawnLockGlobal(_CliCase):
         cfg["agents"]["security"]["tools"].append("invoke_subagent")
         cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
         p = subprocess.run([sys.executable, str(copy / "scripts" / "validate.py")], cwd=str(self.tmp),
-                           env={**os.environ, "HOME": str(self.home)}, text=True, capture_output=True,
+                           env={**H.git_env(), "HOME": str(self.home)}, text=True, capture_output=True,
                            check=False)
         self.assertEqual(p.returncode, 1, msg=p.stdout)
         self.assertIn("agents.security: read-only role cannot have invoke_subagent", p.stdout + p.stderr)
