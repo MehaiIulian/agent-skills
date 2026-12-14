@@ -797,6 +797,39 @@ class TestGlobalOnlyAndUnchanged(_CliCase):
                              (p_old.returncode, p_old.stdout, p_old.stderr), msg=args)
 
 
+class TestReadOnlySpawnLockGlobal(_CliCase):
+    """D16: read-only roles never get spawn-class tools in the global config either."""
+
+    def _copy(self) -> Path:
+        copy = self.tmp / "aidlc-home"
+        shutil.copytree(REPO_ROOT, copy, ignore=shutil.ignore_patterns(
+            ".git", ".aidlc", "worktrees", "__pycache__", "*.pyc"))
+        return copy
+
+    def test_d16_global_tune_agent_rejects_spawn_tool_for_read_only_role(self) -> None:
+        copy = self._copy()
+        before = global_snapshot(copy)
+        for agent in ("researcher", "verifier", "security"):
+            with self.subTest(agent=agent):
+                p = self.tune("tune-agent", agent, "--add-tool", "invoke_subagent",
+                              script=copy / "scripts" / "tune.py")
+                self.assertEqual(p.returncode, 1, msg=(p.stdout, p.stderr))
+                self.assertIn(f"agents.{agent}: read-only role cannot have invoke_subagent", p.stderr)
+                self.assertEqual(global_snapshot(copy), before)
+
+    def test_d16_validate_reports_spawn_tool_in_global_config(self) -> None:
+        copy = self._copy()
+        cfg_path = copy / "config" / "config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg["agents"]["security"]["tools"].append("invoke_subagent")
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        p = subprocess.run([sys.executable, str(copy / "scripts" / "validate.py")], cwd=str(self.tmp),
+                           env={**os.environ, "HOME": str(self.home)}, text=True, capture_output=True,
+                           check=False)
+        self.assertEqual(p.returncode, 1, msg=p.stdout)
+        self.assertIn("agents.security: read-only role cannot have invoke_subagent", p.stdout + p.stderr)
+
+
 class TestSelfInstallProject(_CliCase):
     def test_br_2_tuning_the_aidlc_home_prints_note_and_keeps_globals(self) -> None:
         # Covers: BR-2 (design Addendum: project tuning is not applied to the AI-DLC home)

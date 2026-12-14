@@ -31,6 +31,7 @@ from _frontmatter import (
 from evals import validate_all_evals
 from tune import apply_config
 from _volume import validate_levels as validate_volume_levels
+import _tuning
 
 PLUGIN_ALLOWED_FIELDS = {
     "$schema",
@@ -193,6 +194,8 @@ def validate_agents_and_config(
             return
 
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    for problem in _tuning.read_only_violations(cfg):  # BR-4 / D16 on the global config
+        report.error("config/config.json", problem)
     gov = cfg.get("governance", {})
     if gov.get("mode") not in ("strict", "balanced", "autonomous"):
         report.error("config/config.json", f"Invalid governance.mode: {gov.get('mode')!r}")

@@ -604,6 +604,10 @@ def cmd_tune_agent(repo_root: Path, args: argparse.Namespace) -> int:
     if error:
         print(error, file=sys.stderr)
         return 1
+    locked = _tuning.read_only_violations({"agents": {args.name: agents[args.name]}})
+    if locked:
+        print(f"Error: {locked[0]}", file=sys.stderr)
+        return 1
 
     save_json(cfg_path, cfg)
     _, changed = apply_config(repo_root)

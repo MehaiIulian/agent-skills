@@ -17,7 +17,7 @@ Sections (all optional):
 
 Volume (`profile.json`) keeps owning mode, default depth and security-audit scope. Tuning
 cannot weaken verification: orchestrator/verifier stay enabled, read-only roles cannot
-gain write tools, and the locked orchestration keys cannot be overridden.
+gain write- or spawn-class tools (D16), and the locked orchestration keys cannot be overridden.
 """
 
 from __future__ import annotations
@@ -56,6 +56,9 @@ LOCKED_ORCHESTRATION_KEYS = (
 ALWAYS_ENABLED_AGENTS = ("orchestrator", "verifier")
 READ_ONLY_AGENTS = ("researcher", "verifier", "security")
 WRITE_TOOLS = ("edit_file", "write_file")
+# D16: read-only roles never get spawn-class canonical tools either (BR-6), globally or per project.
+SPAWN_TOOLS = ("define_subagent", "invoke_subagent", "run_workflow")
+READ_ONLY_LOCKED_TOOLS = WRITE_TOOLS + SPAWN_TOOLS
 
 # Same choices/ranges as `tune.py set-orchestration`.
 _INT_RANGES: dict[str, tuple[int, int]] = {
@@ -243,6 +246,27 @@ def _effective_agent(name: str, cfg: dict[str, Any], agents: dict[str, Any]) -> 
     return spec
 
 
+def _read_only_error(name: str, tools: list[Any]) -> str | None:
+    """BR-4/D16: the error for a read-only role holding write- or spawn-class tools, else None."""
+    if name not in READ_ONLY_AGENTS:
+        return None
+    gained = [t for t in READ_ONLY_LOCKED_TOOLS if t in tools]
+    if not gained:
+        return None
+    return f"agents.{name}: read-only role cannot have {', '.join(gained)} (locked, global-only)."
+
+
+def read_only_violations(cfg: dict[str, Any]) -> list[str]:
+    """BR-4/D16 on the global config alone: read-only roles with write- or spawn-class tools."""
+    errors: list[str] = []
+    for name, spec in (cfg.get("agents") or {}).items():
+        tools = spec.get("tools") if isinstance(spec, dict) and _is_str_list(spec.get("tools")) else []
+        error = _read_only_error(name, tools)
+        if error:
+            errors.append(error)
+    return errors
+
+
 def _validate_effective_agents(data: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
     """BR-4 read-only tools and BR-5 allow-list coverage, checked on effective agent specs."""
     agents = data.get("agents") if isinstance(data.get("agents"), dict) else {}
@@ -252,12 +276,9 @@ def _validate_effective_agents(data: dict[str, Any], cfg: dict[str, Any]) -> lis
     for name in cfg.get("agents") or {}:
         spec = _effective_agent(name, cfg, agents)
         tools = spec.get("tools") if _is_str_list(spec.get("tools")) else []
-        if name in READ_ONLY_AGENTS:
-            gained = [t for t in WRITE_TOOLS if t in tools]
-            if gained:
-                errors.append(
-                    f"agents.{name}: read-only role cannot have {', '.join(gained)} (locked, global-only)."
-                )
+        error = _read_only_error(name, tools)
+        if error:
+            errors.append(error)
         if allow_set is None or spec.get("enabled", True) is False:
             continue
         skills = spec.get("skills") if _is_str_list(spec.get("skills")) else []
@@ -318,7 +339,7 @@ def _apply_agent_locks(name: str, target: dict[str, Any], override: dict[str, An
         _restore_global_field(target, global_spec, "enabled")
     if name in READ_ONLY_AGENTS and "tools" in override:
         if _is_str_list(override["tools"]):
-            target["tools"] = [t for t in target["tools"] if t not in WRITE_TOOLS]
+            target["tools"] = [t for t in target["tools"] if t not in READ_ONLY_LOCKED_TOOLS]
         else:
             _restore_global_field(target, global_spec, "tools")
 
@@ -331,7 +352,7 @@ def effective_config(cfg: dict[str, Any], tuning: dict[str, Any] | None) -> dict
 
     BR-4 locks are enforced here too, on what the tuning supplies (an untuned or empty
     tuning still returns `cfg` unchanged): `enabled: false` is ignored for orchestrator and
-    verifier, and `edit_file`/`write_file` are dropped from tool lists the tuning sets for
+    verifier, and write- and spawn-class tools (`READ_ONLY_LOCKED_TOOLS`) are dropped from tool lists the tuning sets for
     researcher, verifier and security. `validate_tuning` still reports these as errors.
     """
     out = copy.deepcopy(cfg)
