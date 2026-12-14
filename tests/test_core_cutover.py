@@ -7,6 +7,7 @@ repository, ~/.claude and ~/.gemini are never written.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import shutil
@@ -53,6 +54,7 @@ class _RepoCopyCase(unittest.TestCase):
     def run_cli(self, script: str, *args: str) -> subprocess.CompletedProcess[str]:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PYTHON"))}
         env["HOME"] = str(self.home)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"  # tree-hash checks: no __pycache__ in the repo copy
         return subprocess.run([sys.executable, str(self.repo / "scripts" / script), *args],
                               capture_output=True, text=True, env=env, check=False)
 
@@ -430,6 +432,271 @@ class UntrackedAgentsOverlayErrorTests(unittest.TestCase):
             (project / ".claude/agents/developer.md").write_text("x\n", encoding="utf-8")
             with mock.patch.object(tune, "_claude_adapter", side_effect=_harness.OverlayError("bad")):
                 self.assertFalse(tune._has_untracked_aidlc_agents(ROOT, project))
+
+
+def _tree_hash(path: Path) -> str:
+    """sha256 over every entry below `path`: kind, file bytes and symlink targets (never followed)."""
+    digest = hashlib.sha256()
+    for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
+        dirnames.sort()
+        for name in sorted(dirnames + filenames):
+            full = Path(dirpath, name)
+            rel = full.relative_to(path).as_posix()
+            if full.is_symlink():
+                digest.update(f"L {rel} -> {os.readlink(full)}\n".encode())
+            elif full.is_dir():
+                digest.update(f"D {rel}\n".encode())
+            else:
+                digest.update(f"F {rel} ".encode() + hashlib.sha256(full.read_bytes()).digest() + b"\n")
+    return digest.hexdigest()
+
+
+def _git(*args: str, cwd: Path | None = None) -> None:
+    env = {**H.git_env(), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+    subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True)
+
+
+class GitDirDestinationCliTests(unittest.TestCase):
+    """D12 HIGH-1 (binding, U6): through the CLI, from a linked worktree, a destination that is the
+    git common dir, one of its ancestors, or a directory containing `.git` exits 1 for every
+    Antigravity mode (copy, symlink, uninstall, dry-run) and changes nothing (tree hash).
+
+    Layout: `<tmp>/repo` is the main worktree whose separate git dir is
+    `<tmp>/agent-skills/agent-skills` (so the plugin name `agent-skills` can equal the git common
+    dir); the CLI runs from `<tmp>/wt` (`git worktree add`); `<tmp>/foreign/agent-skills` is a
+    foreign clone.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.tmp = Path(cls._tmp.name).resolve()
+        repo = cls.tmp / "repo"
+        shutil.copytree(ROOT, repo, symlinks=True,
+                        ignore=shutil.ignore_patterns(".git", "__pycache__", ".aidlc", "*.pyc", "worktrees"))
+        (cls.tmp / "agent-skills").mkdir()
+        cls.common = cls.tmp / "agent-skills" / "agent-skills"
+        _git("init", "-q", f"--separate-git-dir={cls.common}", str(repo))
+        _git("add", "-A", cwd=repo)
+        _git("commit", "-q", "-m", "fixture", cwd=repo)
+        cls.wt = cls.tmp / "wt"
+        _git("worktree", "add", "-q", str(cls.wt), cwd=repo)
+        foreign = cls.tmp / "foreign" / "agent-skills"
+        foreign.mkdir(parents=True)
+        _git("init", "-q", str(foreign))
+        (foreign / "plugin.json").write_text("{}\n", encoding="utf-8")
+        (cls.tmp / "home").mkdir()
+        (cls.tmp / "project").mkdir()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def run_install(self, *args: str) -> subprocess.CompletedProcess[str]:
+        env = {k: v for k, v in H.git_env().items() if not k.startswith("PYTHON")}
+        env["HOME"] = str(self.tmp / "home")
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        return subprocess.run([sys.executable, str(self.wt / "scripts/install.py"), *args],
+                              capture_output=True, text=True, env=env, check=False, cwd=self.tmp)
+
+    def assert_refused(self, *args: str, reason: str) -> None:
+        before = _tree_hash(self.tmp)
+        proc = self.run_install(*args)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn(reason, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(_tree_hash(self.tmp), before, args)
+
+    def test_antigravity_destinations_at_the_git_dir_are_refused_in_every_mode(self) -> None:
+        cases = (
+            ("git common dir", self.tmp / "agent-skills", "lies inside the git directory"),
+            ("ancestor of the git common dir", self.tmp, "is the git directory"),
+            ("dir containing .git", self.tmp / "foreign", "contains a .git entry"),
+        )
+        modes = (("--method=copy",), ("--method=symlink",), ("--uninstall",), ("--dry-run",),
+                 ("--method=symlink", "--dry-run"), ("--uninstall", "--dry-run"))
+        for label, target, reason in cases:
+            for mode in modes:
+                with self.subTest(destination=label, mode=mode):
+                    self.assert_refused("antigravity", f"--target-dir={target}", *mode, reason=reason)
+
+    def test_antigravity_user_scope_plugins_dir_at_the_git_dir_is_refused(self) -> None:
+        plugins = self.tmp / "home/.gemini/config/plugins"
+        plugins.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(self.common.parent, plugins)
+        self.addCleanup(plugins.unlink)
+        for mode in (("--method=copy",), ("--method=symlink",), ("--uninstall",)):
+            with self.subTest(mode=mode):
+                self.assert_refused("antigravity", "--scope=user", *mode, reason="lies inside the git directory")
+
+    def test_claude_code_project_dot_claude_symlinked_to_the_git_dir_is_refused(self) -> None:
+        link = self.tmp / "project/.claude"
+        os.symlink(self.common, link)
+        self.addCleanup(link.unlink)
+        for mode in ((), ("--dry-run",), ("--uninstall",), ("--with-hooks",)):
+            with self.subTest(mode=mode):
+                self.assert_refused("claude-code", f"--project={self.tmp / 'project'}", *mode,
+                                    reason="is a symlink or resolves outside")
+
+
+class LegacyAndSelfInstallCliTests(_RepoCopyCase):
+    """MEDIUM-1 (advisory, U6): legacy whole-repo symlink re-install, a plugins dir symlinked into
+    `skills/`, and the self-install; `skills/` never gains an entry."""
+
+    def plugins(self) -> Path:
+        return self.project / ".agents" / "plugins"
+
+    def test_reinstall_over_a_legacy_whole_repo_symlink_replaces_it(self) -> None:
+        self.plugins().mkdir(parents=True)
+        dst = self.plugins() / "agent-skills"
+        os.symlink(self.repo, dst)
+        before = _tree_hash(self.repo)
+        proc = self.ag_install()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse(dst.is_symlink())
+        self.assertTrue(dst.is_dir())
+        self.assertTrue((dst / "plugin.json").is_file())
+        self.assertEqual(_tree_hash(self.repo), before)
+
+    def test_plugins_dir_symlinked_into_skills_is_refused_and_creates_nothing(self) -> None:
+        (self.project / ".agents").mkdir()
+        os.symlink(self.repo / "skills", self.plugins())
+        before = _tree_hash(self.repo)
+        for mode in ((), ("--method=symlink",), ("--uninstall",), ("--dry-run",)):
+            with self.subTest(mode=mode):
+                proc = self.ag_install(*mode)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertFalse(os.path.lexists(self.repo / "skills" / "agent-skills"))
+                self.assertEqual(_tree_hash(self.repo), before)
+
+    def test_self_install_into_the_repo_is_allowed_and_leaves_skills_unchanged(self) -> None:
+        skills_before = _tree_hash(self.repo / "skills")
+        args = ("install.py", "antigravity", "--scope", "project", "--project", str(self.repo))
+        for mode in ((), (), ("--method=symlink",), ("--uninstall",)):
+            with self.subTest(mode=mode):
+                proc = self.run_cli(*args, *mode)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                dst = self.repo / ".agents/plugins/agent-skills"
+                if "--uninstall" in mode:
+                    self.assertFalse(os.path.lexists(dst))
+                else:
+                    self.assertTrue((dst / "plugin.json").exists())
+                self.assertEqual(_tree_hash(self.repo / "skills"), skills_before)
+
+
+class RootManifestGuardCliTests(_RepoCopyCase):
+    """FR-17: each forbidden root manifest makes `validate.py` exit 1 naming it."""
+
+    def test_each_forbidden_root_manifest_is_an_error(self) -> None:
+        for name in ("plugin.json", "hooks.json", ".antigravity-plugin", "mcp_config.json", "mcp.json"):
+            with self.subTest(name=name):
+                path = self.repo / name
+                if name.startswith("."):
+                    path.mkdir()
+                else:
+                    path.write_text("{}\n", encoding="utf-8")
+                try:
+                    proc = self.run_cli("validate.py", "--repo-root", str(self.repo))
+                finally:
+                    shutil.rmtree(path) if path.is_dir() else path.unlink()
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                errors = [line for line in proc.stdout.splitlines() if "ERROR" in line and name in line]
+                self.assertEqual(len(errors), 1, proc.stdout)
+
+
+class InstallAllCliTests(_RepoCopyCase):
+    """FR-18: `install all` prints exactly the single-target runs, in registry order."""
+
+    def install(self, target: str, *args: str) -> subprocess.CompletedProcess[str]:
+        return self.run_cli("install.py", target, *args)
+
+    def test_all_stdout_equals_the_single_target_runs(self) -> None:
+        import _harness
+
+        for opts in (("--dry-run",), ("--dry-run", "--uninstall"), ("--method=symlink", "--dry-run")):
+            with self.subTest(opts=opts):
+                common = (f"--project={self.project}", *opts)
+                every = self.install("all", *common)
+                self.assertEqual(every.returncode, 0, every.stdout + every.stderr)
+                singles = [self.install(t, *common) for t in _harness.HARNESSES]
+                for proc in singles:
+                    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(every.stdout, "".join(p.stdout for p in singles))
+
+    def test_all_real_install_matches_single_runs_on_a_twin_project(self) -> None:
+        import _harness
+
+        twin = self.project.parent / "twin"
+        twin.mkdir()
+        every = self.install("all", f"--project={self.project}")
+        self.assertEqual(every.returncode, 0, every.stdout + every.stderr)
+        singles = "".join(self.install(t, f"--project={twin}").stdout for t in _harness.HARNESSES)
+        self.assertEqual(every.stdout.replace(str(self.project), str(twin)), singles)
+        self.assertEqual(_tree(self.project).keys(), _tree(twin).keys())
+
+    def test_dash_project_value_is_a_value_not_a_flag(self) -> None:
+        cwd = self.project.parent
+        (cwd / "-x").mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PYTHON"))}
+        env["HOME"] = str(self.home)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        for target in ("claude-code", "antigravity", "all"):
+            with self.subTest(target=target):
+                proc = subprocess.run([sys.executable, str(self.repo / "scripts/install.py"), target,
+                                       "--project=-x", "--dry-run"], capture_output=True, text=True,
+                                      env=env, cwd=cwd, check=False)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertIn(str(cwd / "-x"), proc.stdout)
+                self.assertNotIn("unrecognized", proc.stderr)
+
+
+_AG_ADAPTER = Path("harnesses/antigravity/adapter.py")
+_CC_ADAPTER = Path("harnesses/claude-code/adapter.py")
+
+
+class AdapterPatchCliTests(_RepoCopyCase):
+    """Artifact kinds (FR-7, N12), validate ordering (BR-13) and the `_guard` integrity case
+    (FR-3, U2 verifier F-7), each with a crafted adapter in the temp repo copy."""
+
+    def patch_adapter(self, rel: Path, code: str) -> None:
+        path = self.repo / rel
+        path.write_text(path.read_text(encoding="utf-8") + "\n\n" + code + "\n", encoding="utf-8")
+
+    def test_custom_agent_file_outside_its_kind_is_refused_on_reset(self) -> None:
+        """Today's reset contract: the refused path is reported and kept; reset itself completes."""
+        proc = self.tune("create-agent", "perf-auditor", "--description", "Profiles hot paths.",
+                         "--phase", "construction")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.patch_adapter(_AG_ADAPTER, (
+            "def custom_agent_files(repo_root, name):\n"
+            "    return [Path(repo_root) / 'agents' / 'developer.md']\n"))
+        developer = (self.repo / "agents/developer.md").read_bytes()
+        proc = self.tune("reset")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("refused to remove agents/developer.md", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual((self.repo / "agents/developer.md").read_bytes(), developer)
+
+    def test_adapter_rebinding_install_lib_guard_is_an_integrity_error(self) -> None:
+        self.patch_adapter(_AG_ADAPTER, "_install_lib._guard = lambda path, base, follow: None")
+        before = _tree_hash(self.project)
+        proc = self.ag_install()
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("_guard", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(_tree_hash(self.project), before)
+
+
+class TuneDoesNotImportInstallTests(unittest.TestCase):
+    """FR-7: `grep -n "import install\\|from install" scripts/tune.py` returns nothing."""
+
+    def test_tune_has_no_install_import(self) -> None:
+        text = (ROOT / "scripts/tune.py").read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"(?m)^\s*(import install\b|from install\b)")
+        self.assertNotIn("import install", text)
+        self.assertNotIn("from install", text)
 
 
 if __name__ == "__main__":
