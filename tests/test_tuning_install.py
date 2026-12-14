@@ -271,7 +271,7 @@ class TestTunedInstall(_TmpCase):
         }})
         install_project(self.proj)
         fm, body = parse_frontmatter((self.base / "agents" / "developer.md").read_text(encoding="utf-8"))
-        self.assertEqual(fm.get("tools"), H.CC.translate_tools(tools, H.overlay()))
+        self.assertEqual(fm.get("tools"), H.cc().translate_tools(tools, H.overlay()))
         self.assertNotIn("Agent", fm.get("tools"))
         block = body[body.index(TUNED):body.index("<!-- AIDLC:TUNING:END -->")]
         for skill in bound:
@@ -694,8 +694,8 @@ class TestContainment(_TmpCase):
         # Covers: NFR-2 — security L1 (TOCTOU between plan and apply).
         shutil.copytree(REPO_ROOT / "skills" / UNSELECTED[0], self.base / "skills" / UNSELECTED[0])
         write_tuning(self.proj, TUNING)
-        plan = H.CC._plan_project_install(
-            REPO_ROOT, self.proj, self.base, H.CC.DEFAULT_COMPONENTS, "copy", None, REPO_ROOT, None,
+        plan = H.cc()._plan_project_install(
+            REPO_ROOT, self.proj, self.base, H.cc().DEFAULT_COMPONENTS, "copy", None, REPO_ROOT, None,
             json.loads((REPO_ROOT / "config" / "config.json").read_text(encoding="utf-8")), H.overlay(),
         )
         self.assertIn((self.base / "skills" / UNSELECTED[0]).resolve(), plan.prune)
@@ -705,7 +705,7 @@ class TestContainment(_TmpCase):
         shutil.rmtree(self.base / "skills")
         os.symlink(outside, self.base / "skills")
         with self.assertRaises(ValueError):
-            H.CC._apply_plan(plan, dry_run=False, force=True)
+            H.cc()._apply_plan(plan, dry_run=False, force=True)
         self.assertEqual(tree(outside), {f"{UNSELECTED[0]}/SKILL.md": b"victim"})
 
 
@@ -841,7 +841,7 @@ class TestUncheckablePathsFailLoudly(_TmpCase):
         with mock.patch.object(H.adapter(), "is_self_install", return_value=True), \
                 self._deny_lstat("tuning.json"):
             logs = install_project(self.proj, components=frozenset({"rules"}), dry_run=True)
-        self.assertIn(H.CC.SELF_INSTALL_NOTE, logs)
+        self.assertIn(H.cc().SELF_INSTALL_NOTE, logs)
 
 
 if __name__ == "__main__":

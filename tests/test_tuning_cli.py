@@ -40,7 +40,7 @@ DEV = CFG["agents"]["developer"]
 UNBOUND_DEV_SKILL = next(s for s in REPO_SKILLS if s not in DEV["skills"])
 OTHER_MODEL = "pro" if DEV["model"] != "pro" else "flash"
 OTHER_PARALLEL = 2 if ORCH["max_parallel_subagents"] != 2 else 3
-SELF_NOTE = H.CC.SELF_INSTALL_NOTE
+SELF_NOTE = H.cc().SELF_INSTALL_NOTE
 
 
 # Pre-feature commit (on main, last before per-project tuning): the golden "old" baseline.
@@ -137,7 +137,7 @@ class _CliCase(unittest.TestCase):
             skills=list(REPO_SKILLS),
         )
         base = self.proj / ".claude"
-        self.assertTrue((base / H.CC.MANIFEST_FILE).is_file())
+        self.assertTrue((base / H.cc().MANIFEST_FILE).is_file())
         return base
 
 
@@ -533,7 +533,7 @@ class TestHardening(_CliCase):
         )
         base = self.proj / ".claude"
         self.assertTrue((base / "agents" / "developer.md").is_file())
-        self.assertFalse((base / H.CC.MANIFEST_FILE).exists())
+        self.assertFalse((base / H.cc().MANIFEST_FILE).exists())
         return base
 
     def untracked_message(self) -> str:
@@ -622,7 +622,7 @@ class TestHardening(_CliCase):
 
     def break_manifest(self) -> None:
         base = self.install_project()
-        (base / H.CC.MANIFEST_FILE).write_text("{not json", encoding="utf-8")
+        (base / H.cc().MANIFEST_FILE).write_text("{not json", encoding="utf-8")
 
     def test_fr_8_sync_failure_after_write_keeps_tuning_and_exits_1(self) -> None:
         # Covers: FR-8, FR-5 (M3)

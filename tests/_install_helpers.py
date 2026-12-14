@@ -106,8 +106,16 @@ def merge_claude_hooks(settings: dict[str, Any], command: str | None, repo_root:
     return adapter(CLAUDE, repo_root).merge_hooks(settings, command, overlay(CLAUDE, repo_root))
 
 
-CC = adapter(CLAUDE)
-AG = adapter(ANTIGRAVITY)
+def cc() -> ModuleType:
+    """The Claude Code adapter, loaded on first use (importing this module loads no adapter)."""
+    return adapter(CLAUDE)
+
+
+def ag() -> ModuleType:
+    """The Antigravity adapter, loaded on first use (importing this module loads no adapter)."""
+    return adapter(ANTIGRAVITY)
+
+
 render_home_note = _install_lib.render_home_note
 
 

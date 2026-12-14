@@ -310,9 +310,62 @@ class TuneSkipsAbsentHarnessDirsTests(_RepoCopyCase):
             self.assertFalse(os.path.lexists(self.repo / ".claude"), args)
 
 
+def _module_constant(path: Path, name: str) -> object:
+    """A module-level literal read with `ast` (the adapter is never imported in this process)."""
+    import ast
+
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"{name} not found in {path}")
+
+
 class InstallComponentsTests(unittest.TestCase):
     def test_install_components_match_the_claude_code_adapter(self) -> None:
-        self.assertEqual(tuple(install.INSTALL_COMPONENTS), tuple(H.adapter(H.CLAUDE).INSTALL_COMPONENTS))
+        expected = _module_constant(ROOT / "harnesses/claude-code/adapter.py", "INSTALL_COMPONENTS")
+        self.assertEqual(tuple(install.INSTALL_COMPONENTS), tuple(expected))
+
+
+class NoAdapterImportInCoreTestsTests(unittest.TestCase):
+    """U6 contract (BR-13d): importing this core test module and its helpers loads no adapter."""
+
+    def test_importing_this_module_loads_no_adapter(self) -> None:
+        code = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[2]]; import test_core_cutover; "
+                "print(sorted(m for m in sys.modules if m.startswith('_aidlc_adapter_')))")
+        proc = subprocess.run([sys.executable, "-c", code, str(ROOT / "tests"), str(ROOT / "scripts")],
+                              capture_output=True, text=True, env=H.git_env(), check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "[]")
+
+
+class ToolClassTablesTests(unittest.TestCase):
+    """Security L4: the D16 lock tables in `_tuning` equal the core capability classes."""
+
+    def test_spawn_and_write_tools_match_canonical_classes(self) -> None:
+        import _harness
+        import _tuning
+
+        for cls, table in (("spawn", _tuning.SPAWN_TOOLS), ("write", _tuning.WRITE_TOOLS)):
+            with self.subTest(cls=cls):
+                expected = {tool for tool, c in _harness.CANONICAL_CLASS.items() if c == cls}
+                self.assertEqual(set(table), expected)
+                self.assertEqual(len(table), len(set(table)))
+
+
+class ChildArgvTests(unittest.TestCase):
+    """FR-18 / N10 (verifier F-11): every `all` child option is one `--opt=value` token."""
+
+    def test_child_argv_uses_single_opt_equals_value_tokens(self) -> None:
+        import argparse
+
+        args = argparse.Namespace(scope="project", method="copy", dry_run=True, uninstall=False, force=True)
+        project = Path("/tmp/-x y")
+        argv = install._child_argv("antigravity", args, Path("/r -o"), project)
+        self.assertEqual(argv[2:], ["antigravity", "--scope=project", f"--project={project}", "--method=copy",
+                                    "--dry-run", "--force", "--repo-root=/r -o"])
+        no_scope = argparse.Namespace(scope=None, method="symlink", dry_run=False, uninstall=True, force=False)
+        self.assertEqual(install._child_argv("claude-code", no_scope, Path("/r"), None)[2:],
+                         ["claude-code", "--method=symlink", "--uninstall", "--repo-root=/r"])
 
 
 class AntigravityHookFloorInstallTests(_RepoCopyCase):

@@ -159,7 +159,7 @@ class TestSymlinkedProjectBase(_Case):
     def test_br_1_manifest_in_symlinked_dot_claude_still_refused_on_uninstall(self) -> None:
         # Covers: BR-1 — uninstall validates before any removal, manifest or not.
         project, outside = self.fresh("manifest")
-        (outside / H.CC.MANIFEST_FILE).write_text('{"version": 1}\n', encoding="utf-8")
+        (outside / H.cc().MANIFEST_FILE).write_text('{"version": 1}\n', encoding="utf-8")
         (project / ".claude").symlink_to(outside, target_is_directory=True)
         self.assert_refused(cli_args(project, True, True, False), project, outside)
 
