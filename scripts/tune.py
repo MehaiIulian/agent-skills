@@ -66,10 +66,18 @@ def apply_config(
     cfg_path: Path | None = None,
     dry_run: bool = False,
     check: bool = False,
+    adapters: bool = True,
 ) -> tuple[bool, list[str]]:
+    """Render core `agents/*.md` and `rules/gates.md`, then the adapters' generated artifacts.
+
+    Every adapter artifact is computed and path-checked before anything is written (N12), so a
+    refused path or a failing adapter raises ValueError with nothing written. `adapters=False`
+    is the core-only check `validate.py` runs before any adapter is imported (BR-13).
+    """
     cfg_file = cfg_path or (repo_root / "config" / "config.json")
     cfg = load_json(cfg_file)
     changed: list[str] = []
+    planned = plan_adapter_artifacts(repo_root, cfg) if adapters else []
 
     agents_dir = repo_root / "agents"
     for name, spec in cfg["agents"].items():
@@ -93,7 +101,10 @@ def apply_config(
             gates_file.parent.mkdir(parents=True, exist_ok=True)
             gates_file.write_text(gates_rendered, encoding="utf-8")
 
-    changed.extend(_sync_adapter_artifacts(repo_root, cfg, write=not (dry_run or check)))
+    for harness, full, wanted in planned:
+        changed.append(full.relative_to(repo_root.resolve()).as_posix())
+        if not dry_run and not check:
+            _write_artifact(repo_root, harness, full, wanted)
 
     return len(changed) == 0, changed
 
@@ -111,29 +122,37 @@ def _write_artifact(repo_root: Path, harness: str, full: Path, wanted: str | Non
     full.write_text(wanted, encoding="utf-8")
 
 
-def _sync_adapter_artifacts(repo_root: Path, cfg: dict[str, Any], write: bool) -> list[str]:
-    """Keep every adapter's committed `generated_artifacts` in sync (FR-14, N12).
+def plan_adapter_artifacts(
+    repo_root: Path, cfg: dict[str, Any], harnesses: tuple[str, ...] | None = None
+) -> list[tuple[str, Path, str | None]]:
+    """The adapters' committed `generated_artifacts` that differ from disk (FR-14, N12).
 
     Each path is checked by core (kind `generated`, configured agent names, no symlinks, inside the
-    repo; `.claude/settings.json` must be a `str`) before it is compared, written or deleted.
+    repo; `.claude/settings.json` must be a `str`) before anything is compared or written. Any
+    adapter failure (import, call, integrity, refused path) raises ValueError naming the adapter.
     """
-    changed: list[str] = []
+    planned: list[tuple[str, Path, str | None]] = []
     names = list(cfg["agents"])
-    for harness in _harness.HARNESSES:
+    for harness in harnesses or _harness.HARNESSES:
         overlay = _harness.load_overlay(repo_root, harness, cfg=cfg)
-        module = _harness.load_adapter(repo_root, harness)
-        artifacts = _harness.call_adapter(module, "generated_artifacts", repo_root, cfg, overlay)
-        for rel, wanted in sorted(artifacts.items(), key=lambda item: str(item[0])):
-            full = _check_artifact_path(repo_root, harness, Path(rel), names, kind="generated", value=wanted)
+        try:
+            module = _harness.load_adapter(repo_root, harness)
+            artifacts = _harness.call_adapter(module, "generated_artifacts", repo_root, cfg, overlay)
+            items = sorted(artifacts.items(), key=lambda item: str(item[0]))
+            checked = [
+                (_check_artifact_path(repo_root, harness, Path(rel), names, kind="generated", value=wanted), wanted)
+                for rel, wanted in items
+            ]
+        except Exception as exc:  # noqa: BLE001 - any adapter failure fails closed, never a traceback
+            raise ValueError(f"harnesses/{harness}/adapter.py: {type(exc).__name__}: {exc}") from exc
+        for full, wanted in checked:
             existing = full.read_text(encoding="utf-8") if full.is_file() else None
             if existing == wanted:
                 continue
             if existing is None and not full.parent.is_dir():
                 continue  # a harness directory the repo does not carry (e.g. no .claude/) is never created
-            changed.append(full.relative_to(repo_root.resolve()).as_posix())
-            if write:
-                _write_artifact(repo_root, harness, full, wanted)
-    return changed
+            planned.append((harness, full, wanted))
+    return planned
 
 
 def _claude_adapter(repo_root: Path) -> tuple[Any, Any, dict[str, Any]]:
@@ -593,9 +612,13 @@ def cmd_apply(repo_root: Path, args: argparse.Namespace) -> int:
     if args.project is not None:
         return _apply_project(repo_root, args)
     cfg_path = Path(args.config).resolve() if args.config else None
-    in_sync, changed = apply_config(
-        repo_root, cfg_path=cfg_path, dry_run=args.dry_run, check=args.check
-    )
+    try:
+        in_sync, changed = apply_config(
+            repo_root, cfg_path=cfg_path, dry_run=args.dry_run, check=args.check
+        )
+    except (ValueError, OSError) as exc:
+        print(f"Error: {exc}. Nothing was written.", file=sys.stderr)
+        return 1
     if args.check:
         if not in_sync:
             print(

@@ -664,6 +664,27 @@ class AdapterPatchCliTests(_RepoCopyCase):
         path = self.repo / rel
         path.write_text(path.read_text(encoding="utf-8") + "\n\n" + code + "\n", encoding="utf-8")
 
+    def test_generated_artifact_outside_its_kind_is_refused_and_nothing_written(self) -> None:
+        bad = ("scripts/state.py", "../x.md", ".claude/settings.json", "agents/developer.md",
+               "harnesses/antigravity/agents/not-configured.md", "harnesses/antigravity/plugin.json")
+        original = (self.repo / _AG_ADAPTER).read_text(encoding="utf-8")
+        for rel in bad:
+            with self.subTest(path=rel):
+                (self.repo / _AG_ADAPTER).write_text(original, encoding="utf-8")
+                self.patch_adapter(_AG_ADAPTER, (
+                    "_ORIGINAL_GENERATED = generated_artifacts\n"
+                    "def generated_artifacts(repo_root, cfg, overlay):\n"
+                    "    out = dict(_ORIGINAL_GENERATED(repo_root, cfg, overlay))\n"
+                    f"    out[Path(repo_root) / {rel!r}] = 'planted\\n'\n"
+                    "    return out\n"))
+                before = _tree_hash(self.repo.parent)
+                for args in (("apply", "--check"), ("apply",)):
+                    proc = self.tune(*args)
+                    self.assertEqual(proc.returncode, 1, (args, proc.stdout + proc.stderr))
+                    self.assertNotIn("Traceback", proc.stderr)
+                    self.assertEqual(_tree_hash(self.repo.parent), before, args)
+                self.assertFalse(os.path.lexists(self.repo.parent / "x.md"))
+
     def test_custom_agent_file_outside_its_kind_is_refused_on_reset(self) -> None:
         """Today's reset contract: the refused path is reported and kept; reset itself completes."""
         proc = self.tune("create-agent", "perf-auditor", "--description", "Profiles hot paths.",
@@ -679,6 +700,17 @@ class AdapterPatchCliTests(_RepoCopyCase):
         self.assertNotIn("Traceback", proc.stderr)
         self.assertEqual((self.repo / "agents/developer.md").read_bytes(), developer)
 
+    def test_validate_reports_core_errors_and_an_adapter_that_raises_on_import(self) -> None:
+        (self.repo / "mcp.json").write_text("{}\n", encoding="utf-8")
+        self.patch_adapter(_CC_ADAPTER, "raise RuntimeError('planted import failure')")
+        proc = self.run_cli("validate.py", "--repo-root", str(self.repo))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        errors = [line for line in proc.stdout.splitlines() if "ERROR" in line]
+        self.assertTrue(any("mcp.json" in line for line in errors), proc.stdout)
+        self.assertTrue(any(str(_CC_ADAPTER) in line and "planted import failure" in line for line in errors),
+                        proc.stdout)
+        self.assertFalse(any(str(_AG_ADAPTER) in line for line in errors), proc.stdout)
+
     def test_adapter_rebinding_install_lib_guard_is_an_integrity_error(self) -> None:
         self.patch_adapter(_AG_ADAPTER, "_install_lib._guard = lambda path, base, follow: None")
         before = _tree_hash(self.project)
@@ -687,6 +719,10 @@ class AdapterPatchCliTests(_RepoCopyCase):
         self.assertIn("_guard", proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
         self.assertEqual(_tree_hash(self.project), before)
+        val = self.run_cli("validate.py", "--repo-root", str(self.repo))
+        self.assertEqual(val.returncode, 1, val.stdout + val.stderr)
+        self.assertTrue(any(str(_AG_ADAPTER) in line and "_guard" in line
+                            for line in val.stdout.splitlines() if "ERROR" in line), val.stdout)
 
 
 class TuneDoesNotImportInstallTests(unittest.TestCase):

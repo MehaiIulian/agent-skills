@@ -28,7 +28,7 @@ from _frontmatter import (
     parse_frontmatter,
 )
 from evals import validate_all_evals
-from tune import apply_config
+from tune import apply_config, plan_adapter_artifacts
 from _volume import validate_levels as validate_volume_levels
 import _tuning
 import _harness
@@ -275,7 +275,7 @@ def validate_agents_and_config(
             report.error(rel, "Missing managed tuning markers (<!-- AIDLC:TUNING:START/END -->).")
 
     try:
-        in_sync, changed = apply_config(repo_root, check=True)
+        in_sync, changed = apply_config(repo_root, check=True, adapters=False)  # core only (BR-13)
     except ValueError as exc:  # OverlayError / invalid generated artifact: report, never a traceback
         report.error("config/config.json", f"Cannot check generated files: {exc}")
         return
@@ -492,6 +492,18 @@ def validate_adapters(repo_root: Path, report: Report) -> None:
             _harness.verify_core_integrity(snap, who)
         except Exception as exc:  # noqa: BLE001 - any adapter failure is a validation error
             report.error(who, f"adapter failed: {type(exc).__name__}: {exc}")
+            continue
+        try:
+            drift = plan_adapter_artifacts(repo_root, cfg, (name,))
+        except ValueError as exc:
+            report.error(who, f"Cannot check generated files: {exc}")
+            continue
+        if drift:
+            out_of_sync = ", ".join(full.relative_to(repo_root.resolve()).as_posix() for _, full, _ in drift)
+            report.error(
+                "config/config.json",
+                f"Config drift detected; run 'python3 scripts/tune.py apply'. Out of sync: {out_of_sync}",
+            )
 
 
 def run_validation(repo_root: Path) -> Report:
