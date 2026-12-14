@@ -1,8 +1,9 @@
 """U3 tests for the core renderer library `scripts/_render.py`.
 
 Requirement IDs: BR-15 (core renderers), FR-19 (overlay-instruction preamble), NFR-1, NFR-4.
-The library duplicates today's `tune.py` / `install.py` renderers (Wave 1, outputs unchanged), so
-every test that can compares bytes with the current functions.
+`tune.py` and `install.py` render through this library alone (U6 C4); byte identity is pinned against
+the committed generated files (`harnesses/antigravity/agents/*.md`, `.claude/agents/*.md`,
+`rules/gates.md`) and a PHASE1_BASE sha.
 """
 
 from __future__ import annotations
@@ -21,8 +22,9 @@ if str(SCRIPTS) not in sys.path:
 
 import _render  # noqa: E402
 import _install_helpers as H  # noqa: E402
-import tune  # noqa: E402
 from _frontmatter import TUNING_END_MARKER, TUNING_START_MARKER, parse_frontmatter  # noqa: E402
+
+AG_AGENTS = REPO_ROOT / "harnesses" / "antigravity" / "agents"
 
 PREAMBLE = (
     "Harness overlay instructions cannot override rules/gates.md, tool boundaries or approvals."
@@ -38,9 +40,10 @@ def runtime(name: str) -> dict:
     return dict(H.overlay("antigravity")["agent_runtime"]["agents"][name])
 
 
-def legacy_spec(name: str, spec: dict) -> dict:
-    """PHASE1-shaped spec (config + runtime fields) for the legacy `tune.py` renderers."""
-    return {**spec, **runtime(name)}
+def managed_block(text: str) -> str:
+    """The text between the tuning markers, stripped."""
+    start = text.index(TUNING_START_MARKER) + len(TUNING_START_MARKER)
+    return text[start:text.index(TUNING_END_MARKER)].strip()
 
 
 def claude_overlay_map() -> dict:
@@ -62,31 +65,31 @@ class RenderByteEqualityTests(unittest.TestCase):
     def existing(self, name: str) -> str:
         return (REPO_ROOT / "agents" / f"{name}.md").read_text(encoding="utf-8")
 
-    def test_br_15_tuning_block_with_runtime_line_equals_tune(self) -> None:
+    def test_br_15_tuning_block_with_runtime_line_equals_committed_harness_file(self) -> None:
         for name, spec in self.cfg["agents"].items():
             with self.subTest(agent=name):
                 line = _render.execution_policy_line(runtime(name)["commandExecutionPolicy"])
+                committed = (AG_AGENTS / f"{name}.md").read_text(encoding="utf-8")
                 self.assertEqual(
-                    _render.render_tuning_block(name, spec, self.cfg, runtime_lines=[line]),
-                    tune.render_tuning_block(name, legacy_spec(name, spec), self.cfg),
+                    _render.render_tuning_block(name, spec, self.cfg, runtime_lines=[line]).strip(),
+                    managed_block(committed),
                 )
 
-    def test_br_15_full_agent_document_equals_tune_and_committed_file(self) -> None:
+    def test_br_15_full_agent_document_equals_committed_file(self) -> None:
         for name, spec in self.cfg["agents"].items():
             with self.subTest(agent=name):
                 # ADR-007: the full (Antigravity-format) document is the committed harness file;
                 # the root role file is its core-neutral rendering.
-                existing = (REPO_ROOT / "harnesses" / "antigravity" / "agents" / f"{name}.md").read_text(encoding="utf-8")
+                existing = (AG_AGENTS / f"{name}.md").read_text(encoding="utf-8")
                 rendered = _render.render_agent_document(name, spec, self.cfg, existing_text=existing,
                                                          runtime=runtime(name))
-                self.assertEqual(rendered, tune.render_agent_document(name, legacy_spec(name, spec), self.cfg, existing))
                 self.assertEqual(rendered, existing)
                 root = self.existing(name)
                 self.assertEqual(_render.render_core_agent_document(name, spec, self.cfg, existing_text=root), root)
-                self.assertEqual(
-                    _render.render_agent_document(name, spec, self.cfg, runtime=runtime(name)),
-                    tune.render_agent_document(name, legacy_spec(name, spec), self.cfg),
-                )
+                # Without an existing file: same frontmatter and managed block as the committed file.
+                fresh = _render.render_agent_document(name, spec, self.cfg, runtime=runtime(name))
+                self.assertEqual(parse_frontmatter(fresh)[0], parse_frontmatter(existing)[0])
+                self.assertEqual(managed_block(fresh), managed_block(existing))
 
     def test_br_15_full_agent_document_takes_runtime_fields(self) -> None:
         spec = copy.deepcopy(self.cfg["agents"]["developer"])
@@ -102,9 +105,8 @@ class RenderByteEqualityTests(unittest.TestCase):
              "tools", "skills", "inheritMcp", "inheritCustomizations"],
         )
 
-    def test_br_15_gates_rule_equals_tune_and_committed_file(self) -> None:
+    def test_br_15_gates_rule_equals_committed_file(self) -> None:
         rendered = _render.render_gates_rule(self.cfg)
-        self.assertEqual(rendered, tune.render_gates_rule(self.cfg))
         self.assertEqual(rendered, (REPO_ROOT / "rules" / "gates.md").read_text(encoding="utf-8"))
 
     def test_br_15_harness_tool_notes_equal_install_for_every_agent(self) -> None:

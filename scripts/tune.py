@@ -19,7 +19,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _volume import effective_settings, volume_levels
+from _volume import volume_levels
 import _tuning
 import _harness
 import _render
@@ -33,8 +33,6 @@ _is_self_install = _install_lib.is_self_install
 from _frontmatter import (
     KEBAB_CASE_RE,
     RESERVED_AGENT_NAMES,
-    TUNING_END_MARKER,
-    TUNING_START_MARKER,
     VALID_ANTIGRAVITY_TOOLS,
     VALID_ANTIGRAVITY_TOOLS_SET,
     VALID_EXEC_POLICIES,
@@ -42,9 +40,6 @@ from _frontmatter import (
     VALID_MODELS,
     VALID_MODELS_SET,
     discover_skills,
-    dump_frontmatter,
-    parse_frontmatter,
-    replace_managed_block,
 )
 
 
@@ -64,239 +59,6 @@ def load_json(path: Path) -> dict[str, Any]:
 def save_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-
-
-def render_tuning_block(
-    name: str, spec: dict[str, Any], cfg: dict[str, Any]
-) -> str:
-    gov = cfg["governance"]
-    orch = cfg["orchestration"]
-    mode = gov["mode"]
-    status = "ENABLED" if spec["enabled"] else "DISABLED (mainAgent=false, subagent=false)"
-    can_spawn = (
-        spec["can_spawn_subagents"]
-        and orch["allow_dynamic_subagents"]
-        and spec["max_subagents"] > 0
-        and any(t in spec["tools"] for t in ("define_subagent", "invoke_subagent"))
-    )
-    spawn_line = (
-        f"Allowed (max {spec['max_subagents']} child subagents per turn/phase; "
-        f"global nesting cap {orch['max_nesting_depth']}; "
-        f"default child model `{orch['default_dynamic_subagent_model']}`)"
-        if can_spawn
-        else "Disabled (delegate upward or pass findings via `send_message`)"
-    )
-
-    lines = [
-        "## Active Tuning Profile (Synced from `config/config.json`)",
-        "",
-        f"- **Agent**: `{name}`",
-        f"- **Status**: {status}",
-        f"- **Phase**: `{spec['phase']}`",
-        f"- **Governance Mode**: `{mode}` (default depth: `{gov['default_depth']}`)",
-        f"- **Orchestration Protocol**: `{orch['protocol']}`",
-        f"- **Model Tier**: `{spec['model']}`",
-        f"- **Execution Policy**: `{spec['commandExecutionPolicy']}`",
-        f"- **Dynamic Subagent Spawning**: {spawn_line}",
-        (
-            f"- **Context Rotation Policy**: Rotate to a fresh subagent at "
-            f"`{orch.get('context_rotation_threshold_pct', 50)}%` context "
-            f"(or `>= {orch.get('max_steps_before_handoff', 25)}` tool steps); "
-            f"fresh subagent per unit=`{'yes' if orch.get('fresh_subagent_per_unit', True) else 'no'}`; "
-            f"distill handoffs to `<= {orch.get('handoff_max_tokens', 1500)}` tokens of context pointers "
-            f"(recommend `/compact` on the primary chat thread)."
-        ),
-        "- **Bound Skills** (read `<repo>/skills/<skill>/SKILL.md` before executing):",
-    ]
-    if spec["skills"]:
-        for skill in spec["skills"]:
-            lines.append(f"  - `skills/{skill}/SKILL.md`")
-    else:
-        lines.append("  - _(none bound; load skills on demand as needed)_")
-
-    lines.append("- **Custom Tuning Instructions**:")
-    custom = spec.get("custom_instructions") or []
-    if custom:
-        for idx, item in enumerate(custom, 1):
-            lines.append(f"  {idx}. {item}")
-    else:
-        lines.append("  - _(none)_")
-
-    return "\n".join(lines)
-
-
-def render_agent_document(
-    name: str,
-    spec: dict[str, Any],
-    cfg: dict[str, Any],
-    existing_text: str | None = None,
-) -> str:
-    fm: dict[str, Any] = {
-        "name": name,
-        "description": spec["description"],
-        "model": spec["model"],
-        "mainAgent": bool(spec["mainAgent"]) if spec["enabled"] else False,
-        "subagent": bool(spec["subagent"]) if spec["enabled"] else False,
-        "commandExecutionPolicy": spec["commandExecutionPolicy"],
-        "tools": list(spec["tools"]),
-        "skills": [f"skills/{s}" for s in spec["skills"]],
-        "inheritMcp": bool(spec["inheritMcp"]),
-        "inheritCustomizations": bool(spec["inheritCustomizations"]),
-    }
-    fm_text = dump_frontmatter(fm)
-    tuning_inner = render_tuning_block(name, spec, cfg)
-
-    if existing_text is None:
-        body = (
-            f"# {name}\n\n"
-            f"## Mission\n\n"
-            f"{spec['description']}\n\n"
-            f"## Operating Protocol\n\n"
-            f"1. Read and follow the `SKILL.md` runbook for each bound skill before acting.\n"
-            f"2. Follow the active AI-DLC governance gates in `rules/gates.md`.\n"
-            f"3. Exchange work via the Inter-Agent Handoff Envelope (`skills/subagent-orchestration/references/handoff-protocol.md`) using `send_message` or Swarm `@mentions`.\n"
-        )
-    else:
-        _, body = parse_frontmatter(existing_text)
-
-    updated_body = replace_managed_block(
-        body, TUNING_START_MARKER, TUNING_END_MARKER, tuning_inner
-    )
-    if not updated_body.endswith("\n"):
-        updated_body += "\n"
-    return f"{fm_text}\n{updated_body.lstrip()}"
-
-
-def render_gates_rule(cfg: dict[str, Any]) -> str:
-    gov = cfg["governance"]
-    orch = cfg["orchestration"]
-    active_mode = gov["mode"]
-    mode_cfg = gov["modes"][active_mode]
-    gates = mode_cfg["gates"]
-
-    fm = dump_frontmatter(
-        {
-            "trigger": "model_decision",
-            "description": (
-                "Active AI-DLC governance gates, adaptive depth triage criteria, "
-                "and dynamic subagent orchestration limits. Apply whenever running an "
-                "AI-DLC workflow, transitioning phases, or spawning subagents."
-            ),
-        }
-    )
-
-    lines = [
-        "# AI-DLC Governance Gates & Orchestration Limits",
-        "",
-        "> Auto-synced from `config/config.json` by `python3 scripts/tune.py apply`. Do not hand-edit.",
-        "",
-        "## Active Governance Profile",
-        "",
-        f"- **Active Mode**: `{active_mode}` — {mode_cfg['description']}",
-        f"- **Default Depth**: `{gov['default_depth']}`",
-        f"- **Fast-Track Skips Inception**: `{'yes' if mode_cfg['allow_fast_track_skip_inception'] else 'no'}`",
-        f"- **Orchestration Protocol**: `{orch['protocol']}`",
-        "",
-        "## Phase Gate Matrix",
-        "",
-        "| Transition | Required Approver (Active: `" + active_mode + "`) | Strict | Balanced | Autonomous |",
-        "| :--- | :--- | :--- | :--- | :--- |",
-        (
-            f"| `inception -> construction` | **`{gates['inception_to_construction']}`** | "
-            f"`{gov['modes']['strict']['gates']['inception_to_construction']}` | "
-            f"`{gov['modes']['balanced']['gates']['inception_to_construction']}` | "
-            f"`{gov['modes']['autonomous']['gates']['inception_to_construction']}` |"
-        ),
-        (
-            f"| `construction -> operation` | **`{gates['construction_to_operation']}`** | "
-            f"`{gov['modes']['strict']['gates']['construction_to_operation']}` | "
-            f"`{gov['modes']['balanced']['gates']['construction_to_operation']}` | "
-            f"`{gov['modes']['autonomous']['gates']['construction_to_operation']}` |"
-        ),
-        (
-            f"| `operation -> completed` | **`{gates['operation_to_completed']}`** | "
-            f"`{gov['modes']['strict']['gates']['operation_to_completed']}` | "
-            f"`{gov['modes']['balanced']['gates']['operation_to_completed']}` | "
-            f"`{gov['modes']['autonomous']['gates']['operation_to_completed']}` |"
-        ),
-        "",
-        "Use `python3 scripts/state.py advance --project <dir> --to <phase> --approved-by <human|verifier|auto>` to enforce these gates.",
-        "",
-        "## Adaptive Depth Triage",
-        "",
-    ]
-
-    for depth_name in ("fast-track", "standard", "deep"):
-        d = gov["adaptive_depth"][depth_name]
-        phases = " -> ".join(d["phases"])
-        lines.append(f"- **`{depth_name}`** (`{phases}`): {d['criteria']}")
-
-    levels = volume_levels(cfg)
-    if levels:
-        lines.extend(
-            [
-                "",
-                "## Per-Project Volume",
-                "",
-                "A project can turn AI-DLC up or down with `python3 scripts/state.py volume --project <dir> <0-4>` "
-                "(stored in `<dir>/.aidlc/profile.json`). Its level overrides the settings above for that project's "
-                "new runs; projects without a profile use the settings above. An active run keeps its mode and gates.",
-                "",
-                "| Level | Name | Mode | Default Depth | Max Parallel Subagents | Security Audit |",
-                "| :--- | :--- | :--- | :--- | :--- | :--- |",
-            ]
-        )
-        for lvl in sorted(levels):
-            spec = levels[lvl]
-            if not spec.get("enabled", True):
-                lines.append(f"| `{lvl}` | `{spec.get('name', '')}` | off | — | — | — |")
-                continue
-            eff = effective_settings(spec, cfg)
-            lines.append(
-                f"| `{lvl}` | `{spec.get('name', '')}` | `{eff['mode']}` | `{eff['default_depth']}` | "
-                f"`{eff['max_parallel_subagents']}` | "
-                f"{'every change' if eff['always_security_audit'] else 'sensitive changes'} |"
-            )
-
-    lines.extend(
-        [
-            "",
-            "## Interactive Approvals, Audit Trail & Concurrency",
-            "",
-            f"- **Require Interactive Human Sign-Off (`/dev/tty`)**: `{'yes' if gov.get('approvals', {}).get('require_signoff', True) else 'no'}`",
-            f"- **Sign-Off TTL**: `{gov.get('approvals', {}).get('signoff_ttl_minutes', 60)}` minutes (invalidated early if state changes)",
-            f"- **Sign-Off Cryptographic Signing**: `{gov.get('approvals', {}).get('signing', 'none')}`",
-            "- **Audit Trail**: Hash-chained append-only `.aidlc/audit/audit.jsonl` verified via `python3 scripts/state.py audit --project <dir> --verify`",
-            f"- **State Lock Timeout**: `{orch.get('state_lock_timeout_seconds', 30)}s` exclusive cross-process lock on `.aidlc/.state.lock` with atomic writes",
-            f"- **Require Requirements-to-Tests Traceability**: `{'yes' if orch.get('require_traceability_for_operation', True) else 'no'}` (`python3 scripts/state.py trace --project <dir> --write`)",
-            "",
-            "## Dynamic Subagent & Verification Guardrails",
-            "",
-            f"- **Dynamic Subagent Creation (`define_subagent`)**: `{'enabled' if orch['allow_dynamic_subagents'] else 'disabled'}`",
-            f"- **Max Nesting Depth**: `{orch['max_nesting_depth']}` (hard platform limit is 10)",
-            f"- **Max Parallel Subagents**: `{orch['max_parallel_subagents']}`",
-            f"- **Default Dynamic Subagent Model**: `{orch['default_dynamic_subagent_model']}`",
-            f"- **Require Verifier For Code Changes**: `{'yes' if orch['require_verifier_for_code_changes'] else 'no'}`",
-            f"- **Require Security Audit For Sensitive Changes**: `{'yes' if orch['require_security_audit_for_sensitive_changes'] else 'no'}`",
-            (
-                f"- **Fast-Track Conductor Authoring**: `{'enabled' if orch.get('fast_track_conductor_may_author', False) else 'disabled'}` "
-                "(on `fast-track` depth only, `orchestrator` may author the change itself instead of spawning `developer`; "
-                "it must still register the unit, run the tests, and obtain an independent `verifier` `APPROVED` — "
-                "never for `standard`/`deep` work or security-sensitive files)"
-            ),
-            f"- **Max Review Rounds**: `{orch['max_review_rounds']}` (escalate to human if unresolved)",
-            f"- **Parallel Author Workspace Mode**: `{orch['workspace_isolation_for_parallel_authors']}`",
-            "",
-            "## Context Rotation & Fresh-Subagent Hygiene (Anti-Context-Rot)",
-            "",
-            f"- **Context Rotation Threshold**: `{orch.get('context_rotation_threshold_pct', 50)}%` of effective window (`~{orch.get('context_window_token_budget', 200000)}` token budget) or `>= {orch.get('max_steps_before_handoff', 25)}` tool steps",
-            f"- **Fresh Subagent Per Unit & Review**: `{'enabled' if orch.get('fresh_subagent_per_unit', True) else 'disabled'}` (never recycle an older subagent across units `U1 -> U2`)",
-            f"- **Distilled Handoff Budget**: `<= {orch.get('handoff_max_tokens', 1500)}` tokens using **context pointers** only (file paths, commits, `.aidlc/state.json`, next step — never copy raw tool logs into the new subagent)",
-            "- **Primary Chat Thread**: Delegate heavy exploration/implementation to fresh subagents and recommend `/compact` when the main thread approaches the threshold.",
-            "",
-        ]
-    )
-    return f"{fm}\n" + "\n".join(lines)
 
 
 def apply_config(
@@ -323,7 +85,7 @@ def apply_config(
 
     gates_file = repo_root / "rules" / "gates.md"
     gates_existing = gates_file.read_text(encoding="utf-8") if gates_file.is_file() else None
-    gates_rendered = render_gates_rule(cfg)
+    gates_rendered = _render.render_gates_rule(cfg)
     if gates_existing != gates_rendered:
         rel = str(gates_file.relative_to(repo_root))
         changed.append(rel)
