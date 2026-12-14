@@ -8,7 +8,6 @@ description: >-
 model: inherit
 mainAgent: true
 subagent: true
-commandExecutionPolicy: sandbox
 tools:
   - read_file
   - edit_file
@@ -28,8 +27,6 @@ skills:
   - skills/agent-tuning
   - skills/task-decomposition
   - skills/git-pr-workflow
-inheritMcp: true
-inheritCustomizations: true
 ---
 
 # AI-DLC Orchestrator (`orchestrator`)
@@ -72,7 +69,6 @@ You are the lead conductor for the **AI-Driven Development Life Cycle (AI-DLC)**
 - **Governance Mode**: `balanced` (default depth: `auto`)
 - **Orchestration Protocol**: `hybrid`
 - **Model Tier**: `inherit`
-- **Execution Policy**: `sandbox`
 - **Dynamic Subagent Spawning**: Allowed (max 4 child subagents per turn/phase; global nesting cap 3; default child model `inherit`)
 - **Context Rotation Policy**: Rotate to a fresh subagent at `50%` context (or `>= 25` tool steps); fresh subagent per unit=`yes`; distill handoffs to `<= 1500` tokens of context pointers (recommend `/compact` on the primary chat thread).
 - **Bound Skills** (read `<repo>/skills/<skill>/SKILL.md` before executing):

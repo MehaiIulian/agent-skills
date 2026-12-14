@@ -33,6 +33,7 @@ from tune import apply_config
 from _volume import validate_levels as validate_volume_levels
 import _tuning
 import _harness
+import _render
 
 MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 RULE_MAX_BYTES = 24000
@@ -253,8 +254,13 @@ def validate_agents_and_config(
             report.error(rel, "Frontmatter 'description' must be non-empty.")
         if fm.get("model") not in VALID_MODELS_SET:
             report.error(rel, f"Invalid model: {fm.get('model')!r}")
-        if fm.get("commandExecutionPolicy") not in VALID_EXEC_POLICIES_SET:
-            report.error(rel, f"Invalid commandExecutionPolicy: {fm.get('commandExecutionPolicy')!r}")
+        for key in _render.RUNTIME_AGENT_KEYS:  # ADR-007: root role files are core-neutral
+            if key in fm:
+                report.error(
+                    rel,
+                    f"Frontmatter key {key!r} is Antigravity runtime; set it in "
+                    "harnesses/antigravity/overlay.json agent_runtime, not in agents/.",
+                )
         for tool in fm.get("tools", []):
             if tool not in VALID_ANTIGRAVITY_TOOLS_SET:
                 report.error(rel, f"Unmapped or invalid Antigravity tool: {tool!r}")
@@ -432,6 +438,41 @@ def validate_overlays(repo_root: Path, report: Report) -> None:
                 report.warning(rel, f"{field}: {message}")
 
 
+def validate_generated_agent_documents(repo_root: Path, report: Report) -> None:
+    """Core check of tracked generated agent files under `harnesses/` (BR-14, ADR-007).
+
+    Root `agents/*.md` are core-neutral, so harness runtime keys such as Antigravity's
+    `commandExecutionPolicy` / `inheritMcp` / `inheritCustomizations` are checked on the
+    generated harness copies (`harnesses/<h>/agents/<n>.md`). Missing files are drift and are
+    reported by the `apply --check` step.
+    """
+    try:
+        cfg = json.loads((repo_root / "config" / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return  # reported by validate_agents_and_config
+    agents = cfg.get("agents") if isinstance(cfg, dict) else None
+    if not isinstance(agents, dict):
+        return
+    for harness in _harness.HARNESSES:
+        if harness not in _harness.AGENT_FRONTMATTER_KEYS:
+            continue
+        for pattern in _harness.ARTIFACT_PATTERNS.get(harness, {}).get("generated", ()):
+            if not (pattern.startswith("harnesses/") and pattern.endswith("{agent}.md")):
+                continue
+            for name in sorted(agents):
+                rel = pattern.format(agent=name)
+                path = repo_root / rel
+                if not path.is_file():
+                    continue
+                try:
+                    fm, _ = parse_frontmatter(path.read_text(encoding="utf-8"))
+                except (OSError, FrontmatterError) as exc:
+                    report.error(rel, f"Frontmatter parse error: {exc}")
+                    continue
+                for where, message in _harness.check_agent_frontmatter(harness, fm, rel, expected_name=name):
+                    report.error(where, message)
+
+
 def validate_adapters(repo_root: Path, report: Report) -> None:
     """After every core check: per adapter `load_adapter` -> `validate` -> `verify_core_integrity`."""
     try:
@@ -463,6 +504,7 @@ def run_validation(repo_root: Path) -> Report:
     known_skills = validate_skills(repo_root, report)
     validate_skill_evals(repo_root, report)
     validate_agents_and_config(repo_root, known_skills, report)
+    validate_generated_agent_documents(repo_root, report)
     validate_rules(repo_root, report)
     validate_python_files(repo_root, report)
     validate_adapters(repo_root, report)

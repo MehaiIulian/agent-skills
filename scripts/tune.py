@@ -22,6 +22,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from _volume import effective_settings, volume_levels
 import _tuning
 import _harness
+import _render
 import _install_lib
 
 # Core guards are bound here, before any adapter can be loaded (BR-13a, N12).
@@ -309,12 +310,10 @@ def apply_config(
     changed: list[str] = []
 
     agents_dir = repo_root / "agents"
-    rendered_agents: dict[str, str] = {}
     for name, spec in cfg["agents"].items():
         agent_file = agents_dir / f"{name}.md"
         existing = agent_file.read_text(encoding="utf-8") if agent_file.is_file() else None
-        rendered = render_agent_document(name, spec, cfg, existing_text=existing)
-        rendered_agents[name] = rendered
+        rendered = _render.render_core_agent_document(name, spec, cfg, existing_text=existing)  # ADR-007
         if existing != rendered:
             rel = str(agent_file.relative_to(repo_root))
             changed.append(rel)

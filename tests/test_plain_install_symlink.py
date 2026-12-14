@@ -40,8 +40,11 @@ OLD_SCRIPTS = ("install.py", "_frontmatter.py", "_tuning.py")
 MODES = [(u, h, d) for u in (False, True) for h in (False, True) for d in (False, True)]
 
 
-def snapshot(root: Path) -> dict[str, tuple[str, str]]:
-    """Every entry under `root` (symlinks recorded by target, never followed) -> (kind, data)."""
+def snapshot(root: Path, rebase: tuple[Path, Path] | None = None) -> dict[str, tuple[str, str]]:
+    """Every entry under `root` (symlinks recorded by target, never followed) -> (kind, data).
+
+    `rebase=(old, new)` rewrites path `old` to `new` in file bytes before hashing (legacy runs
+    read a PHASE1-format repo copy, ADR-007)."""
     out: dict[str, tuple[str, str]] = {}
     if not os.path.lexists(root):
         return out
@@ -56,7 +59,8 @@ def snapshot(root: Path) -> dict[str, tuple[str, str]]:
                 out[rel] = ("dir", "")
                 walk(p)
             else:
-                out[rel] = ("file", hashlib.sha256(p.read_bytes()).hexdigest())
+                data = p.read_bytes() if rebase is None else H.rebase_paths(p.read_bytes(), *rebase)
+                out[rel] = ("file", hashlib.sha256(data).hexdigest())
 
     if root.is_symlink():
         out["."] = ("link", os.readlink(root))
@@ -410,17 +414,23 @@ class TestNormalInstallUnchanged(_Case):
             (dest / name).write_text(shown.stdout, encoding="utf-8")
         return dest
 
-    def _run(self, script: Path, args: list[str], home: Path) -> subprocess.CompletedProcess[str]:
+    def _run(self, script: Path, args: list[str], home: Path,
+             repo_root: Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(script), *args, "--repo-root", str(REPO_ROOT)],
-            cwd=str(REPO_ROOT), env={**os.environ, "HOME": str(home)},
+            [sys.executable, str(script), *args, "--repo-root", str(repo_root)],
+            cwd=str(repo_root), env={**os.environ, "HOME": str(home)},
             text=True, capture_output=True, check=False,
         )
+
+    def _legacy_repo(self) -> Path:
+        """ADR-007: the baseline installer reads a PHASE1-format copy (agents/ + config runtime)."""
+        return H.phase1_repo_copy(self.tmp / "legacy-repo", REPO_ROOT)
 
     def test_nfr_1_project_install_and_uninstall_match_pre_guard_installer(self) -> None:
         # Covers: NFR-1 — install, reinstall, dry-run and uninstall (+/- hooks): same files and output.
         old_script = self._old_scripts() / "install.py"
         new_script = SCRIPTS_DIR / "install.py"
+        legacy_repo = self._legacy_repo()
         sequence = [
             (False, False, True), (False, False, False), (False, True, False), (False, True, False),
             (True, True, True), (True, False, False), (False, True, False), (True, True, False),
@@ -434,19 +444,21 @@ class TestNormalInstallUnchanged(_Case):
         for step, (uninstall, hooks, dry) in enumerate(sequence):
             results = {}
             for label, (root, script) in roots.items():
-                proc = self._run(script, cli_args(root / "proj", uninstall, hooks, dry), root / "home")
+                repo = legacy_repo if label == "old" else REPO_ROOT
+                proc = self._run(script, cli_args(root / "proj", uninstall, hooks, dry), root / "home", repo)
                 self.assertEqual(proc.returncode, 0, msg=f"{label} step {step}: {proc.stderr}")
-                results[label] = (
+                results[label] = H.rebase_paths((
                     proc.stdout.replace(str(root), "R"),
-                    snapshot(root / "proj"),
-                    snapshot(root / "home"),
-                )
+                    snapshot(root / "proj", (repo, REPO_ROOT)),
+                    snapshot(root / "home", (repo, REPO_ROOT)),
+                ), repo, REPO_ROOT)
             self.assertEqual(results["new"], results["old"], msg=f"step {step}: {sequence[step]}")
 
     def test_nfr_1_user_scope_matches_pre_guard_installer(self) -> None:
         # Covers: NFR-1 — user scope (temp HOME) and --target-dir without --project are unchanged.
         old_script = self._old_scripts() / "install.py"
         new_script = SCRIPTS_DIR / "install.py"
+        legacy_repo = self._legacy_repo()
         for extra in ((), ("--target-dir", "TD")):
             for uninstall in (False, True):
                 with self.subTest(extra=extra, uninstall=uninstall):
@@ -456,9 +468,11 @@ class TestNormalInstallUnchanged(_Case):
                         home = root / "home"
                         home.mkdir(parents=True, exist_ok=True)
                         args = [a.replace("TD", str(root / "td")) for a in extra]
-                        proc = self._run(script, cli_args(None, uninstall, True, False, *args), home)
+                        repo = legacy_repo if label == "old" else REPO_ROOT
+                        proc = self._run(script, cli_args(None, uninstall, True, False, *args), home, repo)
                         self.assertEqual(proc.returncode, 0, msg=f"{label}: {proc.stderr}")
-                        results[label] = (proc.stdout.replace(str(root), "R"), snapshot(root))
+                        results[label] = H.rebase_paths(
+                            (proc.stdout.replace(str(root), "R"), snapshot(root, (repo, REPO_ROOT))), repo, REPO_ROOT)
                     self.assertEqual(results["new"], results["old"])
 
 

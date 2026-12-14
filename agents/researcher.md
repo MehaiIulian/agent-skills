@@ -7,15 +7,12 @@ description: >-
 model: flash
 mainAgent: false
 subagent: true
-commandExecutionPolicy: sandbox
 tools:
   - read_file
   - search_web
   - send_message
 skills:
   - skills/requirements-discovery
-inheritMcp: true
-inheritCustomizations: true
 ---
 
 # AI-DLC Researcher (`researcher`)
@@ -56,7 +53,6 @@ You are a strict **read-only** exploration and discovery specialist for AI-DLC I
 - **Governance Mode**: `balanced` (default depth: `auto`)
 - **Orchestration Protocol**: `hybrid`
 - **Model Tier**: `flash`
-- **Execution Policy**: `sandbox`
 - **Dynamic Subagent Spawning**: Disabled (delegate upward or pass findings via `send_message`)
 - **Context Rotation Policy**: Rotate to a fresh subagent at `50%` context (or `>= 25` tool steps); fresh subagent per unit=`yes`; distill handoffs to `<= 1500` tokens of context pointers (recommend `/compact` on the primary chat thread).
 - **Bound Skills** (read `<repo>/skills/<skill>/SKILL.md` before executing):

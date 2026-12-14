@@ -99,3 +99,74 @@ def merge_claude_hooks(settings: dict[str, Any], command: str | None, repo_root:
 CC = adapter(CLAUDE)
 AG = adapter(ANTIGRAVITY)
 render_home_note = _install_lib.render_home_note
+
+
+# ---------------------------------------------------------------------------
+# PHASE1-format repo copies for legacy-reference parity runs (ADR-007 / D4)
+# ---------------------------------------------------------------------------
+_COPY_IGNORE = (".git", "__pycache__", "*.pyc", "worktrees")
+
+
+def to_phase1_format(repo: Path) -> Path:
+    """Rewrite `repo` in place into the layout the pre-cutover scripts read.
+
+    Since ADR-007 the root `agents/*.md` are core-neutral and the Antigravity runtime fields live
+    in `harnesses/antigravity/overlay*.json` `agent_runtime` (D4). Legacy (PHASE1) scripts expect
+    full Antigravity documents in `agents/` and the runtime fields in each config agent: take the
+    agent files from `harnesses/antigravity/agents/` and merge the overlay runtime into
+    `config/config.json` (overlay.json) and `config/defaults.json` (overlay.defaults.json) where a
+    field is absent. Returns `repo`.
+    """
+    ag_agents = repo / "harnesses" / ANTIGRAVITY / "agents"
+    for src in sorted(ag_agents.glob("*.md")):
+        (repo / "agents" / src.name).write_bytes(src.read_bytes())
+    for cfg_name, overlay_name in (("config.json", "overlay.json"), ("defaults.json", "overlay.defaults.json")):
+        cfg_path = repo / "config" / cfg_name
+        overlay_path = repo / "harnesses" / ANTIGRAVITY / overlay_name
+        if not (cfg_path.is_file() and overlay_path.is_file()):
+            continue
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        runtime = json.loads(overlay_path.read_text(encoding="utf-8")).get("agent_runtime", {}).get("agents", {})
+        missing = False
+        for name, spec in cfg.get("agents", {}).items():
+            for key, value in runtime.get(name, {}).items():
+                if key not in spec:
+                    spec[key] = value
+                    missing = True
+        if missing:
+            cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    return repo
+
+
+def phase1_repo_copy(dest: Path, repo_root: Path = ROOT) -> Path:
+    """Full copy of `repo_root` at `dest`, converted by `to_phase1_format` (legacy reference input)."""
+    import shutil
+
+    base_ignore = shutil.ignore_patterns(*_COPY_IGNORE)
+
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        skipped = set(base_ignore(directory, names))
+        if Path(directory) == Path(repo_root):  # runtime state only; tracked eval fixtures keep `.aidlc/`
+            skipped |= {".aidlc"} & set(names)
+        return skipped
+
+    shutil.copytree(repo_root, dest, symlinks=True, ignore=ignore)
+    return to_phase1_format(dest)
+
+
+def rebase_paths(obj: Any, old: Path | str, new: Path | str) -> Any:
+    """`obj` with every occurrence of path `old` replaced by `new` (str/bytes, nested containers).
+
+    A legacy run reads a PHASE1 copy at `old`; rebasing its outputs onto the live repo path lets the
+    tests compare them with the current scripts' outputs byte for byte.
+    """
+    old_s, new_s = str(old), str(new)
+    if isinstance(obj, str):
+        return obj.replace(old_s, new_s)
+    if isinstance(obj, bytes):
+        return obj.replace(old_s.encode(), new_s.encode())
+    if isinstance(obj, dict):
+        return {rebase_paths(k, old, new): rebase_paths(v, old, new) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(rebase_paths(v, old, new) for v in obj)
+    return obj

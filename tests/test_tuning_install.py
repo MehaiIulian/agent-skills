@@ -133,13 +133,16 @@ class TestUntunedInstallUnchanged(_TmpCase):
         baseline_scripts(self, old_scripts, ("install.py", "_frontmatter.py"))
         golden = self.tmp / "golden"
         golden.mkdir()
+        # ADR-007: the baseline installer reads a PHASE1-format copy; its paths are rebased onto REPO_ROOT.
+        legacy_repo = H.phase1_repo_copy(self.tmp / "legacy-repo", REPO_ROOT)
         p_old = run_install("claude-code", "--project", str(golden), "--with-hooks",
-                            "--repo-root", str(REPO_ROOT), home=self.home, script=old_scripts / "install.py")
+                            "--repo-root", str(legacy_repo), home=self.home, script=old_scripts / "install.py")
         self.assertEqual(p_old.returncode, 0, msg=p_old.stderr)
         p_new = run_install("claude-code", "--project", str(self.proj), "--with-hooks", home=self.home)
         self.assertEqual(p_new.returncode, 0, msg=p_new.stderr)
-        self.assertEqual(tree(self.base), tree(golden / ".claude"))
-        self.assertEqual(p_new.stdout.replace(str(self.proj), "P"), p_old.stdout.replace(str(golden), "P"))
+        self.assertEqual(tree(self.base), H.rebase_paths(tree(golden / ".claude"), legacy_repo, REPO_ROOT))
+        self.assertEqual(p_new.stdout.replace(str(self.proj), "P"),
+                         H.rebase_paths(p_old.stdout, legacy_repo, REPO_ROOT).replace(str(golden), "P"))
 
     def test_br_1_untuned_install_renders_repo_agents_and_rule_without_manifest(self) -> None:
         # Covers: BR-1

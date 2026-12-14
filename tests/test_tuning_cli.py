@@ -790,11 +790,14 @@ class TestGlobalOnlyAndUnchanged(_CliCase):
         # (PRE_TUNING_BASELINE tune.py with the baseline modules it imports).
         old = self.tmp / "old" / "scripts"
         baseline_scripts(self, old, ("tune.py", "_volume.py", "_frontmatter.py", "install.py"))
+        # ADR-007: the baseline CLI reads a PHASE1-format copy; its paths are rebased onto REPO_ROOT.
+        legacy_repo = H.phase1_repo_copy(self.tmp / "legacy-repo", REPO_ROOT)
         for args in (["show"], ["apply", "--dry-run"], ["apply", "--check"]):
-            p_old = self.tune("--repo-root", str(REPO_ROOT), *args, script=old / "tune.py")
+            p_old = self.tune("--repo-root", str(legacy_repo), *args, script=old / "tune.py")
             p_new = self.tune(*args)
             self.assertEqual((p_new.returncode, p_new.stdout, p_new.stderr),
-                             (p_old.returncode, p_old.stdout, p_old.stderr), msg=args)
+                             H.rebase_paths((p_old.returncode, p_old.stdout, p_old.stderr), legacy_repo, REPO_ROOT),
+                             msg=args)
 
 
 class TestReadOnlySpawnLockGlobal(_CliCase):

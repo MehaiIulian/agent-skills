@@ -180,6 +180,80 @@ class AntigravityHookFloorInstallTests(_RepoCopyCase):
         self.assertFalse(os.path.lexists(plugin))
 
 
+def _outside_tuning_block(text: str) -> str:
+    from _frontmatter import TUNING_END_MARKER, TUNING_START_MARKER, parse_frontmatter
+
+    _, body = parse_frontmatter(text)
+    start = body.index(TUNING_START_MARKER)
+    end = body.index(TUNING_END_MARKER) + len(TUNING_END_MARKER)
+    return body[:start] + body[end:]
+
+
+class CoreNeutralAgentsTests(unittest.TestCase):
+    """ADR-007 / U6: root agents/*.md are core role files; the prose outside the tuning markers is
+    byte-identical to the Antigravity files (which equal PHASE1_BASE agents/*.md, goldens)."""
+
+    def setUp(self) -> None:
+        self.cfg = json.loads((ROOT / "config/config.json").read_text(encoding="utf-8"))
+
+    def test_root_agents_have_core_frontmatter_and_no_runtime_line(self) -> None:
+        import _render
+        from _frontmatter import parse_frontmatter
+
+        for name, spec in self.cfg["agents"].items():
+            with self.subTest(agent=name):
+                text = (ROOT / "agents" / f"{name}.md").read_text(encoding="utf-8")
+                fm, body = parse_frontmatter(text)
+                self.assertEqual(list(fm), list(_render.CORE_AGENT_KEYS))
+                self.assertNotIn("Execution Policy", body)
+                self.assertEqual(text, _render.render_core_agent_document(name, spec, self.cfg, existing_text=text))
+
+    def test_root_agent_prose_outside_tuning_markers_is_unchanged(self) -> None:
+        for name in self.cfg["agents"]:
+            with self.subTest(agent=name):
+                root = (ROOT / "agents" / f"{name}.md").read_text(encoding="utf-8")
+                ag = (ROOT / "harnesses/antigravity/agents" / f"{name}.md").read_text(encoding="utf-8")
+                self.assertEqual(_outside_tuning_block(root), _outside_tuning_block(ag))
+
+
+class CoreNeutralAgentsValidationTests(_RepoCopyCase):
+    """ADR-007 / U6: validate.py rejects runtime keys in root agents and checks the Antigravity
+    runtime frontmatter on the generated harnesses/antigravity/agents/*.md (core check)."""
+
+    def _errors(self) -> list[dict]:
+        import validate
+
+        return [f for f in validate.run_validation(self.repo).findings if f["severity"] == "error"]
+
+    def test_repo_copy_is_clean(self) -> None:
+        self.assertEqual(self._errors(), [])
+
+    def test_runtime_key_in_root_agent_is_an_error(self) -> None:
+        path = self.repo / "agents" / "developer.md"
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("\ntools:\n", "\ncommandExecutionPolicy: sandbox\ntools:\n", 1), encoding="utf-8")
+        hits = [e for e in self._errors() if e["file"] == "agents/developer.md" and "commandExecutionPolicy" in e["message"]]
+        self.assertEqual(len(hits), 1, self._errors())
+        self.assertIn("harnesses/antigravity/overlay.json", hits[0]["message"])
+
+    def test_invalid_runtime_value_in_antigravity_agent_is_an_error(self) -> None:
+        for key, bad in (("commandExecutionPolicy: sandbox", "commandExecutionPolicy: eager"),
+                         ("inheritMcp: true", "inheritMcp: maybe"),
+                         ("inheritCustomizations: true", "inheritCustomizations: maybe")):
+            with self.subTest(key=key):
+                path = self.repo / "harnesses/antigravity/agents/verifier.md"
+                original = path.read_text(encoding="utf-8")
+                self.assertIn(key, original)
+                path.write_text(original.replace(key, bad, 1), encoding="utf-8")
+                try:
+                    field = key.split(":", 1)[0]
+                    hits = [e for e in self._errors() if e["file"] == "harnesses/antigravity/agents/verifier.md"
+                            and e["message"].startswith(f"{field}:")]
+                    self.assertEqual(len(hits), 1, self._errors())
+                finally:
+                    path.write_text(original, encoding="utf-8")
+
+
 class UntrackedAgentsOverlayErrorTests(unittest.TestCase):
     def test_broken_overlay_is_not_a_traceback(self) -> None:
         import tune

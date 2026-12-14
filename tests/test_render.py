@@ -64,10 +64,14 @@ class RenderByteEqualityTests(unittest.TestCase):
     def test_br_15_full_agent_document_equals_tune_and_committed_file(self) -> None:
         for name, spec in self.cfg["agents"].items():
             with self.subTest(agent=name):
-                existing = self.existing(name)
+                # ADR-007: the full (Antigravity-format) document is the committed harness file;
+                # the root role file is its core-neutral rendering.
+                existing = (REPO_ROOT / "harnesses" / "antigravity" / "agents" / f"{name}.md").read_text(encoding="utf-8")
                 rendered = _render.render_agent_document(name, spec, self.cfg, existing_text=existing)
                 self.assertEqual(rendered, tune.render_agent_document(name, spec, self.cfg, existing))
                 self.assertEqual(rendered, existing)
+                root = self.existing(name)
+                self.assertEqual(_render.render_core_agent_document(name, spec, self.cfg, existing_text=root), root)
                 self.assertEqual(
                     _render.render_agent_document(name, spec, self.cfg),
                     tune.render_agent_document(name, spec, self.cfg),

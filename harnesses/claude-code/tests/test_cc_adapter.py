@@ -246,11 +246,91 @@ def copy_repo(dst: Path) -> Path:
     return dst
 
 
+def _to_phase1_format(repo: Path) -> None:
+    """ADR-007 / D4: rewrite `repo` in place into the layout PHASE1_BASE scripts read.
+
+    Root `agents/*.md` are core-neutral now; the full documents are `harnesses/antigravity/agents/`
+    and the runtime fields live in the Antigravity overlay `agent_runtime`. The legacy reference
+    needs them in `agents/` and in each config agent (merged only where absent).
+    """
+    for src in sorted((repo / "harnesses" / "antigravity" / "agents").glob("*.md")):
+        (repo / "agents" / src.name).write_bytes(src.read_bytes())
+    for cfg_name, overlay_name in (("config.json", "overlay.json"), ("defaults.json", "overlay.defaults.json")):
+        cfg_path, overlay_path = repo / "config" / cfg_name, repo / "harnesses" / "antigravity" / overlay_name
+        if not (cfg_path.is_file() and overlay_path.is_file()):
+            continue
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        runtime = json.loads(overlay_path.read_text(encoding="utf-8")).get("agent_runtime", {}).get("agents", {})
+        merged = False
+        for name, spec in cfg.get("agents", {}).items():
+            for key, value in runtime.get(name, {}).items():
+                if key not in spec:
+                    spec[key], merged = value, True
+        if merged:
+            cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+
+
+_LEGACY_REPO: list[Path] = []  # lazily built PHASE1-format copy of REPO (legacy reference input)
+
+
+def _legacy_repo_for_live() -> Path:
+    if not _LEGACY_REPO:
+        root = Path(tempfile.mkdtemp(prefix="aidlc-cc-legacy-repo-")).resolve()
+        atexit.register(shutil.rmtree, root, True)
+        _to_phase1_format(copy_repo(root / "agent-skills"))
+        _LEGACY_REPO.append(root / "agent-skills")
+    return _LEGACY_REPO[0]
+
+
+def rebase_legacy(obj: Any) -> Any:
+    """Legacy outputs with the PHASE1 copy path rewritten to REPO (str/bytes, nested containers)."""
+    if not _LEGACY_REPO:
+        return obj
+    old, new = str(_LEGACY_REPO[0]), str(REPO)
+    if isinstance(obj, str):
+        return obj.replace(old, new)
+    if isinstance(obj, bytes):
+        return obj.replace(old.encode(), new.encode())
+    if isinstance(obj, dict):
+        return {rebase_legacy(k): rebase_legacy(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(rebase_legacy(v) for v in obj)
+    return obj
+
+
+@contextlib.contextmanager
+def phase1_input(repo: Path) -> Iterator[Path]:
+    """The repo root the legacy reference reads for `repo`.
+
+    REPO itself -> the cached PHASE1 copy (outputs are rebased in `ParityCase.run_both`); a scenario
+    copy -> converted in place and restored afterwards, so the recorded tree matches the adapter run.
+    """
+    if Path(repo).resolve() == REPO.resolve():
+        yield _legacy_repo_for_live()
+        return
+    saved = {p: p.read_bytes() for p in [*(repo / "agents").glob("*.md"), repo / "config" / "config.json",
+                                          repo / "config" / "defaults.json"] if p.is_file()}
+    _to_phase1_format(repo)
+    try:
+        yield repo
+    finally:
+        for path, data in saved.items():
+            path.write_bytes(data)
+
+
+def _same_as_repo(project: Path | None, repo: Path, legacy_repo: Path) -> Path | None:
+    """A self-install target (`project` == `repo`) maps onto the legacy input root too."""
+    if project is not None and Path(project).resolve() == Path(repo).resolve():
+        return legacy_repo
+    return project
+
+
 def legacy_install(repo: Path, **kw: Any) -> list[str]:
     assert LEGACY is not None
-    with LEGACY.active():
+    with phase1_input(repo) as legacy_repo, LEGACY.active():
         return LEGACY.install.install_claude_code(
-            repo_root=repo, scope=kw.get("scope", "project"), project=kw.get("project"),
+            repo_root=legacy_repo, scope=kw.get("scope", "project"),
+            project=_same_as_repo(kw.get("project"), repo, legacy_repo),
             target_dir=kw.get("target_dir"), method=kw.get("method", "copy"), dry_run=kw.get("dry_run", False),
             uninstall=kw.get("uninstall", False), force=kw.get("force", False), components=kw.get("components"),
             **({"skills": list(kw["skills"])} if kw.get("skills") is not None else {}),
@@ -272,8 +352,9 @@ def adapter_install(repo: Path, **kw: Any) -> list[str]:
 
 def legacy_sync(repo: Path, project: Path, check: bool, dry_run: bool) -> list[str]:
     assert LEGACY is not None
-    with LEGACY.active():
-        return LEGACY.install.sync_project_install(repo, project, check, dry_run)
+    with phase1_input(repo) as legacy_repo, LEGACY.active():
+        return LEGACY.install.sync_project_install(legacy_repo, _same_as_repo(project, repo, legacy_repo),
+                                                   check, dry_run)
 
 
 class _Recorder:
@@ -324,6 +405,8 @@ class ParityCase(unittest.TestCase):
                     _Recorder.current = None
                 results.append((value, recorder.steps))
         (ref_value, ref_steps), (new_value, new_steps) = results
+        if LEGACY:
+            ref_value, ref_steps = rebase_legacy((ref_value, ref_steps))
         if expect_ok:
             self.assertIn("ok", [v[0] for v in ref_value if isinstance(v, tuple)], msg="scenario never ran an install")
         self.assertEqual(new_value, ref_value, msg=PARITY_REFERENCE)
@@ -606,6 +689,16 @@ class TestReviewScenarios(ParityCase):
             text = text.replace("name: verifier\n", "name: verifier-x\n", 1).replace(
                 "- **Agent**: `verifier`", "- **Agent**: `verifier-x`", 1)
             (repo / "agents" / "verifier-x.md").write_text(text, encoding="utf-8")
+            # ...and its Antigravity file + overlay runtime entry (ADR-007 / D4), as `create-agent` writes them.
+            ag_dir = repo / "harnesses" / "antigravity"
+            ag_text = (ag_dir / "agents" / "verifier.md").read_text(encoding="utf-8")
+            ag_text = ag_text.replace("name: verifier\n", "name: verifier-x\n", 1).replace(
+                "- **Agent**: `verifier`", "- **Agent**: `verifier-x`", 1)
+            (ag_dir / "agents" / "verifier-x.md").write_text(ag_text, encoding="utf-8")
+            overlay = read_json(ag_dir / "overlay.json")
+            runtime = overlay["agent_runtime"]["agents"]
+            runtime["verifier-x"] = dict(runtime["verifier"])
+            (ag_dir / "overlay.json").write_text(json.dumps(overlay, indent=2) + "\n", encoding="utf-8")
             proj = work / "proj"
             proj.mkdir()
             return [outcome(lambda: run(repo, project=proj)), outcome(lambda: run(repo, scope="user")),
