@@ -84,6 +84,7 @@ class Legacy:
 
 
 EXTRACT_PREFIX = "u4-phase1-"
+EXTRACT_MARKER = ".aidlc-u4-legacy-extract"  # written by `_load_legacy`; purge needs it (U4 security r3 LOW-1)
 STALE_EXTRACT_AGE = 3600  # seconds; a whole suite run takes seconds
 
 
@@ -91,8 +92,9 @@ def _purge_stale_extracts(tmp_root: Path, now: float | None = None) -> list[Path
     """Security A2: remove extracts a killed run left behind (SIGKILL skips `atexit`).
 
     Only `u4-phase1-*` entries that are real directories (not symlinks), owned by the current user,
-    unmodified for STALE_EXTRACT_AGE and holding nothing but this suite's `scripts/` extract (or nothing:
-    killed before extracting) are removed; returns them. Without `os.getuid` nothing is removed.
+    unmodified for STALE_EXTRACT_AGE, carrying this suite's EXTRACT_MARKER as a regular file and holding
+    nothing else but the `scripts/` extract (or nothing: killed before extracting) are removed; returns
+    the ones actually gone afterwards. Without `os.getuid` nothing is removed.
     """
     getuid = getattr(os, "getuid", None)
     if getuid is None:
@@ -103,12 +105,14 @@ def _purge_stale_extracts(tmp_root: Path, now: float | None = None) -> list[Path
         try:
             st = path.lstat()
             if (not stat.S_ISDIR(st.st_mode) or st.st_uid != getuid() or now - st.st_mtime < STALE_EXTRACT_AGE
-                    or set(os.listdir(path)) - {"scripts"}):
+                    or set(os.listdir(path)) - {"scripts", EXTRACT_MARKER}
+                    or not stat.S_ISREG((path / EXTRACT_MARKER).lstat().st_mode)):
                 continue
         except OSError:
             continue
         shutil.rmtree(path, ignore_errors=True)
-        removed.append(path)
+        if not os.path.lexists(path):
+            removed.append(path)
     return removed
 
 
@@ -128,6 +132,7 @@ def _load_legacy(tmp_root: Path | None = None) -> Legacy | None:
                          env=env, capture_output=True, check=True).stdout
     dst = Path(tempfile.mkdtemp(prefix=EXTRACT_PREFIX, dir=root)).resolve()
     atexit.register(shutil.rmtree, dst, True)
+    (dst / EXTRACT_MARKER).write_text("", encoding="utf-8")
     with tarfile.open(fileobj=io.BytesIO(tar)) as archive:
         archive.extractall(dst, filter="data")
     return Legacy(dst / "scripts")
@@ -937,17 +942,28 @@ class TestReferenceLoader(unittest.TestCase):
             old = 1_000_000.0
             now = old + STALE_EXTRACT_AGE + 1
 
-            def make(name: str, entries: tuple[str, ...] = ("scripts",), mtime: float = old) -> Path:
+            def make(name: str, entries: tuple[str, ...] = ("scripts",), mtime: float = old,
+                     marker: bool = True) -> Path:
                 path = root / name
                 path.mkdir()
                 for entry in entries:
                     (path / entry).mkdir()
+                if marker:
+                    (path / EXTRACT_MARKER).write_text("", encoding="utf-8")
                 os.utime(path, (mtime, mtime))
                 return path
 
             stale, empty = make("u4-phase1-stale"), make("u4-phase1-empty", ())
+            # U4 security r3 LOW-1: a look-alike dir without this suite's marker is never deleted.
+            foreign = make("u4-phase1-x", marker=False)
+            (foreign / "scripts" / "data.txt").write_text("keep", encoding="utf-8")
+            os.utime(foreign, (old, old))
+            linked_marker = make("u4-phase1-linkmark", marker=False)
+            (linked_marker / EXTRACT_MARKER).symlink_to(target_file := root / "marker-target")
+            target_file.write_text("", encoding="utf-8")
+            os.utime(linked_marker, (old, old))
             kept = [make("u4-phase1-fresh", mtime=now - 60), make("u4-phase1-extra", ("scripts", "other")),
-                    make("u4-phase2-stale")]
+                    make("u4-phase2-stale"), foreign, linked_marker]
             target = make("outside")
             (root / "u4-phase1-link").symlink_to(target, target_is_directory=True)
             (root / "u4-phase1-file").write_text("", encoding="utf-8")
@@ -959,8 +975,23 @@ class TestReferenceLoader(unittest.TestCase):
                 self.assertEqual(_purge_stale_extracts(root, now), [])  # another user's dirs
             self.assertEqual(_purge_stale_extracts(root, now), [empty, stale])
             self.assertEqual(sorted(p.name for p in root.iterdir()),
-                             sorted([p.name for p in kept] + ["outside", "u4-phase1-link", "u4-phase1-file"]))
+                             sorted([p.name for p in kept] + ["outside", "u4-phase1-link", "u4-phase1-file",
+                                                              "marker-target"]))
             self.assertTrue((target / "scripts").is_dir())
+            self.assertEqual((foreign / "scripts" / "data.txt").read_text(encoding="utf-8"), "keep")
+
+    def test_purge_reports_only_paths_actually_removed(self) -> None:
+        # U4 security r3 LOW-2: a dir rmtree could not remove is not reported.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "u4-phase1-stuck"
+            (path / "scripts").mkdir(parents=True)
+            (path / EXTRACT_MARKER).write_text("", encoding="utf-8")
+            os.utime(path, (1.0, 1.0))
+            if not hasattr(os, "getuid"):
+                self.skipTest("no owner check: purge never deletes")
+            with mock.patch.object(shutil, "rmtree"):
+                self.assertEqual(_purge_stale_extracts(root, STALE_EXTRACT_AGE + 10.0), [])
 
 
 class TestOverlayPrecedence(unittest.TestCase):
