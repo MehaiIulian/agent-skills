@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO_ROOT / "scripts"
@@ -85,6 +86,31 @@ def layout_sources(repo: Path) -> list[Path]:
     return [repo / n for n in ("README.md", "config", "scripts", "skills")] + [
         repo / "harnesses" / "antigravity" / "plugin.json"
     ]
+
+
+def assert_all_modes_refused(tc: unittest.TestCase, dst: Path, repo: Path, *watched: Path) -> None:
+    """Step 0 refuses dst in every mode (install, dry-run, uninstall, uninstall dry-run, check)
+    and every watched tree keeps its hash."""
+    before = [tree_hash(w) for w in watched]
+    sources = layout_sources(repo)
+    calls = {
+        "install": lambda: lib.prepare_plugin_dir(dst, repo, sources, False),
+        "dry-run": lambda: lib.prepare_plugin_dir(dst, repo, sources, True),
+        "uninstall": lambda: lib.remove_plugin_dir(dst, repo, sources, False),
+        "uninstall dry-run": lambda: lib.remove_plugin_dir(dst, repo, sources, True),
+        "check": lambda: lib.check_plugin_destination(dst, repo, sources),
+    }
+    for label, call in calls.items():
+        with tc.subTest(mode=label, dst=str(dst)):
+            with tc.assertRaises(ValueError):
+                call()
+            tc.assertEqual([tree_hash(w) for w in watched], before)
+
+
+def write_plugin_json(directory: Path) -> None:
+    """Mark `directory` as a previous plugin install (D14: top-level plugin.json)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "plugin.json").write_text("{}\n", encoding="utf-8")
 
 
 class VerbatimGuardTests(unittest.TestCase):
@@ -283,6 +309,7 @@ class DestinationStepZeroTests(unittest.TestCase):
     def test_br_12_real_dir_entries_removed_without_following(self) -> None:
         dst = self.root / "plugins" / "agent-skills"
         (dst / "old").mkdir(parents=True)
+        write_plugin_json(dst)
         (dst / "old" / "f.txt").write_text("x", encoding="utf-8")
         (dst / "skills").symlink_to(self.repo / "skills", target_is_directory=True)
         (dst / "inner").mkdir()
@@ -299,6 +326,7 @@ class DestinationStepZeroTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(dst))
         self.assertIsNone(lib.remove_plugin_dir(dst, self.repo, self.sources, True))
         (dst / "x").mkdir(parents=True)
+        write_plugin_json(dst)
         self.assertEqual(
             lib.remove_plugin_dir(dst, self.repo, self.sources, True), f"[dry-run] remove {dst}"
         )
@@ -310,6 +338,7 @@ class DestinationStepZeroTests(unittest.TestCase):
         lib.prepare_plugin_dir(dst, self.repo, self.sources, False)
         self.assertTrue(dst.is_dir() and not dst.is_symlink())
         (dst / "f").write_text("x", encoding="utf-8")
+        write_plugin_json(dst)
         lib.prepare_plugin_dir(dst, self.repo, self.sources, False)
         self.assertEqual(list(dst.iterdir()), [])
         self.assertEqual(lib.remove_plugin_dir(dst, self.repo, self.sources, False), f"removed: {dst}")
@@ -339,6 +368,120 @@ class DestinationStepZeroTests(unittest.TestCase):
                 lib.check_plugin_destination(locked / "inner" / "agent-skills", self.repo, self.sources)
         finally:
             locked.chmod(0o755)
+
+    def test_br_12_d14_plain_user_dir_refused(self) -> None:
+        dst = self.root / "wrong" / "agent-skills"
+        (dst / "notes").mkdir(parents=True)
+        (dst / "notes" / "todo.txt").write_text("mine\n", encoding="utf-8")
+        assert_all_modes_refused(self, dst, self.repo, self.repo, dst)
+
+    def test_br_12_d14_plugin_json_must_be_a_regular_file(self) -> None:
+        dst = self.root / "wrong" / "agent-skills"
+        (dst / "plugin.json").mkdir(parents=True)
+        (dst / "plugin.json" / "x").write_text("x", encoding="utf-8")
+        assert_all_modes_refused(self, dst, self.repo, self.repo, dst)
+        shutil.rmtree(dst / "plugin.json")
+        (dst / "plugin.json").symlink_to(self.repo / "plugin.json")
+        assert_all_modes_refused(self, dst, self.repo, self.repo, dst)
+
+    def test_br_12_d14_empty_dir_or_previous_install_reused(self) -> None:
+        dst = self.root / "plugins" / "agent-skills"
+        dst.mkdir(parents=True)
+        lib.prepare_plugin_dir(dst, self.repo, self.sources, False)
+        self.assertEqual(list(dst.iterdir()), [])
+        write_plugin_json(dst)
+        (dst / "skills").mkdir()
+        lib.prepare_plugin_dir(dst, self.repo, self.sources, False)
+        self.assertEqual(list(dst.iterdir()), [])
+        write_plugin_json(dst)
+        self.assertEqual(lib.remove_plugin_dir(dst, self.repo, self.sources, False), f"removed: {dst}")
+
+    def test_br_12_dot_dot_and_root_names_refused(self) -> None:
+        # check only: never run a destructive mode against these names.
+        for dst in (Path("/"), self.root / "missing" / "..", self.root / ".."):
+            with self.subTest(dst=str(dst)):
+                with self.assertRaises(ValueError):
+                    lib.check_plugin_destination(dst, self.repo, self.sources)
+
+    def test_br_12_tracked_check_is_case_insensitive(self) -> None:
+        assert_all_modes_refused(self, self.repo / ".agents" / "X" / "AGENT-SKILLS", self.repo, self.repo)
+
+    def test_br_12_destination_inside_external_layout_source_refused(self) -> None:
+        ext = self.root / "ext"
+        (ext / "s").mkdir(parents=True)
+        (ext / "s" / "SKILL.md").write_text("skill\n", encoding="utf-8")
+        shutil.rmtree(self.repo / "skills")
+        (self.repo / "skills").symlink_to(ext, target_is_directory=True)
+        plugins = self.root / "plugins"
+        plugins.symlink_to(ext, target_is_directory=True)
+        for dst in (ext / "agent-skills", ext / "s" / "agent-skills", plugins / "agent-skills"):
+            assert_all_modes_refused(self, dst, self.repo, self.repo, ext)
+
+    def test_br_12_no_git_repo_ancestor_refused(self) -> None:
+        holder = self.root / "n" / "agent-skills"
+        plain = make_repo(holder, with_git=False)
+        write_plugin_json(holder)
+        assert_all_modes_refused(self, holder, plain, holder)
+        assert_all_modes_refused(self, self.root / "n", plain, holder)
+
+    def test_nfr_1_unresolvable_parent_fails_closed_with_value_error(self) -> None:
+        loop = self.root / "loop"
+        loop.symlink_to(loop)
+        with self.assertRaises(ValueError):
+            lib.check_plugin_destination(loop / "agent-skills", self.repo, self.sources)
+        with mock.patch.object(Path, "resolve", side_effect=RuntimeError("Symlink loop")):
+            with self.assertRaises(ValueError):
+                lib.check_plugin_destination(self.root / "plugins" / "agent-skills", self.repo, self.sources)
+
+
+@unittest.skipUnless(HAS_GIT, "git is required")
+class NestedLayoutAndGitFailureTests(unittest.TestCase):
+    """D12(a) / F-1 / M-3 (E1): main clone nested under the destination, worktree elsewhere;
+    F-3: the git common dir is still found when git cannot run, refused when rev-parse fails."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name).resolve()
+        self.holder = self.root / "n" / "agent-skills"
+        self.main = make_repo(self.holder)  # <tmp>/n/agent-skills/agent-skills
+        self.wt = self.root / "elsewhere" / "wt"
+        git(self.main, "worktree", "add", "-q", str(self.wt))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_br_12_e1_destination_holding_main_clone_refused(self) -> None:
+        assert_all_modes_refused(self, self.holder, self.wt, self.holder)
+        self.assertTrue((self.main / ".git").is_dir())
+
+    def test_br_12_d12a_common_dir_ancestor_refused_even_with_plugin_json(self) -> None:
+        write_plugin_json(self.holder)
+        assert_all_modes_refused(self, self.holder, self.wt, self.holder)
+        self.assertTrue((self.main / ".git").is_dir())
+
+    def test_br_12_worktree_ancestor_refused(self) -> None:
+        ancestor = self.root / "elsewhere"
+        write_plugin_json(ancestor)
+        assert_all_modes_refused(self, ancestor, self.wt, ancestor, self.holder)
+
+    def test_br_12_common_dir_found_when_git_cannot_run(self) -> None:
+        with mock.patch.object(lib, "_run_git", return_value=None):
+            for dst in (self.main / ".git" / "agent-skills", self.holder):
+                write_plugin_json(self.holder)
+                assert_all_modes_refused(self, dst, self.wt, self.holder)
+            lib.check_plugin_destination(self.wt / ".agents" / "plugins" / "agent-skills", self.wt, [])
+
+    def test_br_12_unparsable_git_file_refused_when_git_cannot_run(self) -> None:
+        (self.wt / ".git").write_text("not a gitdir line\n", encoding="utf-8")
+        with mock.patch.object(lib, "_run_git", return_value=None):
+            with self.assertRaises(ValueError):
+                lib.check_plugin_destination(self.root / "plugins" / "agent-skills", self.wt, [])
+
+    def test_br_12_rev_parse_failure_refused(self) -> None:
+        broken = make_repo(self.root / "broken", with_git=False)
+        (broken / ".git").write_text("gitdir: /nonexistent-aidlc-gitdir\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            lib.check_plugin_destination(self.root / "plugins" / "agent-skills", broken, [])
 
 
 @unittest.skipUnless(HAS_GIT, "git is required")
@@ -394,6 +537,11 @@ class WorktreeAndForeignCloneTests(unittest.TestCase):
         (other / ".git").write_text("gitdir: /nowhere\n", encoding="utf-8")
         self.run_all_modes(other, other)
 
+    def test_br_12_d14_bare_clone_refused(self) -> None:
+        bare = self.root / "bare" / lib.PLUGIN_NAME
+        git(self.root, "clone", "-q", "--bare", str(self.main), str(bare))
+        assert_all_modes_refused(self, bare, self.wt, bare, self.main)
+
     def test_br_12_worktree_self_install_still_allowed(self) -> None:
         dst = self.wt / ".agents" / "plugins" / "agent-skills"
         lib.prepare_plugin_dir(dst, self.wt, layout_sources(self.wt), False)
@@ -423,6 +571,43 @@ class PassThroughAndCopyTests(unittest.TestCase):
         self.assertNotIn("config/.env", tracked)
         no_git = make_repo(self.root / "plain", with_git=False)
         self.assertIsNone(lib.tracked_files(no_git))
+
+    def test_br_12_tracked_files_none_only_when_git_cannot_run(self) -> None:
+        with mock.patch.object(lib, "_run_git", return_value=None):
+            self.assertIsNone(lib.tracked_files(self.repo))
+        broken = make_repo(self.root / "broken", with_git=False)
+        (broken / ".git").write_text("gitdir: /nonexistent-aidlc-gitdir\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            lib.tracked_files(broken)
+        with self.assertRaises(ValueError):
+            lib.pass_through_entries(broken)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores permissions")
+    def test_nfr_1_unreadable_source_entry_fails_closed(self) -> None:
+        locked = self.repo / "skills" / "locked"
+        (locked / "inner").mkdir(parents=True)
+        locked.chmod(0o644)
+        out = self.root / "out"
+        try:
+            with self.assertRaises(ValueError):
+                lib.check_source_symlinks(self.repo, [self.repo / "skills"], None)
+            with self.assertRaises(ValueError):
+                lib.copy_plugin_entry(locked / "inner", out / "inner", self.repo, None)
+        finally:
+            locked.chmod(0o755)
+        self.assertFalse(os.path.lexists(out))
+
+    def test_nfr_1_source_symlink_loop_fails_closed(self) -> None:
+        loop = self.repo / "skills" / "loop"
+        loop.symlink_to(loop)
+        git(self.repo, "add", "skills/loop")
+        for tracked in (lib.tracked_files(self.repo), None):
+            with self.subTest(tracked=tracked is not None):
+                with self.assertRaises(ValueError):
+                    lib.check_source_symlinks(self.repo, [self.repo / "skills"], tracked)
+        with mock.patch.object(Path, "resolve", side_effect=RuntimeError("Symlink loop")):
+            with self.assertRaises(ValueError):
+                lib.check_source_symlinks(self.repo, [self.repo / "skills"], None)
 
     def test_br_12_pass_through_entries_with_git(self) -> None:
         self.assertEqual(lib.pass_through_entries(self.repo), ["README.md", "config", "scripts", "skills"])

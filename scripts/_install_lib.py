@@ -290,27 +290,81 @@ def _inside(path: Path, root_id: tuple[int, int] | None) -> bool:
     return _chain_index(path, root_id) is not None
 
 
+def _resolve(path: Path) -> Path:
+    """`path.resolve()` that fails closed: a symlink loop (RuntimeError on Python 3.12) or any
+    OSError becomes ValueError."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"refusing to use {path}: it could not be resolved ({exc}).") from exc
+
+
 def _resolved_id(path: Path) -> tuple[int, int] | None:
-    return _lstat_id(path.resolve())
+    return _lstat_id(_resolve(path))
 
 
-def _git_common_dir(repo_root: Path) -> Path:
-    """Resolved `git rev-parse --git-common-dir`; fallback `<repo>/.git` (no git / not a repo)."""
-    fallback = repo_root / ".git"
-    if _lstat_id(fallback) is not None:
-        proc = _run_git(repo_root, "rev-parse", "--git-common-dir")
-        if proc is not None and proc.returncode == 0:
-            out = os.fsdecode(proc.stdout).strip()
-            if out:
-                return (repo_root / out).resolve()
-    return fallback.resolve()
+def _is_dir(path: Path) -> bool:
+    """`Path.is_dir()` (symlinks followed) that fails closed: False only when nothing is there,
+    ValueError for any other stat error (Python 3.12 raises PermissionError, 3.14 hides it)."""
+    try:
+        return stat.S_ISDIR(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        raise ValueError(f"refusing to use {path}: it could not be checked ({exc}).") from exc
+
+
+def _read_git_pointer(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"refusing to use the repository: {path} could not be read ({exc}).") from exc
+
+
+def _parse_git_common_dir(repo_root: Path) -> Path:
+    """Stdlib reading of the git common dir (no git binary): `.git` dir, or a `.git` file's
+    `gitdir:` line, then that dir's `commondir` file if present. Unparsable: ValueError."""
+    dotgit = repo_root / ".git"
+    if _is_dir(dotgit):
+        gitdir = dotgit
+    else:
+        text = _read_git_pointer(dotgit)
+        line = text.splitlines()[0] if text else ""
+        if not line.startswith("gitdir:") or not line[len("gitdir:"):].strip():
+            raise ValueError(f"refusing to use the repository: {dotgit} has no `gitdir:` line.")
+        gitdir = repo_root / line[len("gitdir:"):].strip()
+    commondir = gitdir / "commondir"
+    if _lstat_id(commondir) is not None:
+        pointer = _read_git_pointer(commondir)
+        if not pointer:
+            raise ValueError(f"refusing to use the repository: {commondir} is empty.")
+        gitdir = gitdir / pointer
+    return _resolve(gitdir)
+
+
+def _git_common_dir(repo_root: Path) -> Path | None:
+    """Resolved git common dir of `repo_root`; None when it has no `.git` entry (no git repo).
+
+    `git rev-parse --git-common-dir` when git runs; the stdlib parse when git cannot run at all;
+    ValueError when `.git` exists but rev-parse fails (fail closed, F-3).
+    """
+    if _lstat_id(repo_root / ".git") is None:
+        return None
+    proc = _run_git(repo_root, "rev-parse", "--git-common-dir")
+    if proc is None:
+        return _parse_git_common_dir(repo_root)
+    out = os.fsdecode(proc.stdout).strip()
+    if proc.returncode != 0 or not out:
+        raise ValueError(f"refusing to use {repo_root}: `git rev-parse --git-common-dir` failed.")
+    return _resolve(repo_root / out)
 
 
 def _tracked_inside(repo_root: Path, rel: Path) -> bool:
-    """True when git lists a tracked file at or under `rel`; False without git."""
+    """True when git lists a tracked file at or under `rel` (case-insensitive, M-2); False
+    without git."""
     if _lstat_id(repo_root / ".git") is None:
         return False
-    proc = _run_git(repo_root, "--literal-pathspecs", "ls-files", "-z", "--", rel.as_posix())
+    proc = _run_git(repo_root, "ls-files", "-z", "--", ":(literal,icase)" + rel.as_posix())
     if proc is None:
         return False
     if proc.returncode != 0:
@@ -319,7 +373,7 @@ def _tracked_inside(repo_root: Path, rel: Path) -> bool:
 
 
 def _check_real(real: Path, dst: Path, repo_root: Path, layout_sources: list[Path]) -> None:
-    repo = repo_root.resolve()
+    repo = _resolve(repo_root)
     repo_id = _lstat_id(repo)
     real_id = _lstat_id(real)
 
@@ -331,15 +385,13 @@ def _check_real(real: Path, dst: Path, repo_root: Path, layout_sources: list[Pat
     if _inside(repo, real_id):
         refuse(f"it is an ancestor of the repository {repo}")
     common = _git_common_dir(repo_root)
-    common_id = _lstat_id(common)
-    if _inside(real, common_id):
-        refuse(f"it lies inside the git directory {common}")
-    if _inside(common, real_id):
-        refuse(f"it is the git directory {common} or one of its ancestors")
-    parent = real.parent
+    if common is not None:
+        if _inside(real, _lstat_id(common)):
+            refuse(f"it lies inside the git directory {common}")
+        if _inside(common, real_id):
+            refuse(f"it is the git directory {common} or one of its ancestors")
     for source in layout_sources:
-        source_id = _resolved_id(source)
-        if _inside(real, source_id) or _inside(parent, source_id):
+        if _inside(real, _resolved_id(source)):
             refuse(f"it lies inside the plugin source {source}")
     repo_idx = _chain_index(real, repo_id)
     if repo_idx is not None:
@@ -355,29 +407,39 @@ def _check_real(real: Path, dst: Path, repo_root: Path, layout_sources: list[Pat
         return
     except OSError as exc:
         refuse(f"it could not be checked ({exc})")
-    if stat.S_ISDIR(st.st_mode) and _lstat_id(real / ".git") is not None:
-        refuse("it contains a .git entry (a git clone or worktree)")
+    if stat.S_ISDIR(st.st_mode):
+        if _lstat_id(real / ".git") is not None:
+            refuse("it contains a .git entry (a git clone or worktree)")
+        _check_reusable(real, refuse)
+
+
+def _check_reusable(real: Path, refuse: Any) -> None:
+    """D14: an existing real directory is emptied or removed only when it is empty or has a
+    top-level regular-file `plugin.json` (a previous plugin install)."""
+    try:
+        names = os.listdir(real)
+        if not names:
+            return
+        marker = os.lstat(real / "plugin.json") if "plugin.json" in names else None
+    except OSError as exc:
+        refuse(f"it could not be checked ({exc})")
+    if marker is None or not stat.S_ISREG(marker.st_mode):
+        refuse("it is a non-empty directory without a top-level plugin.json (not a previous plugin install)")
 
 
 def check_plugin_destination(dst: Path, repo_root: Path, layout_sources: list[Path]) -> None:
-    """Step 0 (BR-12, H4, N1, N4, HIGH-1/D12): raise ValueError unless `dst` is a safe plugin dir.
+    """Step 0 (BR-12, H4, N1, N4, HIGH-1/D12, D14): raise ValueError unless `dst` is a safe
+    plugin dir.
 
     Runs before any unlink, rmtree, mkdir or write, for install, uninstall and dry-run. The
     parent is resolved, `dst` itself is never followed, and "is/inside" is decided by
-    `(st_dev, st_ino)` identity over the existing ancestors, never by string prefix.
+    `(st_dev, st_ino)` identity over the existing ancestors, never by string prefix. An existing
+    real directory must be empty or hold a top-level `plugin.json` (D14).
     """
-    try:
-        parent = dst.parent.resolve()
-    except OSError as exc:
-        raise ValueError(f"refusing to install into or remove {dst}: it could not be resolved ({exc}).") from exc
-    real = parent / dst.name
+    if dst.name in ("", ".", ".."):
+        raise ValueError(f"refusing to install into or remove {dst}: it has no plain final name.")
+    real = _resolve(dst.parent) / dst.name
     _check_real(real, dst, repo_root, layout_sources)
-    try:
-        st = os.lstat(real)
-    except OSError:
-        return
-    if stat.S_ISDIR(st.st_mode):
-        _check_real(real.resolve(), dst, repo_root, layout_sources)
 
 
 def prepare_plugin_dir(
@@ -423,12 +485,15 @@ def remove_plugin_dir(
 
 
 def tracked_files(repo_root: Path) -> frozenset[str] | None:
-    """POSIX paths tracked by git (`git ls-files -z`, no shell); None without `.git` or git."""
+    """POSIX paths tracked by git (`git ls-files -z`, no shell); None only without `.git` or when
+    git cannot run; ValueError when git runs and fails (M-4: never fall back to the working tree)."""
     if _lstat_id(repo_root / ".git") is None:
         return None
     proc = _run_git(repo_root, "ls-files", "-z")
-    if proc is None or proc.returncode != 0:
+    if proc is None:
         return None
+    if proc.returncode != 0:
+        raise ValueError(f"refusing to list the files of {repo_root}: git ls-files failed.")
     return frozenset(os.fsdecode(p) for p in proc.stdout.split(b"\0") if p)
 
 
@@ -475,7 +540,7 @@ def _copy_filter(repo_root: Path, tracked: frozenset[str] | None) -> Any:
             logical = os.path.relpath(path, repo_root)
             try:
                 resolved = path.resolve().relative_to(repo).as_posix()
-            except ValueError:
+            except (ValueError, OSError, RuntimeError):
                 resolved = None
             if Path(logical).as_posix() not in keep and resolved not in keep:
                 ignored.add(name)
@@ -489,20 +554,23 @@ def check_source_symlinks(
 ) -> None:
     """ValueError if anything that would be copied from `sources` is a symlink resolving outside
     the repo (L2). In-repo symlinks are followed (and their targets checked in turn)."""
-    repo_id = _lstat_id(repo_root.resolve())
+    repo_id = _lstat_id(_resolve(repo_root))
     ignore = _copy_filter(repo_root, tracked)
     seen: set[tuple[int, int]] = set()
 
     def visit(path: Path) -> None:
-        if os.path.islink(path) and not _inside(path.resolve(), repo_id):
+        if os.path.islink(path) and not _inside(_resolve(path), repo_id):
             raise ValueError(f"refusing to copy {path}: it is a symlink resolving outside {repo_root}.")
-        if not path.is_dir():
+        if not _is_dir(path):
             return
         ident = _resolved_id(path)
         if ident is None or ident in seen:
             return
         seen.add(ident)
-        names = sorted(os.listdir(path))
+        try:
+            names = sorted(os.listdir(path))
+        except OSError as exc:
+            raise ValueError(f"refusing to copy {path}: it could not be listed ({exc}).") from exc
         skipped = ignore(str(path), names)
         for name in names:
             if name not in skipped:
@@ -518,7 +586,7 @@ def copy_plugin_entry(
     """Copy one pass-through entry (`--method copy`): today's ignore patterns at every depth,
     tracked files only when git is available (N9); outside symlinks refused before any write."""
     check_source_symlinks(repo_root, [src], tracked)
-    if src.is_dir():
+    if _is_dir(src):
         shutil.copytree(src, dst, ignore=_copy_filter(repo_root, tracked))
         return
     rel = Path(os.path.relpath(src, repo_root)).as_posix()
