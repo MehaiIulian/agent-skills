@@ -28,7 +28,7 @@ from _frontmatter import (
     parse_frontmatter,
 )
 from evals import validate_all_evals
-from tune import apply_config, plan_adapter_artifacts
+from tune import apply_config, plan_adapter_artifacts, stray_generated_agent_files
 from _volume import validate_levels as validate_volume_levels
 import _tuning
 import _harness
@@ -93,7 +93,7 @@ def validate_plugin(repo_root: Path, report: Report) -> None:
     if data is None:
         return
     for field, message in _harness.check_plugin_manifest(data, AG_PLUGIN_REL):
-        report.error(AG_PLUGIN_REL, f"{field}: {message}")
+        report.error(field, message)
 
 
 def validate_skills(repo_root: Path, report: Report) -> set[str]:
@@ -326,7 +326,7 @@ def validate_hooks(repo_root: Path, report: Report) -> None:
     if data is None:
         return
     for field, message in _harness.validate_hook_wiring("antigravity", data, AG_HOOKS_REL, None):
-        report.error(AG_HOOKS_REL, f"{field}: {message}")
+        report.error(field, message)
     if not isinstance(data, dict) or not data:
         report.error(AG_HOOKS_REL, "hooks.json must be a non-empty object keyed by hook name.")
         return
@@ -433,9 +433,9 @@ def validate_overlays(repo_root: Path, report: Report) -> None:
                 continue
             result = _harness.validate_overlay(rel, data, name, against)
             for field, message in result.errors:
-                report.error(rel, f"{field}: {message}")
+                report.error(field, message)
             for field, message in result.warnings:
-                report.warning(rel, f"{field}: {message}")
+                report.warning(field, message)
 
 
 def validate_generated_agent_documents(repo_root: Path, report: Report) -> None:
@@ -453,6 +453,8 @@ def validate_generated_agent_documents(repo_root: Path, report: Report) -> None:
     agents = cfg.get("agents") if isinstance(cfg, dict) else None
     if not isinstance(agents, dict):
         return
+    for rel in stray_generated_agent_files(repo_root, cfg):
+        report.error(rel, "not a configured agent: remove it (a symlink install would ship it; security M3).")
     for harness in _harness.HARNESSES:
         if harness not in _harness.AGENT_FRONTMATTER_KEYS:
             continue
@@ -519,6 +521,8 @@ def run_validation(repo_root: Path) -> Report:
     validate_generated_agent_documents(repo_root, report)
     validate_rules(repo_root, report)
     validate_python_files(repo_root, report)
+    if report.error_count:
+        return report  # FR-6 / BR-13: a failing core phase never imports adapter code
     validate_adapters(repo_root, report)
     return report
 

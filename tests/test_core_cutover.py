@@ -342,6 +342,10 @@ class TuneWriteSafetyTests(_RepoCopyCase):
         check = self.tune("apply", "--check")
         self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
         self.assertIn("harnesses/antigravity/agents/rogue-agent.md", check.stderr)
+        val = self.run_cli("validate.py", "--repo-root", str(self.repo))
+        self.assertEqual(val.returncode, 1, val.stdout + val.stderr)
+        self.assertTrue(any("harnesses/antigravity/agents/rogue-agent.md" in line
+                            for line in val.stdout.splitlines() if "ERROR" in line), val.stdout)
 
     def test_l2_atomic_writes_keep_the_file_mode(self) -> None:
         overlay, cfg = self.repo / AG_OVERLAY, self.repo / "config/config.json"
@@ -377,6 +381,54 @@ class TuneWriteSafetyTests(_RepoCopyCase):
 
 
 _AG_ADAPTER_REL = Path("harnesses/antigravity/adapter.py")
+
+
+class PluginManifestCliTests(_RepoCopyCase):
+    """FR-6 / BR-14 (verifier F-4): the core plugin.json allow-list via validate.py and install.py."""
+
+    CASES = (
+        ("disabled", lambda d: {**d, "disabled": True}),
+        ("skills", lambda d: {**d, "skills": ["skills/workflow"]}),
+        ("author.email", lambda d: {**d, "author": {**d.get("author", {}), "email": "x@example.invalid"}}),
+        ("name", lambda d: {**d, "name": "other-plugin"}),
+    )
+
+    def test_each_bad_plugin_manifest_fails_validate_and_install(self) -> None:
+        plugin = self.repo / AG_MANIFEST
+        original = plugin.read_text(encoding="utf-8")
+        for key, mutate in self.CASES:
+            with self.subTest(key=key):
+                plugin.write_text(json.dumps(mutate(json.loads(original)), indent=2) + "\n", encoding="utf-8")
+                val = self.run_cli("validate.py", "--repo-root", str(self.repo))
+                self.assertEqual(val.returncode, 1, val.stdout)
+                errors = [line for line in val.stdout.splitlines() if "ERROR" in line]
+                self.assertTrue(any(f"{AG_MANIFEST.as_posix()}: {key}:" in line for line in errors), val.stdout)
+                before = _tree(self.project)
+                proc = self.ag_install()
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(key, proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual(_tree(self.project), before)
+        plugin.write_text(original, encoding="utf-8")
+
+    def test_f7_validate_messages_do_not_repeat_the_file(self) -> None:
+        plugin = self.repo / AG_MANIFEST
+        plugin.write_text(json.dumps({**json.loads(plugin.read_text(encoding="utf-8")), "disabled": True}),
+                          encoding="utf-8")
+        overlay = self.repo / AG_OVERLAY
+        overlay.write_text(json.dumps({**json.loads(overlay.read_text(encoding="utf-8")), "bogus": 1}),
+                           encoding="utf-8")
+        hooks = self.repo / AG_HOOKS
+        data = json.loads(hooks.read_text(encoding="utf-8"))
+        data["gate-guard"]["enabled"] = False
+        hooks.write_text(json.dumps(data), encoding="utf-8")
+        val = self.run_cli("validate.py", "--repo-root", str(self.repo), "--json")
+        findings = json.loads(val.stdout)["findings"]
+        for rel in (AG_MANIFEST, AG_OVERLAY, AG_HOOKS):
+            mine = [f for f in findings if f["file"] == rel.as_posix()]
+            self.assertTrue(mine, (rel, findings))
+            for f in mine:
+                self.assertNotIn(rel.as_posix(), f["message"], f)
 
 
 class InstallComponentsTests(unittest.TestCase):
@@ -870,16 +922,36 @@ class AdapterPatchCliTests(_RepoCopyCase):
             "    return out\n"))
         self.assert_every_writing_command_refused(".claude/settings.json")
 
-    def test_validate_reports_core_errors_and_an_adapter_that_raises_on_import(self) -> None:
-        (self.repo / "mcp.json").write_text("{}\n", encoding="utf-8")
+    def test_validate_reports_an_adapter_that_raises_on_import(self) -> None:
         self.patch_adapter(_CC_ADAPTER, "raise RuntimeError('planted import failure')")
         proc = self.run_cli("validate.py", "--repo-root", str(self.repo))
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         errors = [line for line in proc.stdout.splitlines() if "ERROR" in line]
-        self.assertTrue(any("mcp.json" in line for line in errors), proc.stdout)
         self.assertTrue(any(str(_CC_ADAPTER) in line and "planted import failure" in line for line in errors),
                         proc.stdout)
         self.assertFalse(any(str(_AG_ADAPTER) in line for line in errors), proc.stdout)
+
+    def test_fr_6_core_errors_skip_the_adapter_phase(self) -> None:
+        """FR-6 / BR-13 (verifier F-3): with a core error no adapter is imported; fails if adapters run first."""
+        for core_error in ("plugin", "root-manifest"):
+            with self.subTest(core_error=core_error):
+                self.setUp()
+                marker = self.repo.parent / "adapter-imported.marker"
+                if core_error == "plugin":
+                    plugin = self.repo / AG_MANIFEST
+                    data = json.loads(plugin.read_text(encoding="utf-8"))
+                    plugin.write_text(json.dumps({**data, "disabled": True}) + "\n", encoding="utf-8")
+                else:
+                    (self.repo / "mcp.json").write_text("{}\n", encoding="utf-8")
+                for rel in (_CC_ADAPTER, _AG_ADAPTER):
+                    self.patch_adapter(rel, f"Path({str(marker)!r}).write_text('imported')\n"
+                                            "raise RuntimeError('planted import failure')")
+                proc = self.run_cli("validate.py", "--repo-root", str(self.repo))
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                errors = [line for line in proc.stdout.splitlines() if "ERROR" in line]
+                self.assertTrue(errors, proc.stdout)
+                self.assertFalse(any("adapter" in line for line in errors), proc.stdout)
+                self.assertFalse(marker.exists(), "an adapter was imported despite core errors")
 
     def test_adapter_rebinding_install_lib_guard_is_an_integrity_error(self) -> None:
         self.patch_adapter(_AG_ADAPTER, "_install_lib._guard = lambda path, base, follow: None")
