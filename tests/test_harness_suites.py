@@ -48,11 +48,33 @@ class T(unittest.TestCase):
 """
 
 
+def suite_summary(results: list) -> tuple[list[str], list[str]]:
+    """(registered harnesses whose suite did not run, one `<harness>: <Ran ...> | <OK/FAILED ...>` line each).
+
+    U4 verifier r3 N-1: the set of suites run must equal `_harness.HARNESSES`, and each child's
+    unittest summary (test count, skip count) is surfaced instead of only its exit status.
+    """
+    ran = [r.harness for r in results]
+    missing = [name for name in _harness.HARNESSES if name not in ran]
+    lines = []
+    for result in results:
+        out = result.output.splitlines()
+        counts = [ln.strip() for ln in out if ln.startswith("Ran ")]
+        verdict = [ln.strip() for ln in out if ln.startswith(("OK", "FAILED"))]
+        lines.append(f"{result.harness}: {(counts or ['no summary'])[-1]} | {(verdict or ['no verdict'])[-1]}")
+    return missing, lines
+
+
 class RepoHarnessSuites(unittest.TestCase):
     """Covers: FR-20 (the repo's own harness suites, out of process)."""
 
     def test_fr_20_every_harness_suite_passes_in_a_child_process(self) -> None:
-        for result in _harness.run_harness_suites(REPO_ROOT):
+        results = _harness.run_harness_suites(REPO_ROOT)
+        missing, lines = suite_summary(results)
+        print("\n[harness suites] " + "; ".join(lines), file=sys.stderr)
+        self.assertEqual(missing, [], "every registered harness must run its own suite (N-1)")
+        self.assertEqual(len(results), len(_harness.HARNESSES))
+        for result in results:
             with self.subTest(harness=result.harness):
                 self.assertTrue(result.ok, f"harness suite {result.harness} failed (exit {result.returncode}):\n{result.output}")
 
@@ -112,6 +134,14 @@ class RunnerSelfTests(unittest.TestCase):
 
     def results(self) -> dict[str, object]:
         return {r.harness: r for r in _harness.run_harness_suites(self.root, timeout=120)}
+
+    def test_n_1_missing_harness_dir_is_reported_and_summary_surfaced(self) -> None:
+        self.harness("antigravity", {"test_ok.py": PASSING})
+        results = _harness.run_harness_suites(self.root, timeout=120)
+        missing, lines = suite_summary(results)
+        self.assertEqual(missing, [n for n in _harness.HARNESSES if n != "antigravity"])
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], r"^antigravity: Ran 1 test in [0-9.]+s \| OK$")
 
     def test_fr_20_no_op_without_harness_dirs(self) -> None:
         self.assertEqual(_harness.run_harness_suites(self.root), [])
