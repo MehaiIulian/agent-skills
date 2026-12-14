@@ -6,11 +6,19 @@ from core config and the core-validated overlay (`agent_runtime`, D4). Destinati
 (step 0, BR-12) is core: every install, uninstall and dry-run goes through
 `_install_lib.prepare_plugin_dir` / `remove_plugin_dir`. Loaded by core by file path;
 stdlib and core modules only.
+
+Copy mode ships from `harnesses/antigravity/agents/` exactly `<n>.md` for every configured agent
+(git-tracked or not: uncommitted tune-generated agents must ship); any other entry there is not
+shipped and is reported as a `skipped ...` log line. Symlink mode links the `agents` dir as a whole:
+today's symlink install is a live view of the repo (new or re-tuned agents appear without a
+reinstall), and per-file links would freeze the agent set at install time. The residual (an extra
+file in that dir is visible through the link) is the accepted live-tree risk of design §5 item 13.
 """
 
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -82,19 +90,71 @@ def install(req: Any) -> list[str]:
         if not os.path.lexists(src):
             raise ValueError(f"refusing to install: plugin source {src} is missing.")
     tracked = _install_lib.tracked_files(repo)
+    shipped: list[Path] = []
+    skipped: list[Path] = []
     if req.method == "copy":
-        harness = [src for name, src in layout if name in _HARNESS_ENTRIES]
+        agents_dir = dict(layout)["agents"]
+        shipped, skipped = _select_agent_files(repo, agents_dir, req.cfg)
+        manifests = [src for name, src in layout if name in _HARNESS_ENTRIES and name != "agents"]
         passing = [src for name, src in layout if name not in _HARNESS_ENTRIES]
-        _install_lib.check_source_symlinks(repo, harness, None)
+        _install_lib.check_source_symlinks(repo, manifests + shipped, None)
         _install_lib.check_source_symlinks(repo, passing, tracked)
     _install_lib.prepare_plugin_dir(dst, repo, sources, False)
     for name, src in _compose_order(layout):
         if req.method == "symlink":
             os.symlink(src, dst / name)
+        elif name == "agents":
+            _copy_agent_files(src, shipped, dst / name, repo)
         else:
             entry_tracked = None if name in _HARNESS_ENTRIES else tracked
             _install_lib.copy_plugin_entry(src, dst / name, repo, entry_tracked)
-    return [f"{req.method}: {dst}", link]
+    notes = [f"skipped {path}: not a configured agent file (not shipped)" for path in skipped]
+    return [f"{req.method}: {dst}", link, *notes]
+
+
+def _select_agent_files(repo: Path, agents_dir: Path, cfg: Mapping[str, Any]) -> tuple[list[Path], list[Path]]:
+    """`(files to ship, entries skipped)` of the harness agents dir: `<n>.md` per configured agent.
+
+    ValueError (before any write) when cfg names no agents or an invalid name, when the agents dir
+    or a configured agent file resolves outside the repo, or when an agent file is missing or is
+    not a regular file.
+    """
+    agents = cfg.get("agents") if isinstance(cfg, Mapping) else None
+    if not isinstance(agents, Mapping) or not agents:
+        raise ValueError("refusing to install: the config names no agents.")
+    repo_real = _real(repo)
+    wanted: dict[str, Path] = {}
+    for name in agents:
+        if not isinstance(name, str) or not _AGENT_NAME.fullmatch(name):
+            raise ValueError(f"refusing to install: {name!r} is not a valid agent name.")
+        wanted[f"{name}.md"] = agents_dir / f"{name}.md"
+    if not _real(agents_dir).is_relative_to(repo_real) or not os.path.isdir(agents_dir):
+        raise ValueError(f"refusing to copy {agents_dir}: not a directory inside {repo}.")
+    for path in wanted.values():
+        if not os.path.lexists(path):
+            raise ValueError(f"refusing to install: agent file {path} is missing.")
+        if not _real(path).is_relative_to(repo_real):
+            raise ValueError(f"refusing to copy {path}: it resolves outside {repo}.")
+        if not os.path.isfile(path):
+            raise ValueError(f"refusing to copy {path}: not a regular file.")
+    skipped = [agents_dir / entry for entry in sorted(os.listdir(agents_dir)) if entry not in wanted]
+    return [wanted[key] for key in sorted(wanted)], skipped
+
+
+def _real(path: Path) -> Path:
+    """`path.resolve()` that fails closed (symlink loop / unreadable) with ValueError."""
+    try:
+        return Path(path).resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"refusing to install: {path} cannot be resolved ({exc}).") from exc
+
+
+def _copy_agent_files(src_dir: Path, files: list[Path], dst_dir: Path, repo: Path) -> None:
+    """Copy the selected agent files into a fresh `dst_dir` (dir metadata as `copytree` does)."""
+    dst_dir.mkdir()
+    for path in files:
+        _install_lib.copy_plugin_entry(path, dst_dir / path.name, repo, None)
+    shutil.copystat(src_dir, dst_dir)
 
 
 # ---------------------------------------------------------------------------

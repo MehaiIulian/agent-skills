@@ -1,21 +1,26 @@
 """Antigravity adapter tests (U5: BR-3, BR-7, BR-11, BR-12, BR-14, FR-4, FR-8, NFR-5, NFR-6).
 
 Run in a child process by core (`tests/test_harness_suites.py`) or directly:
-    python3 -m unittest discover -s harnesses/antigravity/tests -t .
+    python3 -m unittest discover -s harnesses/antigravity/tests -t harnesses/antigravity/tests
 
-Every install runs on a temp copy of the repo (named `agent-skills`, with `plugin.json` and
-`hooks.json` moved under `harnesses/antigravity/` as in U6) and is compared with today's
-`install.py antigravity` output of an unmoved temp copy. Temp dirs only.
+Every install runs on a temp copy of the repo (named `agent-skills`; `plugin.json` and
+`hooks.json` are moved under `harnesses/antigravity/` only while they are still at the root, so
+the suite holds before and after the U6 cutover). "Today" never comes from live files: loaded
+paths are compared with the U1 golden `harnesses/antigravity/install-golden.json` (normalised),
+and agent bytes also with `git archive PHASE1_BASE` when that commit is present (a shallow CI
+clone has only the golden, which is always asserted). Temp dirs only.
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,8 +32,14 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import _harness  # noqa: E402
+import _install_lib  # noqa: E402
+import check_install_parity as parity  # noqa: E402
 
 PLUGIN = "agent-skills"
+PHASE1_BASE = "5e3f3386675c5f232d5f78b95ddbf91105f893f1"
+GOLDEN_CMD = "antigravity-project"
+GOLDEN_PREFIX = parity.PLUGIN_ROOTS[GOLDEN_CMD]
+HDIR_REL = Path("harnesses") / "antigravity"
 HARNESS_FILES = ("plugin.json", "hooks.json")
 LINK_LINE = f"Antigravity link: [AI-DLC Agent Skills](customization://{PLUGIN})"
 
@@ -91,25 +102,49 @@ def manifest(root: Path) -> dict[str, tuple[str, str]]:
     return out
 
 
+def golden_manifest(plugin_dir: Path, roots: dict[str, str]) -> dict[str, dict]:
+    """Golden-keyed (`<PROJECT>/.agents/plugins/agent-skills/<rel>`), normalised manifest."""
+    out: dict[str, dict] = {}
+    for rel, (kind, _value) in manifest(plugin_dir).items():
+        path = plugin_dir / rel
+        if kind == "symlink":
+            target = parity.normalise(os.fsencode(os.readlink(path)), roots)
+            out[GOLDEN_PREFIX + rel] = {"type": "symlink", "target": os.fsdecode(target)}
+        else:
+            out[GOLDEN_PREFIX + rel] = parity.file_entry(path.read_bytes(), roots)
+    return out
+
+
+def _extract_phase1() -> Path | None:
+    """`git archive PHASE1_BASE` extracted under TMP; None when the commit is absent (shallow)."""
+    proc = subprocess.run(["git", "-C", str(REPO), "archive", "--format=tar", PHASE1_BASE],
+                          capture_output=True, env=_git_env())
+    if proc.returncode != 0:
+        return None
+    dst = TMP / "phase1" / "repo"
+    dst.mkdir(parents=True)
+    with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
+        tar.extractall(dst, filter="data")
+    return dst
+
+
+def golden_agent_entry(name: str) -> dict:
+    return GOLDEN["commands"][GOLDEN_CMD]["files"][f"{GOLDEN_PREFIX}agents/{name}.md"]
+
+
 def setUpModule() -> None:
-    global TMP, ROOT, BASE, BASE_OUT, ADAPTER, CFG, OVERLAY
+    global TMP, ROOT, PHASE1, GOLDEN, ADAPTER, CFG, OVERLAY
     TMP = Path(tempfile.mkdtemp(prefix="ag-adapter-")).resolve()
     ROOT = TMP / "repo" / PLUGIN  # parent named agent-skills holds the repo (N1 case)
-    BASE = TMP / "base" / "repo"
-    for dst in (ROOT, BASE):
-        dst.mkdir(parents=True)
-        _copy_tree(dst)
+    ROOT.mkdir(parents=True)
+    _copy_tree(ROOT)
     _git(ROOT, "init", "-q")
-    for name in HARNESS_FILES:
-        os.replace(ROOT / name, ROOT / "harnesses" / "antigravity" / name)
+    for name in HARNESS_FILES:  # pre-U6 tree only; after the cutover they are already there
+        if os.path.lexists(ROOT / name):
+            os.replace(ROOT / name, ROOT / HDIR_REL / name)
     _git(ROOT, "add", "-A", "-f")
-    # Today's output (before the cutover): install.py antigravity on the unmoved copy.
-    BASE_OUT = TMP / "base-out"
-    subprocess.run(
-        [sys.executable, str(BASE / "scripts" / "install.py"), "antigravity",
-         "--target-dir", str(BASE_OUT)],
-        check=True, capture_output=True, env={**_git_env(), "HOME": str(TMP / "base-home")},
-    )
+    GOLDEN = json.loads((REPO / HDIR_REL / "install-golden.json").read_text(encoding="utf-8"))
+    PHASE1 = _extract_phase1()
     ADAPTER = _harness.load_adapter(ROOT, "antigravity")
     CFG = json.loads((ROOT / "config" / "config.json").read_text(encoding="utf-8"))
     OVERLAY = _harness.load_overlay(ROOT, "antigravity", cfg=CFG)
@@ -172,18 +207,59 @@ class OverlayTest(unittest.TestCase):
 class RenderTest(unittest.TestCase):
     """ADR-007: generated agents equal today's agents/*.md; runtime comes from the overlay."""
 
-    def test_render_agent_equals_core_agents(self) -> None:
+    def assert_today(self, name: str, data: bytes) -> None:
+        """`data` equals today's agent: golden sha (always) and PHASE1_BASE bytes (if present)."""
+        self.assertEqual(parity.file_entry(data, {"<REPO>": str(ROOT)}), golden_agent_entry(name))
+        if PHASE1 is not None:
+            self.assertEqual(data, (PHASE1 / "agents" / f"{name}.md").read_bytes())
+
+    def test_render_agent_equals_today(self) -> None:
         for name in CFG["agents"]:
             with self.subTest(agent=name):
-                today = (REPO / "agents" / f"{name}.md").read_text(encoding="utf-8")
-                self.assertEqual(ADAPTER.render_agent(ROOT, name, CFG, OVERLAY), today)
+                self.assert_today(name, ADAPTER.render_agent(ROOT, name, CFG, OVERLAY).encode("utf-8"))
 
     def test_committed_generated_agents_byte_equal(self) -> None:
-        gen = REPO / "harnesses" / "antigravity" / "agents"
+        gen = REPO / HDIR_REL / "agents"
         self.assertEqual(sorted(p.name for p in gen.iterdir()), sorted(f"{n}.md" for n in CFG["agents"]))
         for name in CFG["agents"]:
             with self.subTest(agent=name):
-                self.assertEqual((gen / f"{name}.md").read_bytes(), (REPO / "agents" / f"{name}.md").read_bytes())
+                self.assert_today(name, (gen / f"{name}.md").read_bytes())
+
+    def test_disabled_agent_still_generated_with_flags_false(self) -> None:
+        # Orchestrator decision on U5 verifier F-1 (BR-7, FR-8): every configured agent gets a file;
+        # a disabled one has mainAgent: false, subagent: false, byte-equal to today's tune.py.
+        cfg = json.loads(json.dumps(CFG))
+        cfg["agents"]["developer"]["enabled"] = False
+        arts = ADAPTER.generated_artifacts(ROOT, cfg, OVERLAY)
+        path = ROOT / HDIR_REL / "agents" / "developer.md"
+        self.assertEqual({Path(p) if Path(p).is_absolute() else ROOT / p for p in arts},
+                         {ROOT / HDIR_REL / "agents" / f"{n}.md" for n in cfg["agents"]})
+        text = arts[path]
+        self.assertIsInstance(text, str)
+        front = text.split("---", 2)[1]
+        self.assertIn("\nmainAgent: false\n", front)
+        self.assertIn("\nsubagent: false\n", front)
+        enabled = ADAPTER.render_agent(ROOT, "developer", CFG, OVERLAY)
+        self.assert_today("developer", enabled.encode("utf-8"))
+        # Today's tune.py differs from the enabled file in exactly these three lines.
+        expected = (enabled.replace("\nmainAgent: true\n", "\nmainAgent: false\n", 1)
+                    .replace("\nsubagent: true\n", "\nsubagent: false\n", 1)
+                    .replace("- **Status**: ENABLED\n",
+                             "- **Status**: DISABLED (mainAgent=false, subagent=false)\n", 1))
+        self.assertEqual(text, expected)
+        self.assertEqual(ADAPTER.render_agent(ROOT, "developer", cfg, OVERLAY), expected)
+        if PHASE1 is not None:
+            self.assertEqual(text, self._phase1_tune_render(cfg))
+
+    def _phase1_tune_render(self, cfg: dict) -> str:
+        """`agents/developer.md` written by PHASE1_BASE's `tune.py apply` for `cfg` (temp copy)."""
+        base = TMP / "phase1-tune" / "repo"
+        if not base.exists():
+            shutil.copytree(PHASE1, base, symlinks=True)
+        (base / "config" / "config.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        subprocess.run([sys.executable, "-I", str(base / "scripts" / "tune.py"), "--repo-root", str(base), "apply"],
+                       check=True, capture_output=True, env={**_git_env(), "HOME": str(TMP / "tune-home")})
+        return (base / "agents" / "developer.md").read_text(encoding="utf-8")
 
     def test_missing_runtime_entry_raises(self) -> None:
         data = _harness.thaw(OVERLAY)
@@ -246,13 +322,27 @@ class CopyInstallTest(_Base):
     """FR-4 / N9: copy output equals today's output (minus the excluded harnesses/ dir)."""
 
     def test_copy_equals_today(self) -> None:
-        lines = self.install(method="copy")
+        proj = self.work / "proj"
+        proj.mkdir()
+        lines = self.install(scope="project", project=proj, target_dir=None, method="copy")
+        self.dst = proj / ".agents" / "plugins" / PLUGIN
         self.assertEqual(lines, [f"copy: {self.dst}", LINK_LINE])
-        new = manifest(self.dst)
-        base = {k: v for k, v in manifest(BASE_OUT / PLUGIN).items()
-                if k != "harnesses" and not k.startswith("harnesses/")}
-        self.assertEqual(set(new), set(base))
-        self.assertEqual(new, base)
+        new = golden_manifest(self.dst, {"<REPO>": str(ROOT), "<PROJECT>": str(proj)})
+        loaded = {k: v for k, v in new.items() if parity.in_golden_scope(GOLDEN_CMD, k)}
+        self.assertEqual(loaded, GOLDEN["commands"][GOLDEN_CMD]["files"])
+        # Pass-through (out of golden scope): exactly today's tracked files, same bytes (N9).
+        tracked = _install_lib.tracked_files(ROOT)
+        entries = set(_install_lib.pass_through_entries(ROOT))
+        expected = {
+            GOLDEN_PREFIX + rel for rel in tracked
+            if rel.split("/", 1)[0] in entries and not rel.endswith(".pyc")
+            and not set(rel.split("/")) & _install_lib.PLUGIN_IGNORED_ENTRIES
+        }
+        passing = {k for k in new if k not in loaded}
+        self.assertEqual(passing, {k for k in expected if not parity.in_golden_scope(GOLDEN_CMD, k)})
+        for key in passing:
+            rel = key[len(GOLDEN_PREFIX):]
+            self.assertEqual((self.dst / rel).read_bytes(), (ROOT / rel).read_bytes(), rel)
         self.assertFalse(self.dst.is_symlink())
         for loaded in ("plugin.json", "hooks.json", "agents/developer.md", "skills", "rules", "assets"):
             self.assertTrue((self.dst / loaded).exists(), loaded)
@@ -282,6 +372,69 @@ class CopyInstallTest(_Base):
         with self.assertRaises(ValueError):
             self.install(method="copy")
         self.assertFalse(os.path.lexists(self.dst))
+
+    def test_only_configured_agent_files_shipped(self) -> None:
+        # Security r1 #1 / verifier F-3(a), BR-14, FR-4: <n>.md per configured agent, tracked or
+        # not; any other entry (tracked extra.md, untracked .env, subdir) is skipped and logged.
+        agents = ROOT / HDIR_REL / "agents"
+        dev = agents / "developer.md"
+        original = dev.read_bytes()
+        _git(ROOT, "rm", "-q", "--cached", str(dev.relative_to(ROOT)))
+        self.addCleanup(_git, ROOT, "add", "-f", str(dev.relative_to(ROOT)))
+        self.addCleanup(dev.write_bytes, original)
+        dev.write_bytes(original + b"\n<!-- uncommitted tune output -->\n")
+        extras = {"extra.md": b"# not configured\n", ".env": b"SECRET=1\n"}
+        for entry, data in extras.items():
+            (agents / entry).write_bytes(data)
+            self.addCleanup((agents / entry).unlink)
+        (agents / "sub").mkdir()
+        (agents / "sub" / "x.md").write_bytes(b"x\n")
+        self.addCleanup(shutil.rmtree, agents / "sub")
+        _git(ROOT, "add", "-f", str((agents / "extra.md").relative_to(ROOT)))
+        self.addCleanup(_git, ROOT, "rm", "-q", "--cached", str((agents / "extra.md").relative_to(ROOT)))
+        lines = self.install(method="copy")
+        self.assertEqual(sorted(os.listdir(self.dst / "agents")), sorted(f"{n}.md" for n in CFG["agents"]))
+        self.assertEqual((self.dst / "agents" / "developer.md").read_bytes(), dev.read_bytes())
+        self.assertEqual(lines[:2], [f"copy: {self.dst}", LINK_LINE])
+        self.assertEqual(lines[2:], [f"skipped {agents / e}: not a configured agent file (not shipped)"
+                                     for e in (".env", "extra.md", "sub")])
+        self.assertEqual(os.stat(self.dst / "agents").st_mode, os.stat(agents).st_mode)
+
+    def test_outside_harness_agent_symlink_refused_before_any_write(self) -> None:
+        # Verifier F-3(b): a configured agent file or the agents dir resolving outside the repo.
+        outside = self.work / "outside"
+        outside.mkdir()
+        (outside / "developer.md").write_bytes(b"evil\n")
+        agents = ROOT / HDIR_REL / "agents"
+        dev = agents / "developer.md"
+        original = dev.read_bytes()
+        dev.unlink()
+        os.symlink(outside / "developer.md", dev)
+        try:
+            with self.assertRaisesRegex(ValueError, "outside"):
+                self.install(method="copy")
+            self.assertFalse(os.path.lexists(self.target))
+        finally:
+            dev.unlink()
+            dev.write_bytes(original)
+        moved = self.work / "agents-real"
+        os.replace(agents, moved)
+        os.symlink(outside, agents)
+        try:
+            with self.assertRaisesRegex(ValueError, "inside"):
+                self.install(method="copy")
+            self.assertFalse(os.path.lexists(self.target))
+        finally:
+            agents.unlink()
+            os.replace(moved, agents)
+
+    def test_missing_or_invalid_configured_agents_refused(self) -> None:
+        cfg = json.loads(json.dumps(CFG))
+        for agents in ({}, {"../x": {}}, {"ghost": {}}):
+            cfg["agents"] = agents
+            with self.subTest(agents=list(agents)), self.assertRaises(ValueError):
+                self.install(method="copy", cfg=cfg)
+            self.assertFalse(os.path.lexists(self.target))
 
     def test_scopes_and_destination_name(self) -> None:
         proj = self.work / "proj"
