@@ -56,12 +56,16 @@ def _git(repo: Path, *args: str) -> bytes:
     ).stdout
 
 
-def _copy_tree(dst: Path) -> None:
-    """Tracked + untracked-not-ignored files of the repo (symlinks recreated, never followed)."""
-    listing = _git(REPO, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+def _copy_tree(dst: Path, src_repo: Path = REPO) -> None:
+    """Tracked + untracked-not-ignored files of the repo (symlinks recreated, never followed).
+
+    Only regular files and symlinks are copied. Directory entries (untracked nested repos such
+    as `.claude/worktrees/*`, listed as `dir/`, and gitlinks) are skipped, never recursed into.
+    """
+    listing = _git(src_repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
     for rel in sorted({p for p in os.fsdecode(listing).split("\0") if p}):
-        src, out = REPO / rel, dst / rel
-        if not os.path.lexists(src):
+        src, out = src_repo / rel, dst / rel
+        if not os.path.lexists(src) or (os.path.isdir(src) and not os.path.islink(src)):
             continue
         out.parent.mkdir(parents=True, exist_ok=True)
         if os.path.islink(src):
@@ -165,6 +169,37 @@ class _Base(unittest.TestCase):
                   "overlay": OVERLAY, "cfg": CFG}
         fields.update(kw)
         return ADAPTER.install(_harness.InstallRequest(**fields))
+
+
+class CopyTreeHelperTest(unittest.TestCase):
+    """FR-20: the repo copy helper skips nested repositories (e.g. untracked git worktrees)."""
+
+    def test_fr_20_copy_tree_skips_nested_repositories(self) -> None:
+        base = Path(tempfile.mkdtemp(prefix="copy-tree-")).resolve()
+        self.addCleanup(shutil.rmtree, base, True)
+        src, dst = base / "src", base / "dst"
+        (src / "pkg").mkdir(parents=True)
+        _git(src, "init", "-q")
+        (src / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
+        (src / "pkg" / "tracked.txt").write_text("tracked\n", encoding="utf-8")
+        _git(src, "add", ".gitignore", "pkg/tracked.txt")
+        (src / "untracked.txt").write_text("untracked\n", encoding="utf-8")
+        (src / "ignored.txt").write_text("ignored\n", encoding="utf-8")
+        os.symlink("pkg/tracked.txt", src / "link.txt")
+        nested = src / "worktrees" / "agent-x"  # an untracked nested repo, like .claude/worktrees/*
+        nested.mkdir(parents=True)
+        _git(nested, "init", "-q")
+        (nested / "inner.txt").write_text("inner\n", encoding="utf-8")
+        self.assertIn(b"worktrees/agent-x/", _git(src, "ls-files", "-z", "--others", "--exclude-standard"))
+
+        _copy_tree(dst, src_repo=src)
+
+        self.assertEqual((dst / "pkg" / "tracked.txt").read_text(encoding="utf-8"), "tracked\n")
+        self.assertEqual((dst / "untracked.txt").read_text(encoding="utf-8"), "untracked\n")
+        self.assertEqual((dst / ".gitignore").read_text(encoding="utf-8"), "ignored.txt\n")
+        self.assertEqual(os.readlink(dst / "link.txt"), "pkg/tracked.txt")
+        self.assertFalse(os.path.lexists(dst / "ignored.txt"))
+        self.assertFalse(os.path.lexists(dst / "worktrees"))
 
 
 class ModuleContractTest(unittest.TestCase):
