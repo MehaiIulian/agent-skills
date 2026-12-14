@@ -225,6 +225,10 @@ _GIT_TIMEOUT_SECONDS = 60
 # Variables that would point git at another repository than `-C <repo>`.
 _GIT_REDIRECT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
                      "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES")
+# Variables that change how `:(literal,icase)` pathspecs match (R2-2 / MEDIUM-1): with
+# GIT_LITERAL_PATHSPECS=1 the magic is read literally and a tracked destination matches nothing.
+_GIT_PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS",
+                     "GIT_ICASE_PATHSPECS")
 
 
 def gate_guard_command(
@@ -246,7 +250,9 @@ def gate_guard_command(
 
 def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[bytes] | None:
     """Run `git -C <repo> <args>` without a shell; None when git cannot run at all."""
-    env = {k: v for k, v in os.environ.items() if k not in _GIT_REDIRECT_ENV}
+    env = {
+        k: v for k, v in os.environ.items() if k not in _GIT_REDIRECT_ENV + _GIT_PATHSPEC_ENV
+    }
     try:
         return subprocess.run(
             ["git", "-C", str(repo_root), *args],
@@ -258,6 +264,12 @@ def _run_git(repo_root: Path, *args: str) -> subprocess.CompletedProcess[bytes] 
         )
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def _git_failure(proc: subprocess.CompletedProcess[bytes]) -> str:
+    """` (<first stderr line>)` of a failed git call, or "" when git wrote nothing (R2-3)."""
+    lines = os.fsdecode(proc.stderr or b"").strip().splitlines()
+    return f" ({lines[0].strip()})" if lines else ""
 
 
 def _lstat_id(path: Path) -> tuple[int, int] | None:
@@ -323,7 +335,8 @@ def _read_git_pointer(path: Path) -> str:
 
 def _parse_git_common_dir(repo_root: Path) -> Path:
     """Stdlib reading of the git common dir (no git binary): `.git` dir, or a `.git` file's
-    `gitdir:` line, then that dir's `commondir` file if present. Unparsable: ValueError."""
+    `gitdir:` line (relative to `repo_root`), then that dir's `commondir` file if present.
+    Unparsable, or not landing on an existing directory (stale pointer, LOW-1): ValueError."""
     dotgit = repo_root / ".git"
     if _is_dir(dotgit):
         gitdir = dotgit
@@ -339,7 +352,10 @@ def _parse_git_common_dir(repo_root: Path) -> Path:
         if not pointer:
             raise ValueError(f"refusing to use the repository: {commondir} is empty.")
         gitdir = gitdir / pointer
-    return _resolve(gitdir)
+    common = _resolve(gitdir)
+    if not _is_dir(common):
+        raise ValueError(f"refusing to use the repository: its git directory {common} does not exist.")
+    return common
 
 
 def _git_common_dir(repo_root: Path) -> Path | None:
@@ -355,7 +371,9 @@ def _git_common_dir(repo_root: Path) -> Path | None:
         return _parse_git_common_dir(repo_root)
     out = os.fsdecode(proc.stdout).strip()
     if proc.returncode != 0 or not out:
-        raise ValueError(f"refusing to use {repo_root}: `git rev-parse --git-common-dir` failed.")
+        raise ValueError(
+            f"refusing to use {repo_root}: `git rev-parse --git-common-dir` failed{_git_failure(proc)}."
+        )
     return _resolve(repo_root / out)
 
 
@@ -368,7 +386,9 @@ def _tracked_inside(repo_root: Path, rel: Path) -> bool:
     if proc is None:
         return False
     if proc.returncode != 0:
-        raise ValueError(f"refusing to install into {repo_root / rel}: git ls-files failed.")
+        raise ValueError(
+            f"refusing to install into {repo_root / rel}: git ls-files failed{_git_failure(proc)}."
+        )
     return bool(proc.stdout)
 
 
@@ -395,10 +415,9 @@ def _check_real(real: Path, dst: Path, repo_root: Path, layout_sources: list[Pat
             refuse(f"it lies inside the plugin source {source}")
     repo_idx = _chain_index(real, repo_id)
     if repo_idx is not None:
-        agents_idx = _chain_index(real, _lstat_id(repo / ".agents"))
-        if agents_idx is None or agents_idx < 1:
-            refuse(f"inside {repo} only destinations under {repo / '.agents'} are allowed")
         rel = Path(*real.parts[len(real.parts) - repo_idx:])
+        if not _under_agents(repo, real, rel):
+            refuse(f"inside {repo} only destinations under {repo / '.agents'} are allowed")
         if _tracked_inside(repo_root, rel):
             refuse(f"it contains files tracked by git in {repo}")
     try:
@@ -407,15 +426,32 @@ def _check_real(real: Path, dst: Path, repo_root: Path, layout_sources: list[Pat
         return
     except OSError as exc:
         refuse(f"it could not be checked ({exc})")
-    if stat.S_ISDIR(st.st_mode):
-        if _lstat_id(real / ".git") is not None:
-            refuse("it contains a .git entry (a git clone or worktree)")
-        _check_reusable(real, refuse)
+    if stat.S_ISLNK(st.st_mode):
+        return
+    if not stat.S_ISDIR(st.st_mode):
+        refuse("it is not a directory or a symlink (a regular or special file is never removed)")
+    if _lstat_id(real / ".git") is not None:
+        refuse("it contains a .git entry (a git clone or worktree)")
+    _check_reusable(real, refuse)
+
+
+def _under_agents(repo: Path, real: Path, rel: Path) -> bool:
+    """BR-5/D3: inside the repo only destinations strictly under `<repo>/.agents` are allowed.
+
+    `.agents` present: identity walk over the existing ancestors of `real`. Absent (a fresh
+    clone, R2-1): `rel` must start with exactly `.agents` and name something below it.
+    """
+    agents_id = _lstat_id(repo / ".agents")
+    if agents_id is None:
+        return len(rel.parts) >= 2 and rel.parts[0] == ".agents"
+    agents_idx = _chain_index(real, agents_id)
+    return agents_idx is not None and agents_idx >= 1
 
 
 def _check_reusable(real: Path, refuse: Any) -> None:
     """D14: an existing real directory is emptied or removed only when it is empty or has a
-    top-level regular-file `plugin.json` (a previous plugin install)."""
+    top-level `plugin.json` (a previous plugin install) that is a regular file or a symlink
+    (symlink-method install, HIGH-1); the symlink is never followed, a directory is refused."""
     try:
         names = os.listdir(real)
         if not names:
@@ -423,8 +459,11 @@ def _check_reusable(real: Path, refuse: Any) -> None:
         marker = os.lstat(real / "plugin.json") if "plugin.json" in names else None
     except OSError as exc:
         refuse(f"it could not be checked ({exc})")
-    if marker is None or not stat.S_ISREG(marker.st_mode):
-        refuse("it is a non-empty directory without a top-level plugin.json (not a previous plugin install)")
+    if marker is None or not (stat.S_ISREG(marker.st_mode) or stat.S_ISLNK(marker.st_mode)):
+        refuse(
+            "it is a non-empty directory without a top-level plugin.json, so it is not a previous "
+            "plugin install; if it is a leftover of an interrupted install, remove it manually"
+        )
 
 
 def check_plugin_destination(dst: Path, repo_root: Path, layout_sources: list[Path]) -> None:
@@ -434,7 +473,8 @@ def check_plugin_destination(dst: Path, repo_root: Path, layout_sources: list[Pa
     Runs before any unlink, rmtree, mkdir or write, for install, uninstall and dry-run. The
     parent is resolved, `dst` itself is never followed, and "is/inside" is decided by
     `(st_dev, st_ino)` identity over the existing ancestors, never by string prefix. An existing
-    real directory must be empty or hold a top-level `plugin.json` (D14).
+    real directory must be empty or hold a top-level `plugin.json` (D14); a regular or special
+    file is refused (D15); a symlink is accepted here and later only unlinked.
     """
     if dst.name in ("", ".", ".."):
         raise ValueError(f"refusing to install into or remove {dst}: it has no plain final name.")
@@ -447,9 +487,9 @@ def prepare_plugin_dir(
 ) -> None:
     """Leave `dst` as an empty real directory (install). `dry_run` runs step 0 only.
 
-    Step 0; a symlink (legacy whole-repo link) or file is unlinked, never followed; a real dir
-    is emptied entry by entry (`_guard(follow=False)`, unlink or stdlib `rmtree`); mkdir; then
-    step 0 again on the result.
+    Step 0 (which refuses a regular or special file, D15); a symlink (legacy whole-repo link) is
+    unlinked, never followed; a real dir is emptied entry by entry (`_guard(follow=False)`,
+    unlink or stdlib `rmtree`); mkdir; then step 0 again on the result.
     """
     check_plugin_destination(dst, repo_root, layout_sources)
     if dry_run:
@@ -493,7 +533,9 @@ def tracked_files(repo_root: Path) -> frozenset[str] | None:
     if proc is None:
         return None
     if proc.returncode != 0:
-        raise ValueError(f"refusing to list the files of {repo_root}: git ls-files failed.")
+        raise ValueError(
+            f"refusing to list the files of {repo_root}: git ls-files failed{_git_failure(proc)}."
+        )
     return frozenset(os.fsdecode(p) for p in proc.stdout.split(b"\0") if p)
 
 

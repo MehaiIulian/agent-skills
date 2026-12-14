@@ -58,7 +58,10 @@ def git(cwd: Path, *args: str) -> str:
     ).stdout
 
 
-def make_repo(parent: Path, name: str = "agent-skills", with_git: bool = True) -> Path:
+def make_repo(
+    parent: Path, name: str = "agent-skills", with_git: bool = True, with_agents: bool = True
+) -> Path:
+    """Fixture repo; `with_agents=False` is a fresh clone without a `.agents` directory."""
     repo = parent / name
     for rel, text in {
         "README.md": "readme\n",
@@ -75,6 +78,8 @@ def make_repo(parent: Path, name: str = "agent-skills", with_git: bool = True) -
         path = repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+    if not with_agents:
+        shutil.rmtree(repo / ".agents")
     if with_git:
         git(repo, "init", "-q")
         git(repo, "add", "-A")
@@ -374,15 +379,119 @@ class DestinationStepZeroTests(unittest.TestCase):
         (dst / "notes").mkdir(parents=True)
         (dst / "notes" / "todo.txt").write_text("mine\n", encoding="utf-8")
         assert_all_modes_refused(self, dst, self.repo, self.repo, dst)
+        # R2-4: the message says it is not a previous install and how to clear a leftover.
+        with self.assertRaisesRegex(ValueError, "not a previous plugin install.*remove it manually"):
+            lib.check_plugin_destination(dst, self.repo, self.sources)
 
-    def test_br_12_d14_plugin_json_must_be_a_regular_file(self) -> None:
+    def test_br_12_d14_plugin_json_must_be_a_file_or_symlink(self) -> None:
         dst = self.root / "wrong" / "agent-skills"
         (dst / "plugin.json").mkdir(parents=True)
         (dst / "plugin.json" / "x").write_text("x", encoding="utf-8")
         assert_all_modes_refused(self, dst, self.repo, self.repo, dst)
         shutil.rmtree(dst / "plugin.json")
-        (dst / "plugin.json").symlink_to(self.repo / "plugin.json")
-        assert_all_modes_refused(self, dst, self.repo, self.repo, dst)
+        # HIGH-1 (security r2): a symlink plugin.json (symlink-method install) is a valid marker
+        # whatever it points to (a file, a directory, nothing); it is never followed.
+        before = tree_hash(self.repo)
+        for target in (self.repo / "plugin.json", self.repo / "skills", self.root / "missing.json"):
+            with self.subTest(target=str(target)):
+                (dst / "plugin.json").symlink_to(target)
+                (dst / "old").mkdir()
+                lib.check_plugin_destination(dst, self.repo, self.sources)
+                lib.prepare_plugin_dir(dst, self.repo, self.sources, False)
+                self.assertEqual(list(dst.iterdir()), [])
+                self.assertEqual(tree_hash(self.repo), before)
+
+    def test_br_12_d14_symlink_method_layout_reinstalled_and_uninstalled(self) -> None:
+        dst = self.root / "plugins" / "agent-skills"
+        before = tree_hash(self.repo)
+
+        def build() -> None:
+            dst.mkdir(parents=True, exist_ok=True)
+            (dst / "plugin.json").symlink_to(self.repo / "harnesses" / "antigravity" / "plugin.json")
+            for name in ("README.md", "config", "scripts", "skills"):
+                (dst / name).symlink_to(self.repo / name)
+
+        build()
+        lib.prepare_plugin_dir(dst, self.repo, self.sources, True)
+        self.assertEqual(len(list(dst.iterdir())), 5)
+        lib.prepare_plugin_dir(dst, self.repo, self.sources, False)
+        self.assertTrue(dst.is_dir() and not dst.is_symlink())
+        self.assertEqual(list(dst.iterdir()), [])
+        build()
+        self.assertEqual(lib.remove_plugin_dir(dst, self.repo, self.sources, True), f"[dry-run] remove {dst}")
+        self.assertEqual(lib.remove_plugin_dir(dst, self.repo, self.sources, False), f"removed: {dst}")
+        self.assertFalse(os.path.lexists(dst))
+        self.assertEqual(tree_hash(self.repo), before)
+
+    def test_br_12_d15_regular_file_destination_refused(self) -> None:
+        plugins = self.root / "plugins"
+        plugins.mkdir()
+        dst = plugins / "agent-skills"
+        dst.write_text("mine\n", encoding="utf-8")
+        assert_all_modes_refused(self, dst, self.repo, self.repo, plugins)
+        self.assertEqual(dst.read_text(encoding="utf-8"), "mine\n")
+        with self.assertRaisesRegex(ValueError, "not a directory or a symlink"):
+            lib.check_plugin_destination(dst, self.repo, self.sources)
+        if hasattr(os, "mkfifo"):
+            dst.unlink()
+            os.mkfifo(dst)
+            assert_all_modes_refused(self, dst, self.repo, self.repo)
+            self.assertTrue(os.path.lexists(dst))
+
+    def test_br_12_pathspec_env_cannot_hide_tracked_destination(self) -> None:
+        same_case = self.repo / ".agents" / "x" / "agent-skills"
+        write_plugin_json(same_case)  # untracked marker: only the tracked check refuses it
+        upper_case = self.repo / ".agents" / "X" / "AGENT-SKILLS"
+        for var in ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS",
+                    "GIT_ICASE_PATHSPECS"):
+            with mock.patch.dict(os.environ, {var: "1"}):
+                for dst in (same_case, upper_case):
+                    with self.subTest(var=var, dst=str(dst)):
+                        assert_all_modes_refused(self, dst, self.repo, self.repo)
+        self.assertTrue((same_case / "tracked.md").is_file())
+
+    def test_br_5_self_install_without_agents_dir(self) -> None:
+        # R2-1: a fresh clone has no `<repo>/.agents`; the self-install must still work.
+        for with_git in (True, False):
+            with self.subTest(with_git=with_git):
+                repo = make_repo(self.root / f"fresh-{with_git}", with_git=with_git, with_agents=False)
+                sources = layout_sources(repo)
+                dst = repo / ".agents" / "plugins" / "agent-skills"
+                before = tree_hash(repo)
+                lib.check_plugin_destination(dst, repo, sources)
+                lib.prepare_plugin_dir(dst, repo, sources, True)
+                self.assertIsNone(lib.remove_plugin_dir(dst, repo, sources, True))
+                self.assertEqual(tree_hash(repo), before)
+                lib.prepare_plugin_dir(dst, repo, sources, False)
+                self.assertTrue(dst.is_dir() and not dst.is_symlink())
+                (dst / "f").write_text("x", encoding="utf-8")
+                write_plugin_json(dst)
+                lib.prepare_plugin_dir(dst, repo, sources, False)
+                self.assertEqual(list(dst.iterdir()), [])
+                write_plugin_json(dst)
+                self.assertEqual(lib.remove_plugin_dir(dst, repo, sources, False), f"removed: {dst}")
+                if with_git:
+                    self.assertEqual(git(repo, "status", "--porcelain"), "")
+                (repo / ".agents" / "plugins").rmdir()
+                (repo / ".agents").rmdir()
+                self.assertEqual(tree_hash(repo), before)
+
+    def test_br_12_without_agents_dir_only_agents_subpaths_allowed(self) -> None:
+        for with_git in (True, False):
+            repo = make_repo(self.root / f"fresh-{with_git}", with_git=with_git, with_agents=False)
+            for dst in (repo / ".agents", repo / ".agentsx" / "agent-skills",
+                        repo / ".AGENTS" / "plugins" / "agent-skills", repo / "tests" / "x",
+                        repo / "agent-skills"):
+                with self.subTest(with_git=with_git, dst=str(dst)):
+                    assert_all_modes_refused(self, dst, repo, repo)
+                    self.assertFalse(os.path.lexists(repo / ".agents"))
+
+    def test_br_12_empty_agents_dir_itself_refused(self) -> None:
+        # R2-5: `.agents` itself is refused by position, not only by tracked files or D14.
+        bare = make_repo(self.root / "nogit", with_git=False)
+        shutil.rmtree(bare / ".agents" / "x")
+        assert_all_modes_refused(self, bare / ".agents", bare, bare)
+        self.assertTrue((bare / ".agents").is_dir())
 
     def test_br_12_d14_empty_dir_or_previous_install_reused(self) -> None:
         dst = self.root / "plugins" / "agent-skills"
@@ -476,6 +585,44 @@ class NestedLayoutAndGitFailureTests(unittest.TestCase):
         with mock.patch.object(lib, "_run_git", return_value=None):
             with self.assertRaises(ValueError):
                 lib.check_plugin_destination(self.root / "plugins" / "agent-skills", self.wt, [])
+
+    def test_br_12_stale_gitdir_or_commondir_refused_when_git_cannot_run(self) -> None:
+        # LOW-1 (security r2): the stdlib parse must land on an existing directory.
+        stale = make_repo(self.root / "stale", with_git=False)
+        (stale / ".git").write_text("gitdir: /nonexistent-aidlc-gitdir\n", encoding="utf-8")
+        (self.main / ".git" / "worktrees" / "wt" / "commondir").write_text("../../nonexistent\n", encoding="utf-8")
+        with mock.patch.object(lib, "_run_git", return_value=None):
+            for repo in (stale, self.wt):
+                with self.subTest(repo=str(repo)):
+                    with self.assertRaises(ValueError):
+                        lib.check_plugin_destination(self.root / "plugins" / "agent-skills", repo, [])
+
+    def test_br_12_relative_gitdir_resolved_against_repo_root(self) -> None:
+        # LOW-2 (security r2): a relative `gitdir:` is relative to the repo root, never the cwd.
+        gitdir = self.main / ".git" / "worktrees" / "wt"
+        (self.wt / ".git").write_text(f"gitdir: {os.path.relpath(gitdir, self.wt)}\n", encoding="utf-8")
+        cwd = os.getcwd()
+        os.chdir(self.root)
+        try:
+            with mock.patch.object(lib, "_run_git", return_value=None):
+                self.assertEqual(lib._git_common_dir(self.wt), (self.main / ".git").resolve())
+        finally:
+            os.chdir(cwd)
+
+    def test_br_12_git_failure_errors_quote_first_stderr_line(self) -> None:
+        # R2-3 / LOW-4: the first stderr line of a failing git call is in the error.
+        failed = subprocess.CompletedProcess(["git"], 128, b"", b"fatal: boom\nhint: second line\n")
+        calls = {
+            "rev-parse": lambda: lib._git_common_dir(self.wt),
+            "ls-files": lambda: lib.tracked_files(self.wt),
+            "ls-files pathspec": lambda: lib._tracked_inside(self.wt, Path(".agents/p/agent-skills")),
+        }
+        with mock.patch.object(lib, "_run_git", return_value=failed):
+            for label, call in calls.items():
+                with self.subTest(call=label):
+                    with self.assertRaisesRegex(ValueError, "fatal: boom") as cm:
+                        call()
+                    self.assertNotIn("second line", str(cm.exception))
 
     def test_br_12_rev_parse_failure_refused(self) -> None:
         broken = make_repo(self.root / "broken", with_git=False)
