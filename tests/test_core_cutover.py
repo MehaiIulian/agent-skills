@@ -131,6 +131,110 @@ class CreateAgentRuntimeOverlayTests(_RepoCopyCase):
         self.assertFalse(ag_file.exists())
 
 
+PHASE1_BASE = "5e3f3386675c5f232d5f78b95ddbf91105f893f1"
+
+
+class TuneAgentExecPolicyOverlayTests(_RepoCopyCase):
+    """FR-8 / BR-11 / D10: `tune-agent --exec-policy` edits the Antigravity overlay `agent_runtime`
+    (bounded by `_harness.check_exec_policy`); `show` reads the policy from there."""
+
+    def changed(self, before: dict[str, bytes]) -> list[str]:
+        after = _tree(self.repo)
+        return sorted(p for p in set(before) | set(after)
+                      if before.get(p) != after.get(p) and "__pycache__" not in p)
+
+    def test_fr_8_developer_auto_changes_only_overlay_and_ag_agent_with_a_warning(self) -> None:
+        before = _tree(self.repo)
+        proc = self.tune("tune-agent", "developer", "--exec-policy", "auto")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stdout + proc.stderr, r"(?m)^Warning: .*commandExecutionPolicy 'auto' for developer")
+        self.assertEqual(self.overlay_runtime()["developer"]["commandExecutionPolicy"], "auto")
+        self.assertEqual(self.changed(before),
+                         ["harnesses/antigravity/agents/developer.md", AG_OVERLAY.as_posix()])
+        self.assertIn("commandExecutionPolicy: auto",
+                      (self.repo / "harnesses/antigravity/agents/developer.md").read_text(encoding="utf-8"))
+        val = self.run_cli("validate.py", "--repo-root", str(self.repo))
+        self.assertEqual(val.returncode, 0, val.stdout + val.stderr)
+
+    def test_br_11_read_only_role_outside_bound_is_refused_and_writes_nothing(self) -> None:
+        for role, policy in (("verifier", "eager"), ("researcher", "auto"), ("security", "eager")):
+            with self.subTest(role=role):
+                before = _tree(self.repo)
+                proc = self.tune("tune-agent", role, "--exec-policy", policy, "--model", "pro")
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(role, proc.stderr)
+                self.assertIn("sandbox, off", proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual(self.changed(before), [])
+
+    def test_br_11_read_only_role_inside_bound_is_accepted_without_warning(self) -> None:
+        proc = self.tune("tune-agent", "verifier", "--exec-policy", "off")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("Warning", proc.stderr)
+        self.assertEqual(self.overlay_runtime()["verifier"]["commandExecutionPolicy"], "off")
+
+    def test_symlinked_or_non_regular_overlay_is_refused_and_writes_nothing(self) -> None:
+        overlay = self.repo / AG_OVERLAY
+        real = self.repo.parent / "real-overlay.json"
+        shutil.copyfile(overlay, real)
+        overlay.unlink()
+        overlay.symlink_to(real)
+        for case in ("symlink", "directory"):
+            with self.subTest(case=case):
+                if case == "directory":
+                    overlay.unlink()
+                    overlay.mkdir()
+                before = _tree(self.repo)
+                real_before = real.read_bytes()
+                proc = self.tune("tune-agent", "developer", "--exec-policy", "eager")
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("overlay.json", proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual(self.changed(before), [])
+                self.assertEqual(real.read_bytes(), real_before)
+
+    def test_invalid_overlay_is_refused_and_writes_nothing(self) -> None:
+        overlay = self.repo / AG_OVERLAY
+        data = json.loads(overlay.read_text(encoding="utf-8"))
+        data["not-allowed"] = True
+        overlay.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        before = _tree(self.repo)
+        proc = self.tune("tune-agent", "developer", "--exec-policy", "eager")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(self.changed(before), [])
+
+    def test_show_reads_policy_from_the_overlay(self) -> None:
+        overlay = self.repo / AG_OVERLAY
+        data = json.loads(overlay.read_text(encoding="utf-8"))
+        data["agent_runtime"]["agents"]["developer"]["commandExecutionPolicy"] = "eager"
+        overlay.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        proc = self.tune("show")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stdout, r"(?m)^- developer \[ON\] .* policy=eager ")
+
+    def test_show_matches_phase1_base_output_for_the_default_config(self) -> None:
+        archive = subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar", PHASE1_BASE, "scripts"],
+                                 capture_output=True, check=False)
+        if archive.returncode != 0:
+            self.skipTest("PHASE1_BASE commit not available (shallow clone)")
+        import io
+        import tarfile
+
+        legacy = self.repo.parent / "phase1"
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+            tar.extractall(legacy, filter="data")
+        p1repo = self.repo.parent / "p1repo"
+        shutil.copytree(self.repo, p1repo, symlinks=True)
+        H.to_phase1_format(p1repo)
+        old = subprocess.run([sys.executable, "-I", str(legacy / "scripts" / "tune.py"), "--repo-root", str(p1repo),
+                              "show"], capture_output=True, text=True, check=False, env={"HOME": str(self.home)})
+        self.assertEqual(old.returncode, 0, old.stderr)
+        new = self.tune("show")
+        self.assertEqual(new.returncode, 0, new.stderr)
+        self.assertEqual(new.stdout, old.stdout.replace(str(p1repo), str(self.repo)))
+
+
 class TuneSkipsAbsentHarnessDirsTests(_RepoCopyCase):
     """Accepted: tune never creates an adapter artifact whose parent dir is absent (no .claude/)."""
 

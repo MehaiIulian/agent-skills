@@ -382,11 +382,14 @@ def _claude_adapter(repo_root: Path) -> tuple[Any, Any, dict[str, Any]]:
 
 
 def _show_lines(
-    cfg: dict[str, Any], source: str, marks: dict[str, set[str]] | None = None
+    cfg: dict[str, Any], source: str, marks: dict[str, set[str]] | None = None,
+    runtime: dict[str, Any] | None = None,
 ) -> list[str]:
     """Lines printed by `show`. `marks` (from `_tuning.overridden_fields`) adds a `*` to
-    each overridden field; without marks the output is the global `show` output."""
+    each overridden field; without marks the output is the global `show` output. `runtime` is
+    the Antigravity overlay `agent_runtime.agents` (D4): the shown policy comes from there."""
     marks = marks or {}
+    runtime = runtime or {}
 
     def star(section: str, key: str) -> str:
         return "*" if key in marks.get(section, set()) else ""
@@ -446,7 +449,7 @@ def _show_lines(
         role_str = "/".join(roles) or "none"
         lines.append(
             f"- {name} [{status}{a('enabled')}] phase={spec['phase']} model={spec['model']}{a('model')} "
-            f"roles={role_str} policy={spec['commandExecutionPolicy']} "
+            f"roles={role_str} policy={_runtime_policy(runtime, name)} "
             f"spawn={spec['can_spawn_subagents']}{a('can_spawn_subagents')}"
             f"({spec['max_subagents']}{a('max_subagents')})"
         )
@@ -460,12 +463,28 @@ def _show_lines(
     return lines
 
 
+def _runtime_policy(runtime: dict[str, Any], name: str) -> str:
+    entry = runtime.get(name)
+    value = entry.get("commandExecutionPolicy") if isinstance(entry, dict) else None
+    return value if isinstance(value, str) else "(unset)"
+
+
+def _show_runtime(repo_root: Path) -> dict[str, Any]:
+    """`agent_runtime.agents` of the Antigravity overlay, for `show` (OverlayError if unreadable)."""
+    rel = f"harnesses/{_RUNTIME_HARNESS}/overlay.json"
+    return _runtime_agents(_read_overlay_json(_harness.harness_dir(repo_root, _RUNTIME_HARNESS) / "overlay.json", rel))
+
+
 def cmd_show(repo_root: Path, args: argparse.Namespace) -> int:
     cfg_path = repo_root / "config" / "config.json"
     cfg = load_json(cfg_path)
+    try:
+        runtime = _show_runtime(repo_root)
+    except _harness.OverlayError as exc:
+        return _err(f"Error: {exc}")
     if getattr(args, "project", None) is not None:
-        return _show_project(repo_root, cfg, args)
-    for line in _show_lines(cfg, str(cfg_path)):
+        return _show_project(repo_root, cfg, args, runtime)
+    for line in _show_lines(cfg, str(cfg_path), runtime=runtime):
         print(line)
     return 0
 
@@ -548,8 +567,6 @@ def _apply_agent_flags(
     """Apply `tune-agent` flags to `spec` in place; return the first error message, if any."""
     if args.model is not None:
         spec["model"] = args.model
-    if args.exec_policy is not None:
-        spec["commandExecutionPolicy"] = args.exec_policy
     if args.main_agent is not None:
         spec["mainAgent"] = args.main_agent
     if args.subagent is not None:
@@ -620,6 +637,7 @@ def cmd_tune_agent(repo_root: Path, args: argparse.Namespace) -> int:
         )
         return 1
 
+    original = copy.deepcopy(cfg)
     error = _apply_agent_flags(agents[args.name], args, discover_skills(repo_root), repo_root)
     if error:
         print(error, file=sys.stderr)
@@ -629,8 +647,28 @@ def cmd_tune_agent(repo_root: Path, args: argparse.Namespace) -> int:
         print(f"Error: {locked[0]}", file=sys.stderr)
         return 1
 
-    save_json(cfg_path, cfg)
-    _, changed = apply_config(repo_root)
+    overlay_write: tuple[Path, str] | None = None
+    if args.exec_policy is not None:
+        # D10 / BR-11: the policy lives in the Antigravity overlay; bounds are checked before any write.
+        error, warning = _harness.check_exec_policy(args.name, args.exec_policy)
+        if error:
+            return _err(f"Error: agent '{args.name}' not tuned: {error}")
+        try:
+            overlay_write = _prepare_ag_runtime(
+                repo_root, cfg, lambda cur: _with_exec_policy(cur, args.name, args.exec_policy))
+        except (_harness.OverlayError, ValueError) as exc:
+            return _err(f"Error: agent '{args.name}' not tuned, nothing changed: {exc}")
+        if warning:
+            print(f"Warning: {warning}", file=sys.stderr)
+
+    if cfg != original:  # an --exec-policy-only change leaves config.json untouched (FR-8)
+        save_json(cfg_path, cfg)
+    if overlay_write is not None:
+        _atomic_write(*overlay_write)
+    try:
+        _, changed = apply_config(repo_root)
+    except (_harness.OverlayError, ValueError) as exc:
+        return _err(f"Error: {exc}")
     print(f"Tuned agent '{args.name}'. Synced {len(changed)} file(s).")
     return 0
 
@@ -720,9 +758,21 @@ def _runtime_entry(exec_policy: str) -> dict[str, Any]:
     return {"commandExecutionPolicy": exec_policy, "inheritMcp": True, "inheritCustomizations": True}
 
 
+def _with_exec_policy(cur: dict[str, Any], name: str, policy: str) -> dict[str, Any]:
+    """`cur` (runtime agents) with `name`'s `commandExecutionPolicy` set to `policy` (D10)."""
+    entry = cur.get(name)
+    entry = dict(entry) if isinstance(entry, dict) else _runtime_entry(policy)
+    entry["commandExecutionPolicy"] = policy
+    return {**cur, name: entry}
+
+
 def _read_overlay_json(path: Path, rel: str) -> dict[str, Any]:
     """Raw overlay JSON from a regular, non-symlink file; OverlayError otherwise."""
-    if path.is_symlink() or not path.is_file():
+    try:
+        mode = path.lstat().st_mode
+    except OSError:
+        mode = 0
+    if not stat.S_ISREG(mode) or os.path.realpath(path) != str(path):
         raise _harness.OverlayError(f"{rel}: must be a regular file (not a symlink)")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -1332,7 +1382,9 @@ def cmd_set_skills(repo_root: Path, args: argparse.Namespace) -> int:
     return _save_project_tuning(repo_root, project, cfg, old, sections, args, done)
 
 
-def _show_project(repo_root: Path, cfg: dict[str, Any], args: argparse.Namespace) -> int:
+def _show_project(
+    repo_root: Path, cfg: dict[str, Any], args: argparse.Namespace, runtime: dict[str, Any]
+) -> int:
     project = _project_dir(args)
     if project is None:
         return 1
@@ -1342,7 +1394,7 @@ def _show_project(repo_root: Path, cfg: dict[str, Any], args: argparse.Namespace
     cfg_path = repo_root / "config" / "config.json"
     path = _tuning.tuning_path(project)
     if tuning is None:
-        for line in _show_lines(cfg, str(cfg_path)):
+        for line in _show_lines(cfg, str(cfg_path), runtime=runtime):
             print(line)
         print(f"Project tuning: none ({path})")
         return 0
@@ -1350,7 +1402,7 @@ def _show_project(repo_root: Path, cfg: dict[str, Any], args: argparse.Namespace
     if errors:
         return _print_errors(f"Error: {path} is invalid:", errors)
     marks = _tuning.overridden_fields(tuning)
-    lines = _show_lines(_tuning.effective_config(cfg, tuning), f"{cfg_path} + {path}", marks)
+    lines = _show_lines(_tuning.effective_config(cfg, tuning), f"{cfg_path} + {path}", marks, runtime)
     allow = tuning.get("skills")
     skills_line = (
         f"Skill allow-list* : {', '.join(_tuning.effective_skills(tuning, discover_skills(repo_root)))}"
