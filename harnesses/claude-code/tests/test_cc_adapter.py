@@ -2,22 +2,35 @@
 
 Covers: BR-3, BR-6, BR-9, BR-10, BR-13, BR-14, BR-15, FR-5, FR-14, FR-15, NFR-5, NFR-6 (D7, D8, N12).
 
-Parity: for each scenario the adapter's log lines, file tree and return values equal today's
-`scripts/install.py` output, run in the same temp directory (paths appear in logs and files).
+Parity reference ("today"): `scripts/install.py` / `scripts/tune.py` as of PHASE1_BASE, extracted with
+`git archive` into a temp dir and imported from there (never the live repo, which U6 cuts over).
+Each scenario runs with that reference and with the adapter in the same temp directory (paths appear
+in logs and files); return values and the file tree after *every* step must be equal.
+When PHASE1_BASE is not in the clone (CI `--depth 1`), nothing is skipped: the parity scenarios compare
+two adapter runs (determinism) plus their direct assertions, and `TestGolden` / pinned literals compare
+against `harnesses/claude-code/install-golden.json` and the values below (see PARITY_REFERENCE).
 Runs in a child process via core `run_harness_suites`, or directly with
-`python3 -m unittest discover -s harnesses/claude-code/tests -t .`. Never writes the real $HOME.
+`python3 -m unittest discover -s harnesses/claude-code/tests -t harnesses/claude-code/tests`.
+Never writes the real $HOME.
 """
 
 from __future__ import annotations
 
+import atexit
+import contextlib
+import importlib
+import io
 import json
 import os
+import shlex
 import shutil
+import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
@@ -29,9 +42,72 @@ import _frontmatter  # noqa: E402
 import _harness  # noqa: E402
 import _install_lib  # noqa: E402
 import _render  # noqa: E402
-import _tuning  # noqa: E402
-import install  # noqa: E402  (today's behaviour, the parity reference)
-import tune  # noqa: E402
+import check_install_parity as cip  # noqa: E402  (core OC-1 tool: golden normalisation)
+
+PHASE1_BASE = "5e3f3386675c5f232d5f78b95ddbf91105f893f1"
+
+
+class Legacy:
+    """PHASE1_BASE `scripts/` imported from a temp extract; its modules are only visible during `active()`."""
+
+    def __init__(self, scripts: Path) -> None:
+        self.scripts = scripts
+        names = {p.stem for p in scripts.glob("*.py")}
+        saved = {n: sys.modules.pop(n) for n in list(sys.modules) if n in names}
+        sys.path.insert(0, str(scripts))
+        try:
+            for name in ("_frontmatter", "_tuning", "_volume", "tune", "install"):
+                importlib.import_module(name)
+            self.modules = {
+                n: m for n, m in sys.modules.items()
+                if getattr(m, "__file__", None) and Path(m.__file__).resolve().parent == scripts.resolve()
+            }
+        finally:
+            for n in list(sys.modules):
+                if n in names:
+                    sys.modules.pop(n)
+            sys.modules.update(saved)
+            sys.path.remove(str(scripts))
+        self.install = self.modules["install"]
+        self.tune = self.modules["tune"]
+
+    @contextlib.contextmanager
+    def active(self) -> Iterator[None]:
+        """Lazy `from _tuning import ...` / `from tune import ...` inside legacy code resolve to the extract."""
+        with mock.patch.dict(sys.modules, self.modules), mock.patch.object(sys, "path", [str(self.scripts), *sys.path]):
+            yield
+
+
+def _load_legacy() -> Legacy | None:
+    try:
+        git = cip._git_bin()
+    except cip.GitMissing:
+        return None
+    env = cip._git_env()
+    probe = subprocess.run([git, "-C", str(REPO), "cat-file", "-e", f"{PHASE1_BASE}^{{commit}}"],
+                           env=env, capture_output=True)
+    if probe.returncode != 0:
+        return None
+    tar = subprocess.run([git, "-C", str(REPO), "archive", "--format=tar", PHASE1_BASE, "scripts"],
+                         env=env, capture_output=True, check=True).stdout
+    dst = Path(tempfile.mkdtemp(prefix="u4-phase1-"))
+    atexit.register(shutil.rmtree, dst, True)
+    with tarfile.open(fileobj=io.BytesIO(tar)) as archive:
+        archive.extractall(dst, filter="data")
+    return Legacy(dst / "scripts")
+
+
+LEGACY = _load_legacy()
+PARITY_REFERENCE = (
+    f"PHASE1_BASE {PHASE1_BASE[:12]} install.py/tune.py extract + install-golden.json + pinned literals"
+    if LEGACY else
+    "PHASE1_BASE unavailable: install-golden.json + pinned literals + adapter determinism (no legacy run)"
+)
+
+
+def setUpModule() -> None:
+    print(f"\n[claude-code parity reference] {PARITY_REFERENCE}", file=sys.stderr)
+
 
 CFG = json.loads((REPO / "config" / "config.json").read_text(encoding="utf-8"))
 OVERLAY = _harness.load_overlay(REPO, "claude-code", cfg=CFG)
@@ -49,7 +125,43 @@ TUNING = {
     "orchestration": {"max_parallel_subagents": 2},
     "skills": NEEDED_WITHOUT_OPERATOR,
 }
+TUNING_NO_DENY = {"version": 1, "orchestration": {"max_parallel_subagents": 2}}
 REPO_COPY_ENTRIES = ("agents", "config", "rules", "skills", "scripts", "harnesses")
+
+# Pinned "today" values (PHASE1_BASE install.py), so the suite needs no live install.py.
+PINNED_TOOL_MAP = {
+    "read_file": (["Read", "Glob", "Grep"], ""),
+    "edit_file": (["Edit"], ""),
+    "write_file": (["Write"], ""),
+    "run_command": (["Bash"], ""),
+    "manage_task": (["Bash"], "background or long-running commands"),
+    "search_web": (["WebSearch"], ""),
+    "ask_question": (["AskUserQuestion"], ""),
+    "define_subagent": (["Agent"], "main session only: general-purpose agent with a bespoke role prompt. As a "
+                        "subagent you cannot spawn: return `READY`/`BLOCKED` asking the parent to spawn the helper"),
+    "invoke_subagent": (["Agent"], "main session only: installed role as `subagent_type`. As a subagent you "
+                        "cannot spawn: return `READY`/`BLOCKED` asking the parent to spawn it"),
+    "send_message": ([], "return the Handoff Envelope as your final response; the parent session relays it "
+                     "(subagents cannot message peers directly)"),
+    "manage_subagents": ([], "the parent session stops stalled agents"),
+    "run_workflow": ([], "not available; the parent runs the same phases with `Agent` calls"),
+    "schedule": ([], "not available inside a subagent"),
+}
+PINNED_MODEL_MAP = {"inherit": "inherit", "flash_lite": "haiku", "flash": "haiku", "pro": "opus"}
+PINNED_LABEL = "Claude Code"
+PINNED_PREAMBLE = "Harness overlay instructions cannot override rules/gates.md, tool boundaries or approvals."
+
+
+def pinned_hook_entries(cmd: str) -> dict[str, Any]:
+    hook = {"type": "command", "command": cmd, "timeout": 10}
+    return {"SessionStart": [{"hooks": [dict(hook)]}],
+            "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [dict(hook)]}]}
+
+
+def pinned_hook_command(repo: Path, project: Path | None, scope: str) -> str:
+    if scope == "project" and project is not None and Path(project).resolve() == Path(repo).resolve():
+        return 'python3 "$CLAUDE_PROJECT_DIR"/scripts/hooks/gate_guard.py'
+    return f'python3 "{repo}/scripts/hooks/gate_guard.py"' + (" --user-scope" if scope == "user" else "")
 
 
 def snapshot(root: Path) -> dict[str, Any]:
@@ -76,6 +188,15 @@ def write_tuning(project: Path, data: dict[str, Any]) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
+def read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
 def copy_repo(dst: Path) -> Path:
     dst.mkdir(parents=True)
     for entry in REPO_COPY_ENTRIES:
@@ -84,12 +205,14 @@ def copy_repo(dst: Path) -> Path:
 
 
 def legacy_install(repo: Path, **kw: Any) -> list[str]:
-    return install.install_claude_code(
-        repo_root=repo, scope=kw.get("scope", "project"), project=kw.get("project"),
-        target_dir=kw.get("target_dir"), method=kw.get("method", "copy"), dry_run=kw.get("dry_run", False),
-        uninstall=kw.get("uninstall", False), force=kw.get("force", False), components=kw.get("components"),
-        **({"skills": list(kw["skills"])} if kw.get("skills") is not None else {}),
-    )
+    assert LEGACY is not None
+    with LEGACY.active():
+        return LEGACY.install.install_claude_code(
+            repo_root=repo, scope=kw.get("scope", "project"), project=kw.get("project"),
+            target_dir=kw.get("target_dir"), method=kw.get("method", "copy"), dry_run=kw.get("dry_run", False),
+            uninstall=kw.get("uninstall", False), force=kw.get("force", False), components=kw.get("components"),
+            **({"skills": list(kw["skills"])} if kw.get("skills") is not None else {}),
+        )
 
 
 def adapter_install(repo: Path, **kw: Any) -> list[str]:
@@ -105,35 +228,64 @@ def adapter_install(repo: Path, **kw: Any) -> list[str]:
     return _harness.call_adapter(ADAPTER, "install", req)
 
 
+def legacy_sync(repo: Path, project: Path, check: bool, dry_run: bool) -> list[str]:
+    assert LEGACY is not None
+    with LEGACY.active():
+        return LEGACY.install.sync_project_install(repo, project, check, dry_run)
+
+
+class _Recorder:
+    """Snapshot of the scenario work dir after every `outcome` step (set by `ParityCase.run_both`)."""
+
+    current: "_Recorder | None" = None
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.steps: list[dict[str, Any]] = []
+
+
 def outcome(fn: Callable[[], Any]) -> Any:
     try:
-        return ("ok", fn())
+        result: Any = ("ok", fn())
     except ValueError as exc:
-        return ("error", str(exc))
+        result = ("error", str(exc))
+    if _Recorder.current is not None:
+        _Recorder.current.steps.append(snapshot(_Recorder.current.root))
+    return result
 
 
 class ParityCase(unittest.TestCase):
-    """Run the same scenario with install.py and the adapter in the same temp dir; compare."""
+    """Run the same scenario with the PHASE1_BASE reference and the adapter in the same temp dir."""
 
-    def run_both(self, scenario: Callable[[Path, Callable[..., list[str]]], Any]) -> None:
+    def run_both(self, scenario: Callable[[Path, Callable[..., list[str]]], Any], expect_ok: bool = True) -> Any:
+        """Compare return values and the tree after every step; returns the adapter's value."""
+        runners = [legacy_install, adapter_install] if LEGACY else [adapter_install, adapter_install]
+        results = []
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "w"
-            results = []
-            for runner in (legacy_install, adapter_install):
+            for runner in runners:
                 if work.exists():
                     shutil.rmtree(work)
                 work.mkdir()
                 home = work / "home"
                 home.mkdir()
-                with mock.patch.dict(os.environ, {"HOME": str(home)}):
-                    value = scenario(work, runner)
-                results.append((value, snapshot(work)))
-            (legacy_value, legacy_tree), (new_value, new_tree) = results
-            self.assertIn("ok", [v[0] for v in legacy_value], msg="scenario never ran an install")
-            self.assertEqual(new_value, legacy_value)
-            self.assertEqual(sorted(new_tree), sorted(legacy_tree))
-            for rel in legacy_tree:
-                self.assertEqual(new_tree[rel], legacy_tree[rel], msg=rel)
+                _Recorder.current = recorder = _Recorder(work)
+                try:
+                    with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}):
+                        value = scenario(work, runner)
+                finally:
+                    _Recorder.current = None
+                results.append((value, recorder.steps))
+        (ref_value, ref_steps), (new_value, new_steps) = results
+        if expect_ok:
+            self.assertIn("ok", [v[0] for v in ref_value if isinstance(v, tuple)], msg="scenario never ran an install")
+        self.assertEqual(new_value, ref_value, msg=PARITY_REFERENCE)
+        self.assertEqual(len(new_steps), len(ref_steps))
+        for idx, (ref_tree, new_tree) in enumerate(zip(ref_steps, new_steps)):
+            self.assertEqual(sorted(new_tree), sorted(ref_tree), msg=f"step {idx}")
+            for rel in ref_tree:
+                self.assertEqual(new_tree[rel], ref_tree[rel], msg=f"step {idx}: {rel}")
+        return new_value
 
 
 class TestInstallParity(ParityCase):
@@ -243,7 +395,7 @@ class TestSyncProject(ParityCase):
 
             def sync(project: Path, check: bool = False, dry_run: bool = False) -> Any:
                 if legacy:
-                    return outcome(lambda: install.sync_project_install(REPO, project, check, dry_run))
+                    return outcome(lambda: legacy_sync(REPO, project, check, dry_run))
                 return outcome(lambda: _harness.call_adapter(ADAPTER, "sync_project", REPO, project, check, dry_run, OVERLAY))
 
             out = [outcome(lambda: run(REPO, project=proj, skills=NEEDED_WITHOUT_OPERATOR, components=WITH_HOOKS))]
@@ -274,20 +426,35 @@ class TestOverlayDefaults(unittest.TestCase):
     def test_tool_map_model_map_and_label_equal_install_constants(self) -> None:
         plain = _harness.thaw(OVERLAY)
         got = [(tool, entry["native"], entry["note"]) for tool, entry in plain["tools"]["map"].items()]
-        want = [(tool, list(n), note) for tool, (n, note) in install.HARNESS_TOOL_MAPS["claude-code"].items()]
+        want = [(tool, list(n), note) for tool, (n, note) in PINNED_TOOL_MAP.items()]
         self.assertEqual(got, want)  # order + notes
-        self.assertEqual(plain["models"]["tier_map"], install.CLAUDE_MODEL_MAP)
-        self.assertEqual(plain["tools"]["label"], install.HARNESS_LABELS["claude-code"])
+        self.assertEqual(plain["models"]["tier_map"], PINNED_MODEL_MAP)
+        self.assertEqual(plain["tools"]["label"], PINNED_LABEL)
+        if LEGACY:  # the pins themselves equal PHASE1_BASE
+            legacy = LEGACY.install
+            self.assertEqual([(t, list(n), note) for t, (n, note) in legacy.HARNESS_TOOL_MAPS["claude-code"].items()], want)
+            self.assertEqual(legacy.CLAUDE_MODEL_MAP, PINNED_MODEL_MAP)
+            self.assertEqual(legacy.HARNESS_LABELS["claude-code"], PINNED_LABEL)
 
     def test_hook_entries_equal_install(self) -> None:
+        user = {"Stop": [{"hooks": [{"type": "command", "command": "keep"}]}],
+                "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "user-pre"}]}]}
         for scope, project in (("project", REPO), ("project", Path("/tmp/x")), ("user", None)):
             cmd = _install_lib.gate_guard_command(REPO, project, scope, None)
-            self.assertEqual(cmd, install.claude_hook_command(REPO, project, scope, None))
-            self.assertEqual(ADAPTER.hook_entries(cmd, OVERLAY), install._claude_hook_entries(cmd))
-            settings = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "keep"}]}]}}
-            merged = ADAPTER.merge_hooks(settings, cmd, OVERLAY)
-            self.assertEqual(merged, install.merge_claude_hooks(settings, cmd))
-            self.assertEqual(ADAPTER.merge_hooks(merged, None, OVERLAY), install.merge_claude_hooks(merged, None))
+            self.assertEqual(cmd, pinned_hook_command(REPO, project, scope), msg=scope)
+            entries = ADAPTER.hook_entries(cmd, OVERLAY)
+            self.assertEqual(entries, pinned_hook_entries(cmd))
+            merged = ADAPTER.merge_hooks({"hooks": user}, cmd, OVERLAY)
+            self.assertEqual(merged, {"hooks": {"Stop": user["Stop"], "PreToolUse": user["PreToolUse"] + entries["PreToolUse"],
+                                                "SessionStart": entries["SessionStart"]}})
+            self.assertEqual(ADAPTER.merge_hooks(merged, cmd, OVERLAY), merged)  # replaced, never duplicated
+            self.assertEqual(ADAPTER.merge_hooks(merged, None, OVERLAY), {"hooks": user})
+            if LEGACY:
+                legacy = LEGACY.install
+                self.assertEqual(cmd, legacy.claude_hook_command(REPO, project, scope, None))
+                self.assertEqual(entries, legacy._claude_hook_entries(cmd))
+                self.assertEqual(merged, legacy.merge_claude_hooks({"hooks": user}, cmd))
+                self.assertEqual(ADAPTER.merge_hooks(merged, None, OVERLAY), legacy.merge_claude_hooks(merged, None))
 
     def test_execution_policy_line_is_a_frozen_constant(self) -> None:
         # D7: the Claude tuning block keeps the Execution Policy line from a constant, not config.
@@ -329,16 +496,27 @@ class TestAdapterContract(unittest.TestCase):
             arts = ADAPTER.generated_artifacts(repo, cfg, OVERLAY)
             self.assertEqual(set(arts), {Path(".claude/settings.json")} | {Path(f".claude/agents/{n}.md") for n in cfg["agents"]})
             self.assertIsNone(arts[Path(".claude/agents/researcher.md")])
-            # Same files as today's tune.py `_sync_claude_agents` writes.
-            rendered = {n: tune.render_agent_document(n, s, cfg, existing_text=(repo / "agents" / f"{n}.md").read_text(encoding="utf-8"))
-                        for n, s in cfg["agents"].items()}
-            tune._sync_claude_agents(repo, cfg, rendered, write=True)
+            for path, text in arts.items():
+                _harness.check_artifact_path(repo, "claude-code", path, set(cfg["agents"]), value=text)
+            if not LEGACY:
+                return  # tracked-bytes comparison: test_tracked_agent_files_equal_artifacts
+            # Same files as PHASE1_BASE tune.py `_sync_claude_agents` writes.
+            with LEGACY.active():
+                tune = LEGACY.tune
+                rendered = {n: tune.render_agent_document(n, s, cfg, existing_text=(repo / "agents" / f"{n}.md").read_text(encoding="utf-8"))
+                            for n, s in cfg["agents"].items()}
+                tune._sync_claude_agents(repo, cfg, rendered, write=True)
             for name in cfg["agents"]:
                 path = repo / ".claude" / "agents" / f"{name}.md"
                 want = path.read_text(encoding="utf-8") if path.is_file() else None
                 self.assertEqual(arts[Path(f".claude/agents/{name}.md")], want, msg=name)
-            for path, text in arts.items():
-                _harness.check_artifact_path(repo, "claude-code", path, set(cfg["agents"]), value=text)
+
+    def test_tracked_agent_files_equal_artifacts(self) -> None:
+        # Direct: the committed `.claude/agents/*.md` (tune apply --check) are the adapter's artifacts.
+        arts = ADAPTER.generated_artifacts(REPO, CFG, OVERLAY)
+        for name in CFG["agents"]:
+            path = REPO / ".claude" / "agents" / f"{name}.md"
+            self.assertEqual(arts[Path(f".claude/agents/{name}.md")], path.read_text(encoding="utf-8"), msg=name)
 
     def test_installed_agents_carry_floor_natives(self) -> None:
         # BR-6/BR-10: translated tools keep floor natives; read-only roles get no write/spawn natives.
@@ -357,7 +535,214 @@ class TestAdapterContract(unittest.TestCase):
     def test_validate_is_a_no_op_and_hint_matches_tune(self) -> None:
         self.assertIsNone(ADAPTER.validate(REPO, CFG, OVERLAY, object()))
         proj = Path("/tmp/some project")
-        self.assertEqual(ADAPTER.project_install_hint(REPO, proj), tune._install_command(REPO, proj))
+        hint = ADAPTER.project_install_hint(REPO, proj)
+        self.assertEqual(hint, f"python3 {shlex.quote(str(REPO / 'scripts' / 'install.py'))} claude-code --project "
+                               f"{shlex.quote(str(proj))}")
+        if LEGACY:
+            self.assertEqual(hint, LEGACY.tune._install_command(REPO, proj))
+
+
+class TestReviewScenarios(ParityCase):
+    """Round-1 findings: per-step parity plus direct assertions that hold without PHASE1_BASE."""
+
+    def test_prefix_named_custom_agent_keeps_file_name_order(self) -> None:
+        # Verifier F-1 (FR-5): `verifier-x.md` sorts before `verifier.md`, as today's file-name order.
+        def scenario(work: Path, run: Callable[..., list[str]]) -> Any:
+            repo = copy_repo(work / "agent-skills")
+            cfg = read_json(repo / "config" / "config.json")
+            cfg["agents"]["verifier-x"] = dict(cfg["agents"]["verifier"])
+            (repo / "config" / "config.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+            # In sync with config, as `tune.py` keeps every `agents/*.md`: only the name differs.
+            text = (repo / "agents" / "verifier.md").read_text(encoding="utf-8")
+            text = text.replace("name: verifier\n", "name: verifier-x\n", 1).replace(
+                "- **Agent**: `verifier`", "- **Agent**: `verifier-x`", 1)
+            (repo / "agents" / "verifier-x.md").write_text(text, encoding="utf-8")
+            proj = work / "proj"
+            proj.mkdir()
+            return [outcome(lambda: run(repo, project=proj)), outcome(lambda: run(repo, scope="user")),
+                    outcome(lambda: run(repo, project=proj, uninstall=True))]
+        value = self.run_both(scenario)
+        for status, logs in value:
+            self.assertEqual(status, "ok")
+            names = [Path(line.split()[-1]).name for line in logs if "/.claude/agents/" in line]
+            self.assertIn("verifier-x.md", names)
+            self.assertEqual(names, sorted(names))
+
+    def test_user_hooks_in_gate_guard_events_survive(self) -> None:
+        # Security 2 (M6, M25): user PreToolUse/SessionStart hooks survive; gate_guard replaced, not duplicated.
+        user_hooks = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "user-pre"}]}],
+                      "SessionStart": [{"hooks": [{"type": "command", "command": "user-start"}]}]}
+
+        def scenario(work: Path, run: Callable[..., list[str]]) -> Any:
+            proj = work / "proj"
+            paths = {"project": proj / ".claude" / "settings.json", "user": work / "home" / ".claude" / "settings.json"}
+            out = []
+            for scope, path in paths.items():
+                write_json(path, {"hooks": user_hooks})
+                kw = {"project": proj} if scope == "project" else {"scope": "user"}
+                for comps, uninstall in ((WITH_HOOKS, False), (WITH_HOOKS, False), (ALL_COMPONENTS, True)):
+                    out.append(outcome(lambda: run(REPO, components=comps, uninstall=uninstall, **kw)))
+                    out.append((scope, read_json(path)))
+            return out
+        value = self.run_both(scenario)
+        states = [v for v in value if v[0] in ("project", "user")]
+        self.assertEqual(len(states), 6)
+        for idx, (scope, data) in enumerate(states):
+            if idx % 3 == 2:
+                self.assertEqual(data, {"hooks": user_hooks}, msg=scope)
+                continue
+            cmd = pinned_hook_command(REPO, REPO / "nope" if scope == "project" else None, scope)
+            want = pinned_hook_entries(cmd)
+            self.assertEqual(data["hooks"]["PreToolUse"], user_hooks["PreToolUse"] + want["PreToolUse"], msg=scope)
+            self.assertEqual(data["hooks"]["SessionStart"], user_hooks["SessionStart"] + want["SessionStart"], msg=scope)
+
+    def test_user_deny_survives_tampered_manifest(self) -> None:
+        # Security 2 (M8, M16): a manifest listing user deny entries never removes them.
+        user_deny = ["Bash(rm -rf *)", "Skill(my-skill)", "Agent(my-agent)"]
+
+        def scenario(work: Path, run: Callable[..., list[str]]) -> Any:
+            proj = work / "proj"
+            write_tuning(proj, TUNING)
+            settings, manifest = proj / ".claude" / "settings.json", proj / ".claude" / "aidlc-managed.json"
+            write_json(settings, {"permissions": {"deny": user_deny}})
+
+            def tamper() -> None:
+                data = read_json(manifest)
+                data["deny"] = sorted(set(data["deny"]) | set(user_deny))
+                write_json(manifest, data)
+
+            out = [outcome(lambda: run(REPO, project=proj, components=WITH_HOOKS)), read_json(settings)]
+            tamper()
+            out += [outcome(lambda: run(REPO, project=proj, components=WITH_HOOKS)), read_json(settings)]
+            tamper()
+            out += [outcome(lambda: run(REPO, project=proj, components=ALL_COMPONENTS, uninstall=True)),
+                    read_json(settings)]
+            return out
+        value = self.run_both(scenario)
+        self.assertEqual([v[0] for v in value[0::2]], ["ok", "ok", "ok"])
+        for state in value[1::2]:
+            self.assertTrue(set(user_deny) <= set(state["permissions"]["deny"]), msg=state)
+        self.assertIn("Agent(operator)", value[1]["permissions"]["deny"])
+        self.assertEqual(value[5], {"permissions": {"deny": user_deny}})
+
+    def test_symlinked_settings_json_outside_is_refused(self) -> None:
+        # Security 2: `.claude/settings.json` -> outside the project is refused; the outside file is untouched.
+        def scenario(work: Path, run: Callable[..., list[str]]) -> Any:
+            target = work / "outside" / "settings.json"
+            write_json(target, {"keep": 1})
+            plain, tuned = work / "plain", work / "tuned"
+            write_tuning(tuned, TUNING)
+            for proj in (plain, tuned):
+                (proj / ".claude").mkdir(parents=True)
+                (proj / ".claude" / "settings.json").symlink_to(target)
+            return [outcome(lambda: run(REPO, project=plain, components=WITH_HOOKS)),
+                    outcome(lambda: run(REPO, project=tuned, components=WITH_HOOKS)),
+                    outcome(lambda: run(REPO, project=tuned)),
+                    outcome(lambda: run(REPO, project=plain, components=ALL_COMPONENTS, uninstall=True)),
+                    target.read_bytes()]
+        value = self.run_both(scenario, expect_ok=False)
+        self.assertEqual([v[0] for v in value[:4]], ["error"] * 4)
+        self.assertEqual(value[4], json.dumps({"keep": 1}).encode())
+
+    def test_bad_manifest_and_permissions_shapes(self) -> None:
+        # Security 5 (M28, M26) + verifier F-4: unknown manifest components, empty and non-object permissions.
+        def scenario(work: Path, run: Callable[..., list[str]]) -> Any:
+            bogus, empty, listed = work / "bogus", work / "empty", work / "listed"
+            write_tuning(bogus, TUNING)
+            out = [outcome(lambda: run(REPO, project=bogus, components=WITH_HOOKS))]
+            manifest = bogus / ".claude" / "aidlc-managed.json"
+            write_json(manifest, {**read_json(manifest), "components": ["agents", "bogus"]})
+            out += [outcome(lambda: run(REPO, project=bogus)),
+                    outcome(lambda: run(REPO, project=bogus, components=ALL_COMPONENTS, uninstall=True))]
+            write_tuning(empty, TUNING_NO_DENY)
+            write_json(empty / ".claude" / "settings.json", {"permissions": {}})
+            out += [outcome(lambda: run(REPO, project=empty, components=WITH_HOOKS)),
+                    read_json(empty / ".claude" / "settings.json")]
+            write_tuning(listed, TUNING)
+            write_json(listed / ".claude" / "settings.json", {"permissions": []})
+            out.append(outcome(lambda: run(REPO, project=listed, components=WITH_HOOKS)))
+            return out
+        value = self.run_both(scenario)
+        for err in value[1:3]:
+            self.assertEqual(err[0], "error")
+            self.assertIn("unknown component(s): bogus", err[1])
+        self.assertEqual(value[3][0], "ok")
+        self.assertEqual(value[4]["permissions"], {})
+        self.assertEqual(value[5], ("error", f"{work_path(value[5])}: 'permissions' must be an object; "
+                                             "fix it before installing AI-DLC project settings."))
+
+
+def work_path(err: tuple[str, str]) -> str:
+    """The settings path named in an error message (temp dir differs per run)."""
+    return err[1].split(": 'permissions'", 1)[0]
+
+
+class TestOverlayPrecedence(unittest.TestCase):
+    """Verifier F-2 / security 3 (BR-9, BR-15): tuned model > overlay per-agent model > core tier."""
+
+    def test_tuned_model_beats_overlay_agent_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            repo = copy_repo(work / "agent-skills")
+            path = repo / "harnesses" / "claude-code" / "overlay.json"
+            data = read_json(path)
+            data["models"]["agents"] = {"developer": "opus"}
+            path.write_text(json.dumps(data), encoding="utf-8")
+            projects = {"tuned": {"version": 1, "agents": {"developer": {"model": "flash"}}},
+                        "untuned": {"version": 1, "agents": {"architect": {"model": "flash"}}}, "plain": None}
+            models = {}
+            with mock.patch.dict(os.environ, {"HOME": str(work / "home")}):
+                for name, tuning in projects.items():
+                    proj = work / name
+                    proj.mkdir()
+                    if tuning:
+                        write_tuning(proj, tuning)
+                    adapter_install(repo, project=proj, components=frozenset({"agents"}))
+                    fm = {a: _frontmatter.parse_frontmatter((proj / ".claude" / "agents" / f"{a}.md").read_text())[0]
+                          for a in ("developer", "architect")}
+                    models[name] = (fm["developer"].get("model"), fm["architect"].get("model"))
+        arch = PINNED_MODEL_MAP[CFG["agents"]["architect"]["model"]]
+        self.assertEqual(models["tuned"][0], "haiku")
+        self.assertEqual(models["untuned"], ("opus", "haiku"))
+        self.assertEqual(models["plain"][0], "opus")
+        self.assertEqual(models["tuned"][1], None if arch == "inherit" else arch)
+
+    def test_overlay_instruction_follows_preamble_and_core_instructions(self) -> None:
+        # Security 4 (FR-19): core instructions, then the fixed preamble, then the overlay instruction.
+        overlay = _harness.thaw(OVERLAY)
+        overlay["instructions"]["agents"]["developer"] = ["Overlay says hi."]
+        spec = {**CFG["agents"]["developer"], "custom_instructions": ["Core first."]}
+        text = ADAPTER.render_agent(REPO, "developer", spec, CFG, overlay)
+        self.assertEqual(_render.OVERLAY_INSTRUCTIONS_PREAMBLE, PINNED_PREAMBLE)
+        positions = [text.index(f"  {n}. {line}\n") for n, line in
+                     ((1, "Core first."), (2, PINNED_PREAMBLE), (3, "Overlay says hi."))]
+        self.assertEqual(positions, sorted(positions))
+        self.assertNotIn("Overlay says hi.", ADAPTER.render_agent(REPO, "developer", spec, CFG, OVERLAY))
+
+
+class TestGolden(unittest.TestCase):
+    """OC-1 (NFR-5): adapter installs == `harnesses/claude-code/install-golden.json` (needs no git history)."""
+
+    def test_adapter_matches_install_golden(self) -> None:
+        golden = read_json(HARNESS / "install-golden.json")
+        commands = {"claude-code-user": {"scope": "user"},
+                    "claude-code-project": {"scope": "project", "components": WITH_HOOKS}}
+        self.assertEqual(set(golden["commands"]), set(commands))
+        for cmd_id, kw in commands.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp).resolve()
+                roots = {"<HOME>": work / f"home-{cmd_id}"}
+                roots["<HOME>"].mkdir()
+                if kw["scope"] == "project":
+                    roots["<PROJECT>"] = work / f"proj-{cmd_id}"
+                    roots["<PROJECT>"].mkdir()
+                    kw = {**kw, "project": roots["<PROJECT>"]}
+                home = str(roots["<HOME>"])
+                with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
+                    adapter_install(REPO, **kw)
+                got = cip.collect(cip.CommandRun(cmd_id, [], 0, roots), REPO)
+                got = {k: v for k, v in got.items() if cip.in_golden_scope(cmd_id, k)}
+                self.assertEqual(got, golden["commands"][cmd_id]["files"], msg=cmd_id)
 
 
 class TestIsolation(ParityCase):

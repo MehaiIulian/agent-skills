@@ -146,7 +146,7 @@ def render_agents(
     agents = cfg["agents"]
     return {
         f"{name}.md": render_agent(repo_root, name, agents[name], cfg, overlay, home)
-        for name in sorted(agents)
+        for name in sorted(agents, key=lambda n: f"{n}.md")
         if is_enabled(agents[name])
     }
 
