@@ -269,7 +269,8 @@ def _read_only_error(name: str, tools: list[Any]) -> str | None:
     gained = [t for t in READ_ONLY_LOCKED_TOOLS if t in tools]
     if not gained:
         return None
-    return f"agents.{name}: read-only role cannot have {', '.join(gained)} (locked, global-only)."
+    return (f"agents.{name}: read-only role cannot have {', '.join(gained)} "
+            "(read-only roles never get write- or spawn-class tools, globally or per project).")
 
 
 def read_only_violations(cfg: dict[str, Any]) -> list[str]:

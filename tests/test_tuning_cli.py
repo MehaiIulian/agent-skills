@@ -250,6 +250,9 @@ class TestTuneAgentProject(_CliCase):
         p = self.tune_fail("tune-agent", "researcher", "--project", proj, "--add-tool", "edit_file",
                       "--add-tool", "write_file")
         self.assertIn("agents.researcher: read-only role cannot have edit_file, write_file", p.stderr)
+        # Verifier F-8: the lock applies everywhere, so the message makes no "global-only" claim.
+        self.assertIn("never get write- or spawn-class tools, globally or per project", p.stderr)
+        self.assertNotIn("global-only", p.stderr)
         self.assertFalse(self.tuning.exists())
 
     def test_fr_5_no_change_writes_nothing(self) -> None:
