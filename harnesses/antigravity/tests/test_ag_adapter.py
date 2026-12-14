@@ -392,13 +392,18 @@ class CopyInstallTest(_Base):
         self.addCleanup(shutil.rmtree, agents / "sub")
         _git(ROOT, "add", "-f", str((agents / "extra.md").relative_to(ROOT)))
         self.addCleanup(_git, ROOT, "rm", "-q", "--cached", str((agents / "extra.md").relative_to(ROOT)))
+        # Verifier r2 F-7: non-default mode and a fixed mtime, so only copystat can reproduce them.
+        self.addCleanup(os.chmod, agents, os.stat(agents).st_mode)
+        os.chmod(agents, 0o750)
+        os.utime(agents, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
         lines = self.install(method="copy")
         self.assertEqual(sorted(os.listdir(self.dst / "agents")), sorted(f"{n}.md" for n in CFG["agents"]))
         self.assertEqual((self.dst / "agents" / "developer.md").read_bytes(), dev.read_bytes())
         self.assertEqual(lines[:2], [f"copy: {self.dst}", LINK_LINE])
         self.assertEqual(lines[2:], [f"skipped {agents / e}: not a configured agent file (not shipped)"
                                      for e in (".env", "extra.md", "sub")])
-        self.assertEqual(os.stat(self.dst / "agents").st_mode, os.stat(agents).st_mode)
+        copied = os.stat(self.dst / "agents")
+        self.assertEqual((copied.st_mode & 0o7777, copied.st_mtime_ns), (0o750, 1_000_000_000_000_000_000))
 
     def test_outside_harness_agent_symlink_refused_before_any_write(self) -> None:
         # Verifier F-3(b): a configured agent file or the agents dir resolving outside the repo.
@@ -435,6 +440,76 @@ class CopyInstallTest(_Base):
             with self.subTest(agents=list(agents)), self.assertRaises(ValueError):
                 self.install(method="copy", cfg=cfg)
             self.assertFalse(os.path.lexists(self.target))
+
+    def _refused_keeps_install(self, path: Path, make, pattern: str) -> None:
+        """Swap `path` for `make(path)`; copy install raises ValueError(`pattern`) and leaves
+        both a fresh target (not created) and an existing install (byte-identical) untouched."""
+        backup = self.work / ("orig-" + path.name)
+        os.replace(path, backup)
+        try:
+            make(path)
+            fresh = self.work / "fresh"
+            with self.assertRaisesRegex(ValueError, pattern):
+                self.install(method="copy", target_dir=fresh)
+            self.assertFalse(os.path.lexists(fresh))
+            before = tree_hash(self.dst)
+            with self.assertRaisesRegex(ValueError, pattern):
+                self.install(method="copy")
+            self.assertEqual(tree_hash(self.dst), before)
+        finally:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            elif os.path.lexists(path):
+                os.unlink(path)
+            os.replace(backup, path)
+
+    def test_symlinked_agent_file_refused_before_any_write(self) -> None:
+        # Security r2 L1, BR-12, BR-14, FR-4: tune.py writes agent files as regular files, so a
+        # symlinked one (even to an in-repo file) is refused before prepare_plugin_dir.
+        self.install(method="copy")
+        secret = ROOT / ".env.local"
+        secret.write_bytes(b"SECRET=1\n")
+        self.addCleanup(secret.unlink)
+        dev = ROOT / HDIR_REL / "agents" / "developer.md"
+        for target in (secret, ROOT / "agents" / "developer.md", Path("../../../agents/developer.md")):
+            with self.subTest(target=str(target)):
+                self._refused_keeps_install(dev, lambda p, t=target: os.symlink(t, p), "symlink")
+
+    def test_directory_agent_file_refused_before_any_write(self) -> None:
+        # Verifier r2 F-6, BR-14: a configured <n>.md that is a directory is not a regular file.
+        self.install(method="copy")
+
+        def make_dir(path: Path) -> None:
+            path.mkdir()
+            (path / "x.md").write_bytes(b"x\n")
+
+        dev = ROOT / HDIR_REL / "agents" / "developer.md"
+        self._refused_keeps_install(dev, make_dir, "not a regular file")
+
+    def test_manifest_symlinked_outside_refused_before_any_write(self) -> None:
+        # Verifier r2 F-5, BR-12: plugin.json / hooks.json resolving outside the repo are refused
+        # before prepare_plugin_dir, so an existing install survives the refused reinstall.
+        self.install(method="copy")
+        outside = self.work / "outside"
+        outside.mkdir()
+        for name in HARNESS_FILES:
+            (outside / name).write_bytes(b"{}\n")
+            with self.subTest(name=name):
+                self._refused_keeps_install(
+                    ROOT / HDIR_REL / name, lambda p, n=name: os.symlink(outside / n, p), "outside")
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores directory modes")
+    def test_unlistable_agents_dir_refused(self) -> None:
+        # Security r2 L3, BR-12: an unreadable agents dir is a clean ValueError, nothing written.
+        agents = ROOT / HDIR_REL / "agents"
+        mode = os.stat(agents).st_mode
+        os.chmod(agents, 0o311)
+        try:
+            with self.assertRaisesRegex(ValueError, "could not be listed"):
+                self.install(method="copy")
+        finally:
+            os.chmod(agents, mode)
+        self.assertFalse(os.path.lexists(self.target))
 
     def test_scopes_and_destination_name(self) -> None:
         proj = self.work / "proj"

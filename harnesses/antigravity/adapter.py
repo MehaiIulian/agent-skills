@@ -116,8 +116,9 @@ def _select_agent_files(repo: Path, agents_dir: Path, cfg: Mapping[str, Any]) ->
     """`(files to ship, entries skipped)` of the harness agents dir: `<n>.md` per configured agent.
 
     ValueError (before any write) when cfg names no agents or an invalid name, when the agents dir
-    or a configured agent file resolves outside the repo, or when an agent file is missing or is
-    not a regular file.
+    or a configured agent file resolves outside the repo, when an agent file is missing, a symlink
+    (even in-repo: tune.py writes regular files, so a link could only smuggle in another file such
+    as an ignored `.env.local`) or not a regular file, or when the agents dir cannot be listed.
     """
     agents = cfg.get("agents") if isinstance(cfg, Mapping) else None
     if not isinstance(agents, Mapping) or not agents:
@@ -135,9 +136,15 @@ def _select_agent_files(repo: Path, agents_dir: Path, cfg: Mapping[str, Any]) ->
             raise ValueError(f"refusing to install: agent file {path} is missing.")
         if not _real(path).is_relative_to(repo_real):
             raise ValueError(f"refusing to copy {path}: it resolves outside {repo}.")
+        if os.path.islink(path):
+            raise ValueError(f"refusing to copy {path}: it is a symlink (agent files must be generated regular files).")
         if not os.path.isfile(path):
             raise ValueError(f"refusing to copy {path}: not a regular file.")
-    skipped = [agents_dir / entry for entry in sorted(os.listdir(agents_dir)) if entry not in wanted]
+    try:
+        entries = sorted(os.listdir(agents_dir))
+    except OSError as exc:
+        raise ValueError(f"refusing to copy {agents_dir}: it could not be listed ({exc}).") from exc
+    skipped = [agents_dir / entry for entry in entries if entry not in wanted]
     return [wanted[key] for key in sorted(wanted)], skipped
 
 
