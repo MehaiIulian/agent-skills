@@ -352,12 +352,14 @@ def _git_bin() -> str:
     return git
 
 
-GIT_ENV_DROP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
+def _git_env() -> dict[str, str]:
+    """``os.environ`` without any ``GIT_*`` variable except ``GIT_EXEC_PATH`` (repo, config, object dirs)."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k == "GIT_EXEC_PATH"}
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-    """Run git on ``repo`` only: repo env overrides stripped, repository hooks disabled."""
-    env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_DROP}
+    """Run git on ``repo`` only: inherited GIT_* env stripped, repository hooks disabled."""
+    env = _git_env()
     return subprocess.run(
         [_git_bin(), "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args],
         capture_output=True,
@@ -391,7 +393,8 @@ def compare_rev(repo: Path, base: str, head: str = "HEAD") -> tuple[int, list[st
             created.append(worktree)
             snaps[label] = snapshot(worktree)
         head_root = created[1]
-        names = _git(repo, "diff", "--name-only", "-z", base_sha, head_sha, "--").stdout
+        # --no-renames: a rename lists both paths, so the old path's removal is explained too.
+        names = _git(repo, "diff", "--no-renames", "--name-only", "-z", base_sha, head_sha, "--").stdout
         changed = {os.fsdecode(name) for name in names.split(b"\0") if name}
 
         def pass_through(cmd_id: str, key: str, entry: dict | None) -> bool:

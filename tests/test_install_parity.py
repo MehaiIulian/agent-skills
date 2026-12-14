@@ -29,6 +29,8 @@ HAS_GIT = shutil.which("git") is not None
 GIT_ID = ["-c", "user.name=parity", "-c", "user.email=parity@example.invalid", "-c", "commit.gpgsign=false"]
 COMMAND_IDS = {"claude-code-user", "claude-code-project", "antigravity-user", "antigravity-project"}
 AG_USER = "<HOME>/.gemini/config/plugins/agent-skills/"
+AG_PROJECT = "<PROJECT>/.agents/plugins/agent-skills/"
+AG_ROOTS = {"antigravity-user": AG_USER, "antigravity-project": AG_PROJECT}
 FROZEN = (
     "scripts/hooks/gate_guard.py",
     "scripts/state.py",
@@ -56,7 +58,11 @@ def _run_tool(*args: str) -> subprocess.CompletedProcess:
 
 
 def _git(repo: Path, *args: str) -> str:
-    out = subprocess.run(["git", "-C", str(repo), *GIT_ID, *args], capture_output=True, text=True, check=True)
+    """Security 4: never inherit GIT_* (e.g. a pre-commit hook's GIT_INDEX_FILE) into temp-repo git calls."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    out = subprocess.run(
+        ["git", "-C", str(repo), *GIT_ID, *args], capture_output=True, text=True, check=True, env=env
+    )
     return out.stdout.strip()
 
 
@@ -91,6 +97,12 @@ def _replace_once(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
+def _after_plugin_copy(repo: Path, code: str) -> None:
+    """Insert ``code`` into ``install_antigravity`` of a temp repo right after the plugin dir is copied."""
+    line = "    msg = _install_dir_entry(repo_root, plugin_dst, method, dry_run, force)\n"
+    _replace_once(repo / "scripts/install.py", line, line + code)
+
+
 def _mutate_install(repo: Path, move_hook: bool = False, drop_home_lines: bool = False, append_plugin: bool = False) -> None:
     """Edit ``scripts/install.py`` in a temp repo to produce realistic install regressions."""
     install = repo / "scripts/install.py"
@@ -107,10 +119,8 @@ def _mutate_install(repo: Path, move_hook: bool = False, drop_home_lines: bool =
             "def build_parser(",
         )
     if append_plugin:  # the Antigravity install rewrites two pass-through files
-        _replace_once(
-            install,
-            "    msg = _install_dir_entry(repo_root, plugin_dst, method, dry_run, force)\n",
-            "    msg = _install_dir_entry(repo_root, plugin_dst, method, dry_run, force)\n"
+        _after_plugin_copy(
+            repo,
             '    for _name in ("LICENSE", "README.md"):\n'
             '        with open(plugin_dst / _name, "a", encoding="utf-8") as _fh:\n'
             '            _fh.write("\\nappended by install\\n")\n',
@@ -218,6 +228,17 @@ class ScopeTests(ParityTestCase):
             self.assertFalse(self.tool.in_golden_scope("antigravity-user", AG_USER + rel), rel)
         self.assertTrue(self.tool.in_golden_scope("claude-code-user", "<HOME>/.claude/README.md"))
 
+    def test_argv_or_returncode_change_alone_is_fail(self) -> None:
+        """F-10, FR-1: identical files never hide a changed command line or exit code."""
+        for field, value, marker in (("argv", ["python3", "-x"], "<argv>"), ("returncode", 1, "<returncode>")):
+            with self.subTest(field=field):
+                head = _manifest({})
+                head["commands"]["antigravity-user"][field] = value
+                self.assertEqual(
+                    self.tool.compare_manifests(_manifest({}), head, ["antigravity-user"], lambda *_args: True),
+                    [("FAIL", "antigravity-user", marker)],
+                )
+
 
 class HardeningTests(ParityTestCase):
     def test_install_env_drops_python_injection_vars(self) -> None:
@@ -245,6 +266,29 @@ class HardeningTests(ParityTestCase):
             self.assertEqual(self.tool.resolve_rev(Path("/r"), "-x"), "a" * 40)
         argv = run.call_args.args[0]
         self.assertLess(argv.index("--end-of-options"), argv.index("-x^{commit}"))
+
+    def test_git_drops_every_inherited_git_var_but_exec_path(self) -> None:
+        """F-13, NFR-8: no GIT_* config, object-dir or repo override reaches git; GIT_EXEC_PATH stays."""
+        env = {
+            "GIT_CONFIG_PARAMETERS": "'core.hooksPath=/evil'",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "core.hooksPath",
+            "GIT_CONFIG_VALUE_0": "/evil",
+            "GIT_OBJECT_DIRECTORY": "/evil",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": "/evil",
+            "GIT_DIR": "/evil",
+            "GIT_EXEC_PATH": "/opt/git-core",
+            "PARITY_KEEP": "1",
+        }
+        done = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
+        with mock.patch.dict(os.environ, env), mock.patch.object(
+            self.tool, "_git_bin", return_value="git"
+        ), mock.patch.object(self.tool.subprocess, "run", return_value=done) as run:
+            self.tool._git(Path("/r"), "status")
+        passed = run.call_args.kwargs["env"]
+        self.assertEqual({key for key in passed if key.startswith("GIT_")}, {"GIT_EXEC_PATH"})
+        self.assertEqual(passed["GIT_EXEC_PATH"], "/opt/git-core")
+        self.assertEqual(passed["PARITY_KEEP"], "1")
 
 
 class SnapshotTests(ParityTestCase):
@@ -308,8 +352,10 @@ class GoldenTests(ParityTestCase):
                 self.assertNotIn("README.md", rels)
                 self.assertNotIn("scripts/install.py", rels)
 
-    def test_golden_check_passes_on_current_tree(self) -> None:
-        proc = _run_tool("golden", "--check", "--repo", str(REPO))
+    @unittest.skipUnless(HAS_GIT, "git is required to copy the tracked tree")
+    def test_golden_check_passes_on_tracked_tree(self) -> None:
+        """F-11: untracked/ignored working-tree files never decide the golden check."""
+        proc = _run_tool("golden", "--check", "--repo", str(self.golden_repo()))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def golden_repo(self) -> Path:
@@ -414,6 +460,56 @@ class CompareRevTests(ParityTestCase):
             self.assertIn(f"FAIL\tantigravity-user\t{AG_USER}{rel}\n", out)
         self.assertIn(f"pass-through\tantigravity-user\t{AG_USER}scripts/install.py\n", out)
         self.assertNotIn("path-line-only", out)
+        self.assertEqual(self.worktree_entries(repo), 1)
+
+    def commit_all(self, repo: Path, message: str) -> str:
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", message)
+        return _git(repo, "rev-parse", "HEAD")
+
+    def fails(self, stdout: str) -> set[tuple[str, str]]:
+        return {tuple(line.split("\t")[1:]) for line in stdout.splitlines() if line.startswith("FAIL\t")}
+
+    def test_install_only_changes_to_unchanged_sources_fail(self) -> None:
+        """F-7, D6, FR-2: an install-side change to a pass-through file whose source is not in the diff fails."""
+        repo = self.make_git_repo()
+        original = (repo / "scripts/install.py").read_bytes()
+        _mutate_install(repo, append_plugin=True)  # base appends to LICENSE and README.md
+        _after_plugin_copy(repo, '    (plugin_dst / "docs/architecture.md").unlink()\n')  # base skips a doc
+        base = self.commit_all(repo, "base install rewrites and skips pass-through files")
+        (repo / "scripts/install.py").write_bytes(original)
+        head = self.commit_all(repo, "head install copies them verbatim")
+
+        proc = _run_tool("compare-rev", "--repo", str(repo), "--base", base, "--head", head)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        expected = {(cmd_id, root + rel) for cmd_id, root in AG_ROOTS.items()
+                    for rel in ("LICENSE", "README.md", "docs/architecture.md")}
+        self.assertEqual(self.fails(proc.stdout), expected)
+        self.assertIn(f"pass-through\tantigravity-user\t{AG_USER}scripts/install.py\n", proc.stdout)
+
+    def test_missing_outputs_pass_through_only_when_the_source_is_gone(self) -> None:
+        """F-8, F-9, D6, FR-2: deleted/renamed sources pass through; a dropped copy of a live source fails."""
+        repo = self.make_git_repo()
+        base = _git(repo, "rev-parse", "HEAD")
+        _after_plugin_copy(
+            repo,
+            '    for _rel in ("config/config.json", "docs/customization-guide.md"):\n'
+            "        (plugin_dst / _rel).unlink()\n",
+        )
+        _append(repo / "docs/customization-guide.md", "\nsource still exists\n")
+        _git(repo, "rm", "-q", "docs/outcomes/harness-core-split.md")
+        _git(repo, "mv", "docs/architecture.md", "docs/architecture-renamed.md")
+        head = self.commit_all(repo, "drop two copies, delete and rename docs")
+
+        proc = _run_tool("compare-rev", "--repo", str(repo), "--base", base, "--head", head)
+        out = proc.stdout
+        self.assertEqual(proc.returncode, 1, out + proc.stderr)
+        expected = {(cmd_id, root + rel) for cmd_id, root in AG_ROOTS.items()
+                    for rel in ("config/config.json", "docs/customization-guide.md")}
+        self.assertEqual(self.fails(out), expected)
+        for rel in ("docs/outcomes/harness-core-split.md", "docs/architecture.md", "docs/architecture-renamed.md"):
+            for cmd_id, root in AG_ROOTS.items():
+                self.assertIn(f"pass-through\t{cmd_id}\t{root}{rel}\n", out)
         self.assertEqual(self.worktree_entries(repo), 1)
 
     def test_git_env_and_repo_hooks_are_ignored(self) -> None:
