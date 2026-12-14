@@ -123,8 +123,25 @@
       }
     }
   },
+  "allOf": [
+    {
+      "description": "Antigravity frontmatter accepts only core model tiers, so its overlay model values are core tiers.",
+      "if": { "properties": { "harness": { "const": "antigravity" } }, "required": ["harness"] },
+      "then": {
+        "properties": {
+          "models": {
+            "properties": {
+              "tier_map": { "additionalProperties": { "$ref": "#/$defs/coreTier" } },
+              "agents": { "additionalProperties": { "$ref": "#/$defs/coreTier" } }
+            }
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "token": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,64}$" },
+    "coreTier": { "enum": ["inherit", "flash_lite", "flash", "pro"] },
     "line": {
       "type": "string",
       "maxLength": 500,

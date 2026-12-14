@@ -166,6 +166,30 @@ class Integrity(_TempRepo):
             _harness.call_adapter(mod, "sneaky")
         self.assertEqual(sys.path, before)
 
+    def test_br_13_system_exit_at_load_is_an_integrity_error(self) -> None:
+        # Security 3: SystemExit(0) from an adapter must not end validate/tune --check with success.
+        before = list(sys.path)
+        for body in ("raise SystemExit(0)\n", "import sys\nsys.path.insert(0, 'x')\nraise SystemExit(0)\n"):
+            with self.subTest(body=body):
+                self.write_adapter("antigravity", GOOD_ADAPTER.format(name="antigravity") + body)
+                with self.assertRaises(_harness.AdapterIntegrityError) as ctx:
+                    _harness.load_adapter(self.repo, "antigravity")
+                self.assertIn("harnesses/antigravity/adapter.py: raised SystemExit(0)", str(ctx.exception))
+                self.assertEqual(sys.path, before)
+                self.assertNotIn("_aidlc_adapter_antigravity", sys.modules)
+
+    def test_br_13_system_exit_in_call_is_an_integrity_error(self) -> None:
+        self.write_adapter("antigravity", GOOD_ADAPTER.format(name="antigravity")
+                           + "def bail(code, dirty):\n    import sys\n    if dirty:\n        sys.path.append('z')\n    raise SystemExit(code)\n")
+        mod = _harness.load_adapter(self.repo, "antigravity")
+        before = list(sys.path)
+        for code, dirty in ((0, False), (0, True), (3, False), (None, True)):
+            with self.subTest(code=code, dirty=dirty):
+                with self.assertRaises(_harness.AdapterIntegrityError) as ctx:
+                    _harness.call_adapter(mod, "bail", code, dirty)
+                self.assertIn(f"raised SystemExit({code!r})", str(ctx.exception))
+                self.assertEqual(sys.path, before)
+
     def test_br_13_snapshot_verify_roundtrip(self) -> None:
         snap = _harness.core_integrity_snapshot()
         _harness.verify_core_integrity(snap, "x")  # unchanged -> no error

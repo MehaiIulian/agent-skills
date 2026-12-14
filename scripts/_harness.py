@@ -24,7 +24,9 @@ import copy
 import importlib
 import importlib.util
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import unicodedata
@@ -87,6 +89,12 @@ ROLE_TOOL_FLOOR: Mapping[str, frozenset[str]] = _freeze({
     "security": {"read_file", "run_command"},
     "operator": {"read_file"},
 })
+# Pinned natives of every floor tool (BR-10): an overlay map may add natives to a floor tool but never
+# drop these, and installed agents must carry them, whatever the overlay map says.
+FLOOR_NATIVES: Mapping[str, frozenset[str]] = _freeze({
+    "read_file": {"Read"}, "ask_question": {"AskUserQuestion"}, "run_command": {"Bash"}, "invoke_subagent": {"Agent"},
+})
+_FLOOR_TOOLS: frozenset[str] = frozenset(DEFAULT_ROLE_FLOOR).union(*ROLE_TOOL_FLOOR.values())
 READ_ONLY: frozenset[str] = frozenset(_tuning.READ_ONLY_AGENTS)
 _PRIVILEGED_CLASSES = ("write", "spawn")
 
@@ -336,15 +344,24 @@ def check_native_tools(agent: str, natives: Iterable[Any], tool_map: Mapping[str
                 out.append(f"{n!r} is a {cls}-class native; read-only role {agent} may not have it")
     present = set(natives)
     for tool in sorted(role_floor(agent)):
+        required = set(FLOOR_NATIVES.get(tool, ()))
         if tool_map is not None:
-            entry = tool_map.get(tool)
-            mapped = entry.get("native", ()) if isinstance(entry, Mapping) else (entry[0] if entry else ())
-            ok = bool(mapped) and set(mapped) <= present
-        else:
-            ok = any(NATIVE_CLASS.get(n) == CANONICAL_CLASS[tool] for n in natives)
-        if not ok:
-            out.append(f"core floor tool {tool} of {agent} has no native in the tool list")
+            required |= set(_mapped_natives(tool_map.get(tool)))
+        missing = sorted(required - present)
+        if not required or missing:
+            out.append(f"core floor tool {tool} of {agent} needs native(s) {', '.join(missing) or '(none mapped)'} in the tool list")
     return out
+
+
+def _mapped_natives(entry: Any) -> tuple[str, ...]:
+    """Natives of one tool-map entry: overlay `{"native": [...]}` or install-style `(natives, note)`."""
+    if isinstance(entry, Mapping):
+        natives = entry.get("native", ())
+    elif isinstance(entry, (list, tuple)) and entry:
+        natives = entry[0]
+    else:
+        natives = ()
+    return tuple(n for n in natives if isinstance(n, str)) if isinstance(natives, (list, tuple)) else ()
 
 
 # ---------------------------------------------------------------------------
@@ -508,7 +525,15 @@ def _not_allowed_message(key: str, harness: str) -> str:
     return msg
 
 
-def _validate_models(issues: _Issues, models: Any, agents: Mapping[str, Any]) -> None:
+def _model_problem(value: Any, harness: str) -> str | None:
+    if harness == "antigravity":
+        if isinstance(value, str) and value in _VALID_MODELS:
+            return None
+        return f"must be a core model tier ({', '.join(_VALID_MODELS)}); Antigravity frontmatter accepts only these"
+    return None if _is_token(value) else f"must be a model token matching {TOKEN_PATTERN}"
+
+
+def _validate_models(issues: _Issues, models: Any, agents: Mapping[str, Any], harness: str) -> None:
     if not issues.mapping(models, "models"):
         return
     issues.unknown(models, ("tier_map", "agents"), "models")
@@ -520,8 +545,8 @@ def _validate_models(issues: _Issues, models: Any, agents: Mapping[str, Any]) ->
             key = f"models.tier_map.{tier}"
             if tier not in _VALID_MODELS:
                 issues.add(key, f"unknown model tier (allowed: {', '.join(_VALID_MODELS)})")
-            elif not _is_token(native):
-                issues.add(key, f"must be a model token matching {TOKEN_PATTERN}")
+            elif (problem := _model_problem(native, harness)):
+                issues.add(key, problem)
         missing = [m for m in _VALID_MODELS if m not in tier_map]
         if missing:
             issues.add("models.tier_map", f"must map every model tier; missing: {', '.join(missing)}")
@@ -534,11 +559,11 @@ def _validate_models(issues: _Issues, models: Any, agents: Mapping[str, Any]) ->
             elif isinstance(value, Mapping):
                 for sub in value:
                     issues.add(f"{key}.{sub}", "not allowed (models.agents.<agent> must be a model token string)")
-            elif not _is_token(value):
-                issues.add(key, f"must be a model token matching {TOKEN_PATTERN}")
+            elif (problem := _model_problem(value, harness)):
+                issues.add(key, problem)
 
 
-def _validate_tool_map(issues: _Issues, tool_map: Any, agents: Mapping[str, Any]) -> None:
+def _validate_tool_map(issues: _Issues, tool_map: Any) -> None:
     if not issues.mapping(tool_map, "tools.map"):
         return
     missing = [t for t in CANONICAL_CLASS if t not in tool_map]
@@ -575,12 +600,14 @@ def _validate_tool_map(issues: _Issues, tool_map: Any, agents: Mapping[str, Any]
             problem = _text_problem(entry["note"], allow_pipe=False, allow_empty=True)
             if problem:
                 issues.add(f"{key}.note", problem)
-    floor_tools = set(DEFAULT_ROLE_FLOOR).union(*(role_floor(n) for n in agents))
-    for tool in sorted(floor_tools):
+    for tool in sorted(_FLOOR_TOOLS):
         entry = tool_map.get(tool)
         natives = entry.get("native") if isinstance(entry, Mapping) else None
-        if isinstance(natives, list) and not any(isinstance(n, str) and n in NATIVE_CLASS for n in natives):
-            issues.add(f"tools.map.{tool}.native", f"{tool} is a core floor tool and must map to at least one native")
+        if isinstance(natives, list):
+            missing = sorted(FLOOR_NATIVES[tool] - {n for n in natives if isinstance(n, str)})
+            if missing:
+                issues.add(f"tools.map.{tool}.native",
+                           f"{tool} is a core floor tool and must include its core native(s) {', '.join(missing)}")
 
 
 def _validate_tools(issues: _Issues, tools: Any, harness: str, agents: Mapping[str, Any]) -> None:
@@ -602,7 +629,7 @@ def _validate_tools(issues: _Issues, tools: Any, harness: str, agents: Mapping[s
         if "map" not in tools:
             issues.add("tools.map", "required")
         else:
-            _validate_tool_map(issues, tools["map"], agents)
+            _validate_tool_map(issues, tools["map"])
     per_agent = tools.get("agents", {})
     if not issues.mapping(per_agent, "tools.agents"):
         return
@@ -735,7 +762,7 @@ def validate_overlay(rel_path: str, data: Any, harness: str, cfg: Mapping[str, A
     if "harness" in data and data["harness"] != harness:
         issues.add("harness", f"must be {harness!r} (the harness directory name)")
     if "models" in data:
-        _validate_models(issues, data["models"], agents)
+        _validate_models(issues, data["models"], agents, harness)
     else:
         issues.add("models", "required")
     if "tools" in data:
@@ -777,8 +804,12 @@ def _contained_file(repo_root: Path, name: str, filename: str) -> Path:
     return expected
 
 
-def load_overlay(repo_root: Path, name: str, defaults: bool = False, cfg: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Parse + validate `harnesses/<name>/overlay(.defaults).json`; OverlayError lists every problem."""
+def load_overlay(repo_root: Path, name: str, defaults: bool = False,
+                 cfg: Mapping[str, Any] | None = None) -> Mapping[str, Any]:
+    """Parse + validate `harnesses/<name>/overlay(.defaults).json`; OverlayError lists every problem.
+
+    Returns a deep-frozen mapping (lists become tuples) so no adapter can change the validated data.
+    """
     filename = "overlay.defaults.json" if defaults else "overlay.json"
     rel = f"harnesses/{name}/{filename}"
     path = _contained_file(repo_root, name, filename)
@@ -797,7 +828,7 @@ def load_overlay(repo_root: Path, name: str, defaults: bool = False, cfg: Mappin
     report = validate_overlay(rel, data, name, cfg)
     if report.errors:
         raise OverlayError("\n".join(f"{f}: {m}" for f, m in report.errors))
-    return data
+    return _freeze(data)
 
 
 def effective_agent(name: str, spec: Mapping[str, Any], overlay: Mapping[str, Any] | None,
@@ -923,8 +954,14 @@ def check_plugin_manifest(data: Any, rel_path: str) -> list[tuple[str, str]]:
     return issues.items
 
 
-def check_agent_frontmatter(harness: str, fm: Any, rel_path: str) -> list[tuple[str, str]]:
-    """Agent frontmatter key set (BR-14) plus BR-6/7/10/11 value checks for one harness."""
+def check_agent_frontmatter(harness: str, fm: Any, rel_path: str, expected_name: str | None = None,
+                            tool_map: Mapping[str, Any] | None = None) -> list[tuple[str, str]]:
+    """Agent frontmatter key set (BR-14) plus BR-6/7/10/11 value checks for one harness.
+
+    The declared `name` must equal `expected_name` (default: the `rel_path` file stem), and every
+    role check runs against that expected agent. `tool_map` (the validated Claude overlay map) adds
+    its mapped natives to the floor check (`check_native_tools`).
+    """
     if harness not in AGENT_FRONTMATTER_KEYS:
         raise ValueError(f"unknown harness {harness!r}")
     issues = _Issues(rel_path)
@@ -937,10 +974,13 @@ def check_agent_frontmatter(harness: str, fm: Any, rel_path: str) -> list[tuple[
     for key in sorted(required):
         if key not in fm:
             issues.add(key, "missing (required)")
-    name = fm.get("name")
-    if not isinstance(name, str) or re.fullmatch(AGENT_NAME_PATTERN, name) is None:
+    expected = expected_name if expected_name is not None else Path(rel_path).stem
+    declared = fm.get("name")
+    if not isinstance(declared, str) or re.fullmatch(AGENT_NAME_PATTERN, declared) is None:
         issues.add("name", f"must match {AGENT_NAME_PATTERN}")
-        name = str(name)
+    elif declared != expected:
+        issues.add("name", f"{declared!r} must equal the expected agent {expected!r} (file name)")
+    name = expected
     if "description" in fm and not isinstance(fm["description"], str):
         issues.add("description", "must be a string")
     tools = fm.get("tools")
@@ -967,7 +1007,7 @@ def check_agent_frontmatter(harness: str, fm: Any, rel_path: str) -> list[tuple[
         if "model" in fm and not _is_token(fm["model"]):
             issues.add("model", f"must be a model token matching {TOKEN_PATTERN}")
         if tools is not None and "tools" in fm:
-            for problem in check_native_tools(name, tools):
+            for problem in check_native_tools(name, tools, tool_map):
                 issues.add("tools", problem)
     return issues.items
 
@@ -1079,6 +1119,13 @@ def _restore(snap: CoreSnapshot) -> None:
             setattr(module, attr, value)
 
 
+def _exit_error(who: str, exc: SystemExit, changes: list[str]) -> AdapterIntegrityError:
+    msg = f"{who}: raised SystemExit({exc.code!r}); an adapter must raise an exception, never exit the process"
+    if changes:
+        msg += f"; changed core state ({', '.join(changes)})"
+    return AdapterIntegrityError(msg)
+
+
 def verify_core_integrity(snap: CoreSnapshot, who: str) -> None:
     """Raise AdapterIntegrityError naming every changed item since `snap`."""
     changes = _integrity_changes(snap)
@@ -1122,13 +1169,16 @@ def load_adapter(repo_root: Path, name: str) -> ModuleType:
         _checked(snap, who)
         if getattr(module, "NAME", None) != name:
             raise ValueError(f"{who}: NAME must be {name!r}")
-    except BaseException:
+    except BaseException as exc:
         if previous is None:
             sys.modules.pop(module_name, None)
         else:
             sys.modules[module_name] = previous
-        if _integrity_changes(snap):
+        changes = _integrity_changes(snap)
+        if changes:
             _restore(snap)
+        if isinstance(exc, SystemExit):
+            raise _exit_error(who, exc, changes) from None
         raise
     _adapter_cache[key] = module
     _adapter_labels[module_name] = who
@@ -1146,6 +1196,11 @@ def call_adapter(module: ModuleType, attr: str, *args: Any, **kwargs: Any) -> An
     snap = core_integrity_snapshot()
     try:
         result = getattr(module, attr)(*args, **kwargs)
+    except SystemExit as exc:
+        changes = _integrity_changes(snap)
+        if changes:
+            _restore(snap)
+        raise _exit_error(who, exc, changes) from None
     except BaseException:
         _checked(snap, who)
         raise
@@ -1170,12 +1225,23 @@ def _text(data: Any) -> str:
     return data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill a timed-out suite and, on POSIX, every process in its session/process group."""
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    proc.kill()
+
+
 def run_harness_suites(root: Path, timeout: int = SUITE_TIMEOUT_SECONDS) -> list[SuiteResult]:
     """Run each `<root>/harnesses/<h>/tests/` with `unittest discover` in a child process.
 
     A harness dir that does not exist, or holds no Python code yet, is skipped (no-op). A harness
     with Python code but no `tests/` dir fails, and unittest exit 5 (no tests ran) fails (L-a).
-    Harness code is never imported in this process.
+    Harness code is never imported in this process. On POSIX each suite runs in its own session and
+    a timeout kills the whole process group (no orphaned grandchildren).
     """
     root = Path(root)
     results: list[SuiteResult] = []
@@ -1190,14 +1256,18 @@ def run_harness_suites(root: Path, timeout: int = SUITE_TIMEOUT_SECONDS) -> list
                                            f"{rel}/ is missing: a harness with Python code must ship its own test suite"))
             continue
         argv = (sys.executable, "-m", "unittest", "discover", "-s", rel, "-t", rel, "-v")
-        try:
-            proc = subprocess.run(list(argv), cwd=str(root), shell=False, capture_output=True, text=True,
-                                  timeout=timeout, stdin=subprocess.DEVNULL, check=False)
-        except subprocess.TimeoutExpired as exc:
-            output = f"harness suite timed out after {timeout}s\n{_text(exc.stdout)}{_text(exc.stderr)}"
-            results.append(SuiteResult(name, argv, None, output))
-            continue
-        output = _text(proc.stdout) + _text(proc.stderr)
+        session = {"start_new_session": True} if os.name == "posix" else {}
+        with subprocess.Popen(list(argv), cwd=str(root), shell=False, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **session) as proc:
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _kill_tree(proc)
+                stdout, stderr = proc.communicate()
+                output = f"harness suite timed out after {timeout}s\n{_text(stdout)}{_text(stderr)}"
+                results.append(SuiteResult(name, argv, None, output))
+                continue
+        output = _text(stdout) + _text(stderr)
         if proc.returncode == 5:
             output += "\nno tests ran (unittest exit 5 counts as a failure)"
         results.append(SuiteResult(name, argv, proc.returncode, output))

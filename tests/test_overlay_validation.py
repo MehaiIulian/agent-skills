@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Mapping
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -80,6 +82,14 @@ def antigravity_overlay_today() -> dict:
         "instructions": {"agents": {}},
         "agent_runtime": {"agents": runtime},
     }
+
+
+def thaw(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {k: thaw(v) for k, v in value.items()}
+    if isinstance(value, tuple):
+        return [thaw(v) for v in value]
+    return value
 
 
 def keys_of(issues: list[tuple[str, str]]) -> list[str]:
@@ -195,6 +205,19 @@ class ModelsSection(_Base):
         data["models"]["tier_map"]["pro"] = "opus\r"
         self.assertErrorAt(self.claude(data), "models.tier_map.pro")
 
+    def test_br_2_antigravity_models_are_core_tiers(self) -> None:
+        # Verifier F-4: Antigravity frontmatter only takes core tiers, so its overlay may only use them.
+        data = antigravity_overlay_today()
+        data["models"]["tier_map"]["pro"] = "opus"
+        self.assertErrorAt(self.ag(data), "models.tier_map.pro", "flash_lite")
+        data = antigravity_overlay_today()
+        data["models"]["agents"]["architect"] = "sonnet"
+        self.assertErrorAt(self.ag(data), "models.agents.architect", "flash_lite")
+        data = antigravity_overlay_today()
+        data["models"]["tier_map"]["flash"] = "pro"
+        data["models"]["agents"]["architect"] = "pro"  # OC-4: a valid per-agent override
+        self.assertClean(self.ag(data))
+
     def test_br_2_unknown_agent(self) -> None:
         data = claude_overlay_today()
         data["models"]["agents"]["ghost"] = "opus"
@@ -241,6 +264,26 @@ class ToolsSection(_Base):
         data = claude_overlay_today()
         data["tools"]["map"]["run_command"]["native"] = []
         self.assertErrorAt(self.claude(data), "tools.map.run_command.native", "floor")
+
+    def test_br_10_floor_natives_pinned_by_core(self) -> None:
+        # Security 1 / verifier F-8: a floor tool keeps its core native whatever the overlay map says.
+        probes = (("ask_question", ["Read"]), ("read_file", ["WebSearch"]),
+                  ("read_file", ["AskUserQuestion"]), ("read_file", ["Glob", "Grep"]))
+        for tool, natives in probes:
+            with self.subTest(tool=tool, natives=natives):
+                data = claude_overlay_today()
+                data["tools"]["map"][tool]["native"] = natives
+                self.assertErrorAt(self.claude(data), f"tools.map.{tool}.native", "floor")
+        data = claude_overlay_today()
+        data["tools"]["map"]["read_file"]["native"] = ["Read"]
+        self.assertClean(self.claude(data))
+
+    def test_br_10_floor_tools_do_not_depend_on_cfg(self) -> None:
+        # Security 4: the floor tool set is the core ROLE_TOOL_FLOOR union, not config/config.json agents.
+        data = claude_overlay_today()
+        data["tools"]["map"]["ask_question"]["native"] = []
+        report = _harness.validate_overlay(CLAUDE_REL, data, "claude-code", {"agents": {}})
+        self.assertErrorAt(report, "tools.map.ask_question.native", "floor")
 
     def test_nfr_3_note_rejects_pipe_and_non_ascii(self) -> None:
         for bad in ("a | b", "café", "two\nlines", "<!-- x -->"):
@@ -307,6 +350,13 @@ class HooksSection(_Base):
                 self.assertErrorAt(report, "hooks.events[1].matcher")
         report = self._with(lambda h: h["events"][1].__setitem__("matcher", "Edit|Write|MultiEdit|NotebookEdit|Bash"))
         self.assertEqual(report.errors, [])
+
+    def test_br_9_matcher_rejects_trailing_regex(self) -> None:
+        # Verifier F-1: a prefix match would accept a literal list followed by a regex token.
+        for bad in ("Edit|Write|MultiEdit|NotebookEdit|.*", "Edit|Write|MultiEdit|NotebookEdit|Bash(rm)"):
+            with self.subTest(bad=bad):
+                report = self._with(lambda h, b=bad: h["events"][1].__setitem__("matcher", b))
+                self.assertErrorAt(report, "hooks.events[1].matcher", "literal")
 
     def test_br_9_session_start_without_matcher(self) -> None:
         report = self._with(lambda h: h["events"][0].__setitem__("matcher", "Edit"))
@@ -421,6 +471,17 @@ class AgentRuntimeSection(_Base):
         self.assertErrorAt(self.ag(data), "agent_runtime.agents.ghost")
 
 
+class ReadOnlyEffectiveTools(_Base):
+    """Covers: BR-6 (effective canonical tools of read-only roles; verifier F-6)."""
+
+    def test_br_6_read_only_role_keeping_write_tool_is_an_error(self) -> None:
+        self.cfg["agents"]["verifier"]["tools"] = list(self.cfg["agents"]["verifier"]["tools"]) + ["edit_file"]
+        data = antigravity_overlay_today()
+        self.assertErrorAt(self.ag(data), "tools.agents.verifier", "read-only role verifier")
+        data["tools"]["agents"]["verifier"] = {"remove": ["edit_file"]}
+        self.assertClean(self.ag(data))
+
+
 class LoadOverlay(unittest.TestCase):
     """Covers: BR-2, FR-6 (fail closed, invalid JSON names the file)."""
 
@@ -436,8 +497,18 @@ class LoadOverlay(unittest.TestCase):
         data = antigravity_overlay_today()
         (self.hdir / "overlay.json").write_text(json.dumps(data), encoding="utf-8")
         (self.hdir / "overlay.defaults.json").write_text(json.dumps(data), encoding="utf-8")
-        self.assertEqual(_harness.load_overlay(self.tmp, "antigravity"), data)
-        self.assertEqual(_harness.load_overlay(self.tmp, "antigravity", defaults=True), data)
+        self.assertEqual(thaw(_harness.load_overlay(self.tmp, "antigravity")), data)
+        self.assertEqual(thaw(_harness.load_overlay(self.tmp, "antigravity", defaults=True)), data)
+
+    def test_br_13_loaded_overlay_is_deeply_immutable(self) -> None:
+        # Security 5: an adapter receiving the overlay cannot mutate core's validated copy.
+        (self.hdir / "overlay.json").write_text(json.dumps(antigravity_overlay_today()), encoding="utf-8")
+        loaded = _harness.load_overlay(self.tmp, "antigravity")
+        self.assertIsInstance(loaded, MappingProxyType)
+        with self.assertRaises(TypeError):
+            loaded["models"]["tier_map"]["pro"] = "x"  # type: ignore[index]
+        with self.assertRaises(TypeError):
+            loaded["agent_runtime"]["agents"]["verifier"]["commandExecutionPolicy"] = "eager"  # type: ignore[index]
 
     def test_br_2_invalid_overlay_raises_with_all_lines(self) -> None:
         data = antigravity_overlay_today()
@@ -477,6 +548,7 @@ class OverlaySchemaDoc(unittest.TestCase):
             {"$schema", "version", "harness", "models", "tools", "hooks", "instructions", "agent_runtime"},
         )
         self.assertEqual(set(schema["properties"]["harness"]["enum"]), set(_harness.HARNESSES))
+        self.assertEqual(tuple(schema["$defs"]["coreTier"]["enum"]), _harness._VALID_MODELS)  # F-4
 
 
 if __name__ == "__main__":

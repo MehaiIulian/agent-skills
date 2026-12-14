@@ -9,10 +9,13 @@ Covers: FR-20, BR-13 (d; N3, advisory L-a)
 
 from __future__ import annotations
 
+import os
 import shutil
+import signal
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -56,6 +59,36 @@ class RepoHarnessSuites(unittest.TestCase):
         source = Path(__file__).read_text(encoding="utf-8")
         for needle in ("import_" + "module", "spec_from_" + "file_location", "exec_" + "module"):
             self.assertNotIn(needle, source)
+
+
+def _is_dead(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] == "Z"  # zombie: killed, not yet reaped
+
+
+def _wait_dead(pid: int, limit: float = 10.0) -> bool:
+    deadline = time.monotonic() + limit
+    while time.monotonic() < deadline:
+        if _is_dead(pid):
+            return True
+        time.sleep(0.05)
+    return _is_dead(pid)
+
+
+def _kill_quietly(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
 
 
 class RunnerSelfTests(unittest.TestCase):
@@ -132,6 +165,28 @@ class RunnerSelfTests(unittest.TestCase):
         res = _harness.run_harness_suites(self.root, timeout=1)[0]
         self.assertFalse(res.ok)
         self.assertIn("timed out", res.output)
+
+    @unittest.skipUnless(os.name == "posix", "process groups are POSIX-only")
+    def test_br_13_timeout_kills_the_whole_process_group(self) -> None:
+        # Security 6: a grandchild of the suite process must not outlive the timeout.
+        pidfile = self.root / "grandchild.pid"
+        body = (
+            "import pathlib, subprocess, sys, time, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_s(self):\n"
+            "        gc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+            "                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            f"        pathlib.Path({str(pidfile)!r}).write_text(str(gc.pid))\n"
+            "        time.sleep(30)\n"
+        )
+        self.harness("antigravity", {"test_slow.py": body})
+        res = _harness.run_harness_suites(self.root, timeout=3)[0]
+        self.assertFalse(res.ok)
+        self.assertIn("timed out", res.output)
+        pid = int(pidfile.read_text(encoding="utf-8"))
+        self.addCleanup(_kill_quietly, pid)
+        # The grandchild holds no pipe, so only a process-group kill ends it before its 60 s sleep.
+        self.assertTrue(_wait_dead(pid), f"grandchild {pid} survived the suite timeout")
 
 
 if __name__ == "__main__":

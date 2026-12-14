@@ -88,6 +88,18 @@ class CapabilityTable(unittest.TestCase):
             self.assertEqual(floor[agent], frozenset({"read_file"}))
         self.assertEqual(_harness.role_floor("custom-agent"), frozenset({"read_file"}))
 
+    def test_br_10_floor_natives_table(self) -> None:
+        # Security 1: every floor tool has pinned core natives of its own class.
+        floor_tools = set(_harness.DEFAULT_ROLE_FLOOR).union(*_harness.ROLE_TOOL_FLOOR.values())
+        self.assertEqual(set(_harness.FLOOR_NATIVES), floor_tools)
+        self.assertEqual({k: set(v) for k, v in _harness.FLOOR_NATIVES.items()}, {
+            "read_file": {"Read"}, "ask_question": {"AskUserQuestion"},
+            "run_command": {"Bash"}, "invoke_subagent": {"Agent"},
+        })
+        for tool, natives in _harness.FLOOR_NATIVES.items():
+            for native in natives:
+                self.assertEqual(_harness.NATIVE_CLASS[native], _harness.CANONICAL_CLASS[tool])
+
     def test_br_10_core_config_satisfies_floor(self) -> None:
         for name, spec in core_config()["agents"].items():
             with self.subTest(agent=name):
@@ -109,6 +121,12 @@ class CapabilityTable(unittest.TestCase):
         self.assertTrue(_harness.check_native_tools("developer", ["Read", "mcp__x__write"]))
         self.assertTrue(_harness.check_native_tools("orchestrator", ["Read", "Bash", "AskUserQuestion"]))  # no Agent
         self.assertTrue(_harness.check_native_tools("verifier", ["Read"]))  # no Bash
+        # Security 1: a same-class native does not satisfy the floor; the overlay map cannot loosen it.
+        self.assertTrue(_harness.check_native_tools("orchestrator", ["Read", "Bash", "Agent", "WebSearch"]))
+        self.assertTrue(_harness.check_native_tools("verifier", ["Glob", "Grep", "Bash"]))  # no Read
+        loose = {"ask_question": {"native": ["Read"]}, "read_file": {"native": ["Read"]},
+                 "run_command": {"native": ["Bash"]}, "invoke_subagent": {"native": ["Agent"]}}
+        self.assertTrue(_harness.check_native_tools("orchestrator", ["Read", "Bash", "Agent"], loose))
 
     def test_br_6_installed_claude_agents_today(self) -> None:
         agents_dir = REPO_ROOT / ".claude" / "agents"
@@ -202,6 +220,25 @@ class HookFloor(unittest.TestCase):
                 mutate(hooks)
                 self.assertIn(key, keys_of(_harness.validate_hook_wiring("claude-code", hooks, ".claude/settings.json", SELF_COMMAND)))
 
+    def test_br_9_matcher_fullmatch_single_group_and_inner_keys(self) -> None:
+        # Verifier F-1 (both harnesses) and F-3 (exactly one group, inner-hook allow-list).
+        data = antigravity_hooks_today()
+        data["gate-guard"]["PreToolUse"][0]["matcher"] = "write_file|edit_file|.*"
+        self.assertIn("gate-guard.PreToolUse[0].matcher", self.ag(data))
+        data = antigravity_hooks_today()
+        data["gate-guard"]["SessionStart"][0]["async"] = True
+        self.assertIn("gate-guard.SessionStart[0].async", self.ag(data))
+        cases = {
+            "hooks.PreToolUse[0].matcher": lambda h: h["PreToolUse"][0].__setitem__("matcher", "Edit|Write|MultiEdit|NotebookEdit|.*"),
+            "hooks.PreToolUse": lambda h: h["PreToolUse"].append(json.loads(json.dumps(h["PreToolUse"][0]))),
+            "hooks.PreToolUse[0].hooks[0].async": lambda h: h["PreToolUse"][0]["hooks"][0].__setitem__("async", True),
+        }
+        for key, mutate in cases.items():
+            with self.subTest(key=key):
+                hooks = self._claude_hooks()
+                mutate(hooks)
+                self.assertIn(key, keys_of(_harness.validate_hook_wiring("claude-code", hooks, ".claude/settings.json", SELF_COMMAND)))
+
     def test_br_9_unknown_harness(self) -> None:
         with self.assertRaises(ValueError):
             _harness.validate_hook_wiring("other", {}, "x", None)
@@ -259,20 +296,49 @@ class LoadedFileAllowLists(unittest.TestCase):
         for key in ("hooks", "mcpServers", "permissionMode"):
             with self.subTest(key=key):
                 bad = dict(vfm, **{key: "x"})
-                self.assertIn(key, keys_of(_harness.check_agent_frontmatter("antigravity", bad, "v.md")))
+                self.assertIn(key, keys_of(_harness.check_agent_frontmatter("antigravity", bad, "verifier.md")))
         missing = {k: v for k, v in vfm.items() if k != "inheritMcp"}
-        self.assertIn("inheritMcp", keys_of(_harness.check_agent_frontmatter("antigravity", missing, "v.md")))
-        self.assertIn("commandExecutionPolicy", keys_of(_harness.check_agent_frontmatter("antigravity", dict(vfm, commandExecutionPolicy="eager"), "v.md")))
-        self.assertIn("inheritCustomizations", keys_of(_harness.check_agent_frontmatter("antigravity", dict(vfm, inheritCustomizations="yes"), "v.md")))
-        self.assertIn("tools", keys_of(_harness.check_agent_frontmatter("antigravity", dict(vfm, tools=["read_file", "run_command", "write_file"]), "v.md")))
+        self.assertIn("inheritMcp", keys_of(_harness.check_agent_frontmatter("antigravity", missing, "verifier.md")))
+        self.assertIn("commandExecutionPolicy", keys_of(_harness.check_agent_frontmatter("antigravity", dict(vfm, commandExecutionPolicy="eager"), "verifier.md")))
+        self.assertIn("inheritCustomizations", keys_of(_harness.check_agent_frontmatter("antigravity", dict(vfm, inheritCustomizations="yes"), "verifier.md")))
+        self.assertIn("tools", keys_of(_harness.check_agent_frontmatter("antigravity", dict(vfm, tools=["read_file", "run_command", "write_file"]), "verifier.md")))
         reordered = dict(reversed(list(fm.items())))
         self.assertTrue(_harness.check_agent_frontmatter("antigravity", reordered, "x.md"))
         claude = {"name": "verifier", "description": "d", "tools": ["Read", "Bash"]}
-        self.assertEqual(_harness.check_agent_frontmatter("claude-code", claude, "c.md"), [])
-        self.assertEqual(_harness.check_agent_frontmatter("claude-code", dict(claude, model="opus"), "c.md"), [])
-        self.assertIn("permissionMode", keys_of(_harness.check_agent_frontmatter("claude-code", dict(claude, permissionMode="bypassPermissions"), "c.md")))
-        self.assertIn("tools", keys_of(_harness.check_agent_frontmatter("claude-code", {"name": "verifier", "description": "d"}, "c.md")))
-        self.assertIn("tools", keys_of(_harness.check_agent_frontmatter("claude-code", dict(claude, tools=["Read", "Bash", "Edit"]), "c.md")))
+        self.assertEqual(_harness.check_agent_frontmatter("claude-code", claude, ".claude/agents/verifier.md"), [])
+        self.assertEqual(_harness.check_agent_frontmatter("claude-code", dict(claude, model="opus"), ".claude/agents/verifier.md"), [])
+        self.assertIn("permissionMode", keys_of(_harness.check_agent_frontmatter("claude-code", dict(claude, permissionMode="bypassPermissions"), ".claude/agents/verifier.md")))
+        self.assertIn("tools", keys_of(_harness.check_agent_frontmatter("claude-code", {"name": "verifier", "description": "d"}, ".claude/agents/verifier.md")))
+        self.assertIn("tools", keys_of(_harness.check_agent_frontmatter("claude-code", dict(claude, tools=["Read", "Bash", "Edit"]), ".claude/agents/verifier.md")))
+
+    def test_br_14_frontmatter_name_must_match_expected_agent(self) -> None:
+        # Security 2: checks run against the expected agent (file stem or expected_name), not the declared name.
+        claude = {"name": "verifer", "description": "d", "tools": ["Read", "Bash", "Edit"]}
+        for rel, expected in ((".claude/agents/verifier.md", None), ("x.md", "verifier")):
+            with self.subTest(rel=rel):
+                keys = keys_of(_harness.check_agent_frontmatter("claude-code", claude, rel, expected_name=expected))
+                self.assertIn("name", keys)
+                self.assertIn("tools", keys)
+        verifier = next(p for p in antigravity_agent_files() if p.stem == "verifier")
+        vfm, _ = parse_frontmatter(verifier.read_text(encoding="utf-8"))
+        bad = dict(vfm, name="verifer", commandExecutionPolicy="eager", tools=list(vfm["tools"]) + ["edit_file"])
+        keys = keys_of(_harness.check_agent_frontmatter("antigravity", bad, "verifier.md"))
+        for key in ("name", "commandExecutionPolicy", "tools"):
+            self.assertIn(key, keys)
+        self.assertEqual(_harness.check_agent_frontmatter("antigravity", vfm, "verifier.md"), [])
+
+    def test_br_10_frontmatter_tool_map_passthrough(self) -> None:
+        # Verifier F-5: the validated overlay map can be passed to the Claude frontmatter check.
+        claude_map = {"read_file": {"native": ["Read", "Glob", "Grep"]}, "run_command": {"native": ["Bash"]},
+                      "ask_question": {"native": ["AskUserQuestion"]}, "invoke_subagent": {"native": ["Agent"]}}
+        rel = ".claude/agents/orchestrator.md"
+        fm = {"name": "orchestrator", "description": "d", "tools": ["Read", "Bash", "Agent", "AskUserQuestion"]}
+        self.assertEqual(_harness.check_agent_frontmatter("claude-code", fm, rel), [])
+        self.assertIn("tools", keys_of(_harness.check_agent_frontmatter("claude-code", fm, rel, tool_map=claude_map)))
+        full = dict(fm, tools=["Read", "Glob", "Grep", "Bash", "Agent", "AskUserQuestion"])
+        self.assertEqual(_harness.check_agent_frontmatter("claude-code", full, rel, tool_map=claude_map), [])
+        no_ask = dict(full, tools=["Read", "Glob", "Grep", "Bash", "Agent"])
+        self.assertIn("tools", keys_of(_harness.check_agent_frontmatter("claude-code", no_ask, rel)))
 
     def test_br_14_claude_settings(self) -> None:
         tracked = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
@@ -355,6 +421,20 @@ class ArtifactPaths(unittest.TestCase):
             self.check("antigravity", "harnesses/antigravity/agents/architect.md")
 
 
+    def test_br_13_in_repo_symlinks_rejected(self) -> None:
+        # Verifier F-2: symlinks that stay inside the repository are refused by the component walk.
+        (self.repo / "scripts").mkdir()
+        (self.repo / "scripts" / "state.py").write_text("x", encoding="utf-8")
+        os.symlink("../../scripts/state.py", self.repo / ".claude" / "agents" / "verifier.md")
+        with self.assertRaises(ValueError):
+            self.check("claude-code", ".claude/agents/verifier.md")
+        (self.repo / "elsewhere").mkdir()
+        shutil.rmtree(self.repo / "harnesses" / "antigravity" / "agents")
+        os.symlink("../../elsewhere", self.repo / "harnesses" / "antigravity" / "agents")
+        with self.assertRaises(ValueError):
+            self.check("antigravity", "harnesses/antigravity/agents/architect.md")
+
+
 class Immutability(unittest.TestCase):
     """Covers: BR-13 (b; N5), NFR-3."""
 
@@ -363,7 +443,7 @@ class Immutability(unittest.TestCase):
         "READ_ONLY", "EXEC_POLICIES", "READ_ONLY_EXEC_POLICIES", "WARN_EXEC_POLICIES", "ARTIFACT_PATTERNS",
         "PLUGIN_JSON_KEYS", "PLUGIN_AUTHOR_KEYS", "AGENT_FRONTMATTER_KEYS", "ANTIGRAVITY_FRONTMATTER_ORDER",
         "CLAUDE_SETTINGS_KEYS", "CLAUDE_PERMISSIONS_KEYS", "ANTIGRAVITY_HARNESS_ENTRIES", "FORBIDDEN_PLUGIN_FILES",
-        "OVERLAY_TOP_KEYS", "GOVERNANCE_WORDS", "GOVERNANCE_KEY_HINTS", "CORE_MODULES",
+        "OVERLAY_TOP_KEYS", "GOVERNANCE_WORDS", "GOVERNANCE_KEY_HINTS", "CORE_MODULES", "FLOOR_NATIVES",
     )
 
     def _walk(self, name: str, value) -> None:
