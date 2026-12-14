@@ -286,11 +286,17 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             claude_file.unlink()
             claude_file.symlink_to(outside)
 
+            cfg_before = (copy_root / "config" / "config.json").read_bytes()
             p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
-            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            # FR-7 / security M2: a refused custom-agent path refuses the whole reset (exit 1).
+            self.assertEqual(p_reset.returncode, 1, msg=p_reset.stdout + p_reset.stderr)
             self.assertTrue(outside.is_file())
             self.assertTrue(claude_file.is_symlink())
             self.assertIn("refused to remove .claude/agents/perf-auditor.md", p_reset.stderr)
+            self.assertIn("nothing changed", p_reset.stderr)
+            self.assertNotIn("Traceback", p_reset.stderr)
+            self.assertEqual((copy_root / "config" / "config.json").read_bytes(), cfg_before)
+            self.assertTrue((copy_root / "agents" / "perf-auditor.md").is_file())
 
     def test_tune_reset_rejects_project_with_keep_custom_agents(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

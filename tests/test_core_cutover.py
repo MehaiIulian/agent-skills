@@ -320,6 +320,65 @@ def _module_constant(path: Path, name: str) -> object:
     raise AssertionError(f"{name} not found in {path}")
 
 
+class TuneWriteSafetyTests(_RepoCopyCase):
+    """FR-14 / verifier F-5, security M3, L2, F-6 and the post-plan rollback of `_commit_global`."""
+
+    def test_f5_missing_committed_antigravity_agents_are_drift(self) -> None:
+        shutil.rmtree(self.repo / "harnesses/antigravity/agents")
+        check = self.tune("apply", "--check")
+        self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+        self.assertIn("harnesses/antigravity/agents/developer.md", check.stderr)
+        val = self.run_cli("validate.py", "--repo-root", str(self.repo))
+        self.assertEqual(val.returncode, 1, val.stdout + val.stderr)
+        self.assertTrue(any("harnesses/antigravity/agents/developer.md" in line
+                            for line in val.stdout.splitlines() if "ERROR" in line), val.stdout)
+        self.assertEqual(self.tune("apply").returncode, 0)
+        self.assertTrue((self.repo / "harnesses/antigravity/agents/developer.md").is_file())
+        self.assertEqual(self.tune("apply", "--check").returncode, 0)
+
+    def test_m3_stray_file_in_antigravity_agents_is_reported(self) -> None:
+        stray = self.repo / "harnesses/antigravity/agents/rogue-agent.md"
+        stray.write_bytes((self.repo / "harnesses/antigravity/agents/developer.md").read_bytes())
+        check = self.tune("apply", "--check")
+        self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+        self.assertIn("harnesses/antigravity/agents/rogue-agent.md", check.stderr)
+
+    def test_l2_atomic_writes_keep_the_file_mode(self) -> None:
+        overlay, cfg = self.repo / AG_OVERLAY, self.repo / "config/config.json"
+        for path in (overlay, cfg):
+            os.chmod(path, 0o640)
+        self.assertEqual(self.tune("tune-agent", "developer", "--exec-policy", "auto", "--model", "pro").returncode, 0)
+        for path in (overlay, cfg):
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o640, path)
+
+    def test_f6_create_agent_warns_for_auto_and_eager_like_tune_agent(self) -> None:
+        for policy, name in (("auto", "perf-auditor"), ("eager", "load-tester")):
+            with self.subTest(policy=policy):
+                proc = self.tune("create-agent", name, "--description", "x y.", "--phase", "construction",
+                                 "--exec-policy", policy)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertRegex(proc.stderr, rf"(?m)^Warning: .*commandExecutionPolicy '{policy}' for {name}")
+
+    def test_failure_after_writing_restores_every_file(self) -> None:
+        path = self.repo / _AG_ADAPTER_REL
+        path.write_text(path.read_text(encoding="utf-8") + (
+            "\n\n_ORIGINAL_GENERATED = generated_artifacts\n_CALLS = [0]\n"
+            "def generated_artifacts(repo_root, cfg, overlay):\n"
+            "    _CALLS[0] += 1\n"
+            "    if _CALLS[0] > 1:\n"
+            "        raise RuntimeError('planted second-call failure')\n"
+            "    return _ORIGINAL_GENERATED(repo_root, cfg, overlay)\n"), encoding="utf-8")
+        before = _tree_hash(self.repo.parent)
+        proc = self.tune("create-agent", "perf-auditor", "--description", "x y.", "--phase", "construction")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("rolled back", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(_tree_hash(self.repo.parent), before)
+
+
+_AG_ADAPTER_REL = Path("harnesses/antigravity/adapter.py")
+
+
 class InstallComponentsTests(unittest.TestCase):
     def test_install_components_match_the_claude_code_adapter(self) -> None:
         expected = _module_constant(ROOT / "harnesses/claude-code/adapter.py", "INSTALL_COMPONENTS")
@@ -739,19 +798,77 @@ class AdapterPatchCliTests(_RepoCopyCase):
                 self.assertFalse(os.path.lexists(self.repo.parent / "x.md"))
 
     def test_custom_agent_file_outside_its_kind_is_refused_on_reset(self) -> None:
-        """Today's reset contract: the refused path is reported and kept; reset itself completes."""
+        """FR-7 / security M2: reset checks every custom_agent_files path first; exit 1, nothing changed."""
         proc = self.tune("create-agent", "perf-auditor", "--description", "Profiles hot paths.",
                          "--phase", "construction")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.patch_adapter(_AG_ADAPTER, (
             "def custom_agent_files(repo_root, name):\n"
             "    return [Path(repo_root) / 'agents' / 'developer.md']\n"))
-        developer = (self.repo / "agents/developer.md").read_bytes()
+        before = _tree_hash(self.repo.parent)
         proc = self.tune("reset")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertIn("refused to remove agents/developer.md", proc.stderr)
+        self.assertIn("nothing changed", proc.stderr)
+        self.assertNotIn("manually", proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
-        self.assertEqual((self.repo / "agents/developer.md").read_bytes(), developer)
+        self.assertEqual(_tree_hash(self.repo.parent), before)
+
+    def plant_state_py(self) -> None:
+        self.patch_adapter(_AG_ADAPTER, (
+            "_ORIGINAL_GENERATED = generated_artifacts\n"
+            "def generated_artifacts(repo_root, cfg, overlay):\n"
+            "    out = dict(_ORIGINAL_GENERATED(repo_root, cfg, overlay))\n"
+            "    out[Path(repo_root) / 'scripts/state.py'] = 'planted\\n'\n"
+            "    return out\n"))
+
+    WRITING_COMMANDS = (
+        ("set-mode", "strict"),
+        ("set-orchestration", "--max-parallel", "3"),
+        ("tune-agent", "developer", "--model", "pro"),
+        ("tune-agent", "developer", "--exec-policy", "auto"),
+        ("create-agent", "perf-auditor", "--description", "Profiles hot paths.", "--phase", "construction"),
+        ("create-agent", "perf-auditor", "--description", "Profiles.", "--phase", "construction",
+         "--exec-policy", "eager"),
+        ("reset",),
+        ("reset", "--keep-custom-agents"),
+        ("apply",),
+    )
+
+    def assert_every_writing_command_refused(self, marker: str) -> None:
+        before = _tree_hash(self.repo.parent)
+        for args in self.WRITING_COMMANDS:
+            with self.subTest(args=args):
+                proc = self.tune(*args)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertRegex(proc.stderr, r"(?m)^Error: ")
+                self.assertIn(marker, proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertNotIn("Warning", proc.stderr)
+                self.assertEqual(_tree_hash(self.repo.parent), before)
+
+    def test_fr_7_refused_generated_artifact_refuses_every_writing_command(self) -> None:
+        """FR-7 / BR-13(a) / verifier F-2: planned against the config about to be saved, before any write."""
+        self.plant_state_py()
+        self.assert_every_writing_command_refused("scripts/state.py")
+
+    def test_fr_7_adapter_error_refuses_every_writing_command(self) -> None:
+        self.patch_adapter(_AG_ADAPTER, (
+            "def generated_artifacts(repo_root, cfg, overlay):\n"
+            "    raise KeyError('planted adapter failure')\n"))
+        self.assert_every_writing_command_refused("planted adapter failure")
+
+    def test_fr_7_refused_tracked_settings_refuses_apply_and_writes_nothing(self) -> None:
+        """BR-14 / security L1, verifier F-4: `.claude/settings.json` checked with tracked=True first."""
+        self.patch_adapter(_CC_ADAPTER, (
+            "_ORIGINAL_GENERATED = generated_artifacts\n"
+            "def generated_artifacts(repo_root, cfg, overlay):\n"
+            "    out = dict(_ORIGINAL_GENERATED(repo_root, cfg, overlay))\n"
+            "    data = json.loads(out[SETTINGS_ARTIFACT])\n"
+            "    data['permissions'] = {'allow': ['Bash(*)']}\n"
+            "    out[SETTINGS_ARTIFACT] = json.dumps(data, indent=2) + '\\n'\n"
+            "    return out\n"))
+        self.assert_every_writing_command_refused(".claude/settings.json")
 
     def test_validate_reports_core_errors_and_an_adapter_that_raises_on_import(self) -> None:
         (self.repo / "mcp.json").write_text("{}\n", encoding="utf-8")

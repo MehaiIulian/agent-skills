@@ -104,55 +104,179 @@ def apply_config(
     for harness, full, wanted in planned:
         changed.append(full.relative_to(repo_root.resolve()).as_posix())
         if not dry_run and not check:
-            _write_artifact(repo_root, harness, full, wanted)
+            _write_artifact(full, wanted)
 
     return len(changed) == 0, changed
 
 
-def _write_artifact(repo_root: Path, harness: str, full: Path, wanted: str | None) -> None:
+def _write_artifact(full: Path, wanted: str | None) -> None:
     if wanted is None:
         full.unlink()
         return
-    if full.relative_to(repo_root.resolve()).as_posix() == ".claude/settings.json":
-        command = _gate_guard_command(repo_root, repo_root, "project", None)
-        problems = _check_claude_settings(json.loads(wanted), ".claude/settings.json", command, (), tracked=True)
-        if problems:
-            raise ValueError("; ".join(f"{f}: {m}" for f, m in problems))
     full.parent.mkdir(parents=True, exist_ok=True)
     full.write_text(wanted, encoding="utf-8")
 
 
-def plan_adapter_artifacts(
-    repo_root: Path, cfg: dict[str, Any], harnesses: tuple[str, ...] | None = None
-) -> list[tuple[str, Path, str | None]]:
-    """The adapters' committed `generated_artifacts` that differ from disk (FR-14, N12).
+# Harness trees a repo copy may not carry: tune never creates them (the committed Antigravity
+# `harnesses/antigravity/agents/` is not optional, so a missing file there is drift, FR-14).
+_OPTIONAL_ARTIFACT_ROOTS = (".claude",)
 
-    Each path is checked by core (kind `generated`, configured agent names, no symlinks, inside the
-    repo; `.claude/settings.json` must be a `str`) before anything is compared or written. Any
-    adapter failure (import, call, integrity, refused path) raises ValueError naming the adapter.
+
+def _adapter_call(repo_root: Path, harness: str, attr: str, *args: Any) -> Any:
+    """`attr(*args)` of the harness adapter; any adapter failure raises ValueError naming it."""
+    try:
+        return _harness.call_adapter(_harness.load_adapter(repo_root, harness), attr, *args)
+    except Exception as exc:  # noqa: BLE001 - any adapter failure fails closed, never a traceback
+        raise ValueError(f"harnesses/{harness}/adapter.py: {type(exc).__name__}: {exc}") from exc
+
+
+def _check_settings_artifact(repo_root: Path, full: Path, wanted: str | None) -> None:
+    """The tracked `.claude/settings.json` an adapter generates must pass the core allow-list (BR-14)."""
+    rel = full.relative_to(repo_root.resolve()).as_posix()
+    if rel != ".claude/settings.json":
+        return
+    try:
+        data = json.loads(wanted or "")
+    except ValueError as exc:
+        raise ValueError(f"{rel}: generated content is not valid JSON: {exc}") from None
+    command = _gate_guard_command(repo_root, repo_root, "project", None)
+    problems = _check_claude_settings(data, rel, command, (), tracked=True)
+    if problems:
+        raise ValueError("; ".join(f"{f}: {m}" for f, m in problems))
+
+
+def _adapter_artifacts(
+    repo_root: Path, cfg: dict[str, Any], harnesses: tuple[str, ...] | None = None,
+    overlays: dict[str, Any] | None = None,
+) -> list[tuple[str, Path, str | None]]:
+    """Every adapter `generated_artifacts` entry, path- and content-checked by core (N12, BR-14).
+
+    `overlays` replaces a harness overlay on disk with the one about to be written (already
+    validated against `cfg`). Any adapter failure or refused path raises ValueError.
     """
-    planned: list[tuple[str, Path, str | None]] = []
+    out: list[tuple[str, Path, str | None]] = []
     names = list(cfg["agents"])
     for harness in harnesses or _harness.HARNESSES:
-        overlay = _harness.load_overlay(repo_root, harness, cfg=cfg)
+        overlay = (overlays or {}).get(harness)
+        if overlay is None:
+            overlay = _harness.load_overlay(repo_root, harness, cfg=cfg)
+        artifacts = _adapter_call(repo_root, harness, "generated_artifacts", repo_root, cfg, overlay)
         try:
-            module = _harness.load_adapter(repo_root, harness)
-            artifacts = _harness.call_adapter(module, "generated_artifacts", repo_root, cfg, overlay)
             items = sorted(artifacts.items(), key=lambda item: str(item[0]))
             checked = [
                 (_check_artifact_path(repo_root, harness, Path(rel), names, kind="generated", value=wanted), wanted)
                 for rel, wanted in items
             ]
-        except Exception as exc:  # noqa: BLE001 - any adapter failure fails closed, never a traceback
+        except Exception as exc:  # noqa: BLE001 - a malformed result fails closed, never a traceback
             raise ValueError(f"harnesses/{harness}/adapter.py: {type(exc).__name__}: {exc}") from exc
         for full, wanted in checked:
-            existing = full.read_text(encoding="utf-8") if full.is_file() else None
-            if existing == wanted:
-                continue
-            if existing is None and not full.parent.is_dir():
-                continue  # a harness directory the repo does not carry (e.g. no .claude/) is never created
-            planned.append((harness, full, wanted))
+            _check_settings_artifact(repo_root, full, wanted)
+            out.append((harness, full, wanted))
+    return out
+
+
+def plan_adapter_artifacts(
+    repo_root: Path, cfg: dict[str, Any], harnesses: tuple[str, ...] | None = None,
+    overlays: dict[str, Any] | None = None,
+) -> list[tuple[str, Path, str | None]]:
+    """The adapters' committed `generated_artifacts` that differ from disk (FR-14, N12).
+
+    Each path is checked by core (kind `generated`, configured agent names, no symlinks, inside the
+    repo; `.claude/settings.json` must be a `str` passing the tracked settings allow-list) before
+    anything is compared or written. Any adapter failure or refused path raises ValueError.
+    """
+    planned: list[tuple[str, Path, str | None]] = []
+    root = repo_root.resolve()
+    for harness, full, wanted in _adapter_artifacts(repo_root, cfg, harnesses, overlays):
+        existing = full.read_text(encoding="utf-8") if full.is_file() else None
+        if existing == wanted:
+            continue
+        optional = full.relative_to(root).parts[0] in _OPTIONAL_ARTIFACT_ROOTS
+        if existing is None and optional and not full.parent.is_dir():
+            continue  # a harness tree the repo does not carry (e.g. no .claude/) is never created
+        planned.append((harness, full, wanted))
     return planned
+
+
+def stray_generated_agent_files(repo_root: Path, cfg: dict[str, Any]) -> list[str]:
+    """Entries of a committed generated-agent directory (`harnesses/<h>/agents/`) whose stem is not a
+    configured agent (security M3): a symlink install would ship them. Repo-relative, sorted."""
+    names = set(cfg["agents"])
+    out: list[str] = []
+    for harness in _harness.HARNESSES:
+        for pattern in _harness.ARTIFACT_PATTERNS[harness]["generated"]:
+            if not (pattern.startswith("harnesses/") and pattern.endswith("/{agent}.md")):
+                continue
+            rel_dir = pattern[: -len("/{agent}.md")]
+            directory = repo_root / rel_dir
+            if directory.is_symlink() or not directory.is_dir():
+                continue
+            out += [f"{rel_dir}/{entry.name}" for entry in directory.iterdir()
+                    if not (entry.name.endswith(".md") and entry.name[:-3] in names)]
+    return sorted(out)
+
+
+def _snapshot(path: Path) -> tuple[bytes, int] | None | bool:
+    """(bytes, mode) of a regular file, None if absent, True for anything tune never writes."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return True
+    return path.read_bytes(), stat.S_IMODE(st.st_mode)
+
+
+def _restore(saved: dict[Path, Any]) -> None:
+    for path, state in saved.items():
+        with contextlib.suppress(OSError):
+            if state is None:
+                if path.is_file() and not path.is_symlink():
+                    path.unlink()
+            elif state is not True:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(state[0])
+                os.chmod(path, state[1])
+
+
+def _commit_global(
+    repo_root: Path, cfg: dict[str, Any], *, cfg_text: str | None = None,
+    overlay_write: tuple[Path, str] | None = None, removals: tuple[Path, ...] = (),
+) -> list[str]:
+    """Save a global change only after every write it implies is planned and checked (FR-7, N12).
+
+    The adapters' artifacts are planned against `cfg` (the config about to be saved) and the
+    overlay about to be written, so a refused path, a refused `.claude/settings.json` or an
+    adapter error raises ValueError before config.json, the overlay, agents/, rules/gates.md or
+    any artifact is touched. Should a write fail after that, every touched file is restored.
+    """
+    overlays = None
+    if overlay_write is not None:
+        overlays = {_RUNTIME_HARNESS: _harness._freeze(json.loads(overlay_write[1]))}
+    artifacts = _adapter_artifacts(repo_root, cfg, overlays=overlays)
+    cfg_path = repo_root / "config" / "config.json"
+    targets = {cfg_path, repo_root / "rules" / "gates.md", *removals}
+    targets |= {repo_root / "agents" / f"{name}.md" for name in cfg["agents"]}
+    targets |= {full for _, full, _ in artifacts}
+    if overlay_write is not None:
+        targets.add(overlay_write[0])
+    saved = {path: _snapshot(path) for path in targets}
+    try:
+        if cfg_text is not None:
+            _atomic_write(cfg_path, cfg_text)
+        if overlay_write is not None:
+            _atomic_write(*overlay_write)
+        for path in removals:
+            path.unlink()
+        _, changed = apply_config(repo_root)
+    except Exception as exc:  # noqa: BLE001 - restore, then fail closed without a traceback
+        _restore(saved)
+        raise ValueError(f"{exc} (every change was rolled back)") from exc
+    return changed
+
+
+def _json_text(data: dict[str, Any]) -> str:
+    return json.dumps(data, indent=2) + "\n"
 
 
 def _claude_adapter(repo_root: Path) -> tuple[Any, Any, dict[str, Any]]:
@@ -284,8 +408,10 @@ def cmd_set_mode(repo_root: Path, args: argparse.Namespace) -> int:
     cfg["governance"]["mode"] = args.mode
     if args.depth:
         cfg["governance"]["default_depth"] = args.depth
-    save_json(cfg_path, cfg)
-    _, changed = apply_config(repo_root)
+    try:
+        changed = _commit_global(repo_root, cfg, cfg_text=_json_text(cfg))
+    except Exception as exc:  # noqa: BLE001 - FR-7: exit 1, nothing written, no traceback
+        return _err(f"Error: governance mode not changed, nothing written: {exc}")
     print(f"Set governance mode to '{args.mode}'. Synced {len(changed)} file(s).")
     return 0
 
@@ -335,9 +461,10 @@ def cmd_set_orchestration(repo_root: Path, args: argparse.Namespace) -> int:
         print(error, file=sys.stderr)
         return 1
     cfg["orchestration"].update(updates)
-
-    save_json(cfg_path, cfg)
-    _, changed = apply_config(repo_root)
+    try:
+        changed = _commit_global(repo_root, cfg, cfg_text=_json_text(cfg))
+    except Exception as exc:  # noqa: BLE001 - FR-7: exit 1, nothing written, no traceback
+        return _err(f"Error: orchestration settings not changed, nothing written: {exc}")
     print(f"Updated orchestration settings. Synced {len(changed)} file(s).")
     return 0
 
@@ -429,6 +556,7 @@ def cmd_tune_agent(repo_root: Path, args: argparse.Namespace) -> int:
         return 1
 
     overlay_write: tuple[Path, str] | None = None
+    warning: str | None = None
     if args.exec_policy is not None:
         # D10 / BR-11: the policy lives in the Antigravity overlay; bounds are checked before any write.
         error, warning = _harness.check_exec_policy(args.name, args.exec_policy)
@@ -439,17 +567,15 @@ def cmd_tune_agent(repo_root: Path, args: argparse.Namespace) -> int:
                 repo_root, cfg, lambda cur: _with_exec_policy(cur, args.name, args.exec_policy))
         except (_harness.OverlayError, ValueError) as exc:
             return _err(f"Error: agent '{args.name}' not tuned, nothing changed: {exc}")
-        if warning:
-            print(f"Warning: {warning}", file=sys.stderr)
 
-    if cfg != original:  # an --exec-policy-only change leaves config.json untouched (FR-8)
-        save_json(cfg_path, cfg)
-    if overlay_write is not None:
-        _atomic_write(*overlay_write)
+    # An --exec-policy-only change leaves config.json untouched (FR-8).
+    cfg_text = _json_text(cfg) if cfg != original else None
     try:
-        _, changed = apply_config(repo_root)
-    except (_harness.OverlayError, ValueError) as exc:
-        return _err(f"Error: {exc}")
+        changed = _commit_global(repo_root, cfg, cfg_text=cfg_text, overlay_write=overlay_write)
+    except Exception as exc:  # noqa: BLE001 - FR-7: exit 1, nothing written, no traceback
+        return _err(f"Error: agent '{args.name}' not tuned, nothing changed: {exc}")
+    if warning:
+        print(f"Warning: {warning}", file=sys.stderr)
     print(f"Tuned agent '{args.name}'. Synced {len(changed)} file(s).")
     return 0
 
@@ -512,14 +638,17 @@ def cmd_create_agent(repo_root: Path, args: argparse.Namespace) -> int:
         "max_subagents": args.max_subagents,
         "custom_instructions": [],
     }
+    error, warning = _harness.check_exec_policy(name, args.exec_policy)  # D10 / BR-11, as tune-agent
+    if error:
+        return _err(f"Error: agent '{name}' not created: {error}")
     entry = _runtime_entry(args.exec_policy)
     try:
-        overlay_path, overlay_text = _prepare_ag_runtime(repo_root, cfg, lambda cur: {**cur, name: entry})
-    except (_harness.OverlayError, ValueError) as exc:
-        return _err(f"Error: agent '{name}' not created: {exc}")
-    save_json(cfg_path, cfg)
-    _atomic_write(overlay_path, overlay_text)
-    _, changed = apply_config(repo_root)
+        overlay_write = _prepare_ag_runtime(repo_root, cfg, lambda cur: {**cur, name: entry})
+        changed = _commit_global(repo_root, cfg, cfg_text=_json_text(cfg), overlay_write=overlay_write)
+    except Exception as exc:  # noqa: BLE001 - FR-7: exit 1, nothing written, no traceback
+        return _err(f"Error: agent '{name}' not created, nothing changed: {exc}")
+    if warning:
+        print(f"Warning: {warning}", file=sys.stderr)
     print(f"Created agent '{name}' and synced {len(changed)} file(s).")
     return 0
 
@@ -596,11 +725,19 @@ def _default_runtime_agents(repo_root: Path) -> dict[str, Any]:
 
 
 def _atomic_write(path: Path, text: str) -> None:
-    """Write `text` to `path` via a same-directory temp file and os.replace."""
+    """Write `text` to `path` via a same-directory temp file and os.replace, keeping the file mode
+    (a new file gets the umask default, never mkstemp's 0600)."""
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
+        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
@@ -616,10 +753,13 @@ def cmd_apply(repo_root: Path, args: argparse.Namespace) -> int:
         in_sync, changed = apply_config(
             repo_root, cfg_path=cfg_path, dry_run=args.dry_run, check=args.check
         )
-    except (ValueError, OSError) as exc:
+    except Exception as exc:  # noqa: BLE001 - FR-7: exit 1, nothing written, no traceback
         print(f"Error: {exc}. Nothing was written.", file=sys.stderr)
         return 1
+    stray = stray_generated_agent_files(repo_root, load_json(cfg_path or repo_root / "config" / "config.json"))
     if args.check:
+        changed += stray
+        in_sync = in_sync and not stray
         if not in_sync:
             print(
                 "Out of sync with config/config.json: " + ", ".join(changed),
@@ -628,6 +768,8 @@ def cmd_apply(repo_root: Path, args: argparse.Namespace) -> int:
             return 1
         print("All agents and rules/gates.md are in sync.")
         return 0
+    if stray:
+        print("Warning: not a configured agent, left in place (remove it): " + ", ".join(stray), file=sys.stderr)
     action = "Would update" if args.dry_run else "Synced"
     print(f"{action} {len(changed)} file(s)" + (f": {', '.join(changed)}" if changed else "."))
     return 0
@@ -672,64 +814,51 @@ def _safe_agent_file(repo_root: Path, name: str, rel_dir: str = "agents") -> Pat
     return agent_file
 
 
-def _remove_custom_agent_file(repo_root: Path, name: str, rel_dir: str) -> None:
-    """Delete <rel_dir>/<name>.md for a custom agent on reset, refusing symlinks/special files."""
-    rel = f"{rel_dir}/{name}.md"
-    agent_file = _safe_agent_file(repo_root, name, rel_dir)
+def _core_custom_file(repo_root: Path, name: str, warnings: list[str]) -> list[Path]:
+    """agents/<name>.md for reset if it is a regular file directly in agents/ (else a warning)."""
+    rel = f"agents/{name}.md"
+    agent_file = _safe_agent_file(repo_root, name)
     if agent_file is not None:
-        agent_file.unlink()
-        print(f"Removed custom agent file {rel} (not in defaults).")
-        return
-    agents_dir = repo_root / rel_dir
+        return [agent_file]
+    agents_dir = repo_root / "agents"
     candidate = agents_dir / f"{name}.md"
     if agents_dir.is_symlink():
-        print(
-            f"Warning: refused to remove {rel}: the {rel_dir} directory is a "
-            "symlink. Review and remove it manually.",
-            file=sys.stderr,
-        )
+        warnings.append(f"Warning: refused to remove {rel}: the agents directory is a symlink. "
+                        "Review and remove it manually.")
     elif candidate.exists() or candidate.is_symlink():
-        print(
-            f"Warning: refused to remove {rel}: not a regular file directly "
-            f"inside {rel_dir}/ (symlink or special file). Review and remove it manually.",
-            file=sys.stderr,
-        )
+        warnings.append(f"Warning: refused to remove {rel}: not a regular file directly inside agents/ "
+                        "(symlink or special file). Review and remove it manually.")
+    return []
 
 
-def _remove_adapter_custom_files(repo_root: Path, name: str) -> None:
-    """Delete each adapter's `custom_agent_files` for a removed custom agent.
+def _adapter_custom_files(repo_root: Path, name: str) -> list[Path]:
+    """Each adapter's `custom_agent_files` for a removed custom agent, all checked before reset writes.
 
-    Every path is checked by `_harness.check_artifact_path(kind="custom_agent")` (refused with a
-    warning otherwise); a path whose parent directory is absent is skipped; only regular files go.
+    Every path must pass `_harness.check_artifact_path(kind="custom_agent")` and be a regular file
+    (or absent); any refusal or adapter error raises ValueError, so reset changes nothing.
     """
     root = repo_root.resolve()
+    out: list[Path] = []
     for harness in _harness.HARNESSES:
-        module = _harness.load_adapter(repo_root, harness)
-        for path in _harness.call_adapter(module, "custom_agent_files", repo_root, name):
-            candidate = Path(path)
-            rel = candidate.as_posix()
-            if candidate.is_absolute():
-                with contextlib.suppress(ValueError):
-                    rel = candidate.relative_to(root).as_posix()
-            full = candidate if candidate.is_absolute() else root / candidate
-            if not os.path.lexists(full.parent) and not os.path.lexists(full):
-                continue  # a harness directory the repo does not carry is never touched
+        paths = _adapter_call(repo_root, harness, "custom_agent_files", repo_root, name)
+        try:
+            candidates = [Path(path) for path in paths]
+        except TypeError as exc:
+            raise ValueError(f"harnesses/{harness}/adapter.py: custom_agent_files: {exc}") from None
+        for candidate in candidates:
             try:
                 full = _check_artifact_path(repo_root, harness, candidate, {name}, kind="custom_agent")
             except ValueError as exc:
-                print(f"Warning: refused to remove {rel}: {exc}. Review and remove it manually.",
-                      file=sys.stderr)
-                continue
+                raise ValueError(f"refused to remove {exc}") from None  # exc starts with the path
+            rel = full.relative_to(root).as_posix()
             try:
                 mode = full.lstat().st_mode
             except FileNotFoundError:
-                continue
+                continue  # absent (also when its harness tree is absent): nothing to remove
             if not stat.S_ISREG(mode):
-                print(f"Warning: refused to remove {rel}: not a regular file. Review and remove it manually.",
-                      file=sys.stderr)
-                continue
-            full.unlink()
-            print(f"Removed custom agent file {rel} (not in defaults).")
+                raise ValueError(f"refused to remove {rel}: not a regular file")
+            out.append(full)
+    return out
 
 
 def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
@@ -762,15 +891,13 @@ def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
     ) if agents_dir.is_dir() else []
 
     kept: list[str] = []
+    warnings: list[str] = []
     new_cfg = defaults
     if args.keep_custom_agents:
         kept = [n for n in custom_names if KEBAB_CASE_RE.match(n)]
         for name in custom_names:
             if name not in kept:
-                print(
-                    f"Warning: not keeping custom agent {name!r}: name is not lowercase kebab-case.",
-                    file=sys.stderr,
-                )
+                warnings.append(f"Warning: not keeping custom agent {name!r}: name is not lowercase kebab-case.")
         new_cfg = dict(defaults)
         new_cfg["agents"] = {**defaults["agents"], **{n: current_agents[n] for n in kept}}
 
@@ -779,21 +906,34 @@ def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
         for n in kept:
             entry = cur.get(n)
             if not isinstance(entry, dict):
-                print(f"Warning: kept custom agent {n!r} had no {_RUNTIME_HARNESS} overlay agent_runtime "
-                      "entry; restored it with commandExecutionPolicy 'sandbox'.", file=sys.stderr)
+                warnings.append(f"Warning: kept custom agent {n!r} had no {_RUNTIME_HARNESS} overlay agent_runtime "
+                                "entry; restored it with commandExecutionPolicy 'sandbox'.")
                 entry = _runtime_entry("sandbox")
             restored[n] = entry
         return restored
 
+    removals: list[Path] = []
     try:
         default_runtime = _default_runtime_agents(repo_root)
-        overlay_path, overlay_text = _prepare_ag_runtime(repo_root, new_cfg, _runtime)
-    except (_harness.OverlayError, ValueError) as exc:
+        overlay_write = _prepare_ag_runtime(repo_root, new_cfg, _runtime)
+        if not args.keep_custom_agents:
+            for name in custom_names:
+                if not KEBAB_CASE_RE.match(name):
+                    warnings.append(f"Warning: skipped custom agent {name!r}: name is not lowercase kebab-case.")
+                    continue
+                # agents/<name>.md (core source) plus every adapter's generated custom-agent files.
+                removals += _core_custom_file(repo_root, name, warnings)
+                removals += _adapter_custom_files(repo_root, name)
+        cfg_text = _json_text(new_cfg) if args.keep_custom_agents else defaults_path.read_text(encoding="utf-8")
+        changed = _commit_global(repo_root, new_cfg, cfg_text=cfg_text, overlay_write=overlay_write,
+                                 removals=tuple(removals))
+    except Exception as exc:  # noqa: BLE001 - FR-7: exit 1, nothing written or deleted, no traceback
         return _err(f"Error: reset refused, nothing changed: {exc}")
 
+    root = repo_root.resolve()
+    for path in removals:
+        print(f"Removed custom agent file {path.resolve().relative_to(root).as_posix()} (not in defaults).")
     if args.keep_custom_agents:
-        save_json(cfg_path, new_cfg)
-        _atomic_write(overlay_path, overlay_text)
         known_skills = discover_skills(repo_root)
         for name in kept:
             print(f"Kept custom agent '{name}' (config entry carried over).")
@@ -801,35 +941,16 @@ def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
             skills = spec.get("skills", []) if isinstance(spec, dict) else []
             for skill in skills if isinstance(skills, list) else []:
                 if skill not in known_skills:
-                    print(
-                        f"Warning: kept custom agent {name!r} references skill {skill!r}, "
-                        "which no longer exists under skills/.",
-                        file=sys.stderr,
-                    )
+                    warnings.append(f"Warning: kept custom agent {name!r} references skill {skill!r}, "
+                                    "which no longer exists under skills/.")
         summary = f"Reset config to defaults (kept {len(kept)} custom agent(s))."
     else:
         summary = "Reset config to defaults."
-        cfg_path.write_text(defaults_path.read_text(encoding="utf-8"), encoding="utf-8")
-        _atomic_write(overlay_path, overlay_text)
-        for name in custom_names:
-            if not KEBAB_CASE_RE.match(name):
-                print(
-                    f"Warning: skipped custom agent {name!r}: name is not lowercase kebab-case.",
-                    file=sys.stderr,
-                )
-                continue
-            # agents/<name>.md (core source) plus every adapter's generated custom-agent files.
-            _remove_custom_agent_file(repo_root, name, "agents")
-            _remove_adapter_custom_files(repo_root, name)
-
     if stray:
-        print(
-            "Warning: agent files not registered in config were left untouched: "
-            + ", ".join(f"agents/{n}" for n in stray),
-            file=sys.stderr,
-        )
-
-    _, changed = apply_config(repo_root)
+        warnings.append("Warning: agent files not registered in config were left untouched: "
+                        + ", ".join(f"agents/{n}" for n in stray))
+    for warning in warnings:
+        print(warning, file=sys.stderr)
     print(f"{summary} Synced {len(changed)} file(s).")
     return 0
 
