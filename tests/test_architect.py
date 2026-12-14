@@ -163,6 +163,8 @@ class TestArchitectFrontmatter(ArchitectTestBase):
         allowed_keys = set(agent_schema["properties"].keys())
         self.assertEqual(set(self.spec.keys()), required_keys)
         self.assertFalse(set(self.spec.keys()) - allowed_keys)
+        runtime_keys = {"commandExecutionPolicy", "inheritMcp", "inheritCustomizations"}
+        self.assertFalse(runtime_keys & (set(self.spec) | allowed_keys), "D4: runtime fields live in the overlay")
         self.assertIn(
             self.spec["phase"],
             agent_schema["properties"]["phase"]["enum"],

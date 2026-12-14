@@ -220,9 +220,11 @@ class OverlayTest(unittest.TestCase):
     """BR-7, BR-11, FR-8: overlays validate; runtime values equal today's config values."""
 
     def _expected(self, cfg_file: str) -> dict:
+        # D4: config no longer carries the runtime fields; every configured agent has an overlay
+        # entry with today's (PHASE1_BASE config) values, which keeps the installed output (OC-1).
         cfg = json.loads((REPO / "config" / cfg_file).read_text(encoding="utf-8"))
-        return {n: {k: a[k] for k in ("commandExecutionPolicy", "inheritMcp", "inheritCustomizations")}
-                for n, a in cfg["agents"].items()}
+        return {n: {"commandExecutionPolicy": "sandbox", "inheritMcp": True, "inheritCustomizations": True}
+                for n in cfg["agents"]}
 
     def test_overlays_valid_and_match_config(self) -> None:
         for defaults, cfg_file in ((False, "config.json"), (True, "defaults.json")):
@@ -291,7 +293,9 @@ class RenderTest(unittest.TestCase):
         base = TMP / "phase1-tune" / "repo"
         if not base.exists():
             shutil.copytree(PHASE1, base, symlinks=True)
-        (base / "config" / "config.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        runtime = _harness.thaw(OVERLAY["agent_runtime"]["agents"])  # D4: PHASE1 config carries runtime
+        legacy = {**cfg, "agents": {n: {**s, **runtime[n]} for n, s in cfg["agents"].items()}}
+        (base / "config" / "config.json").write_text(json.dumps(legacy, indent=2) + "\n", encoding="utf-8")
         subprocess.run([sys.executable, "-I", str(base / "scripts" / "tune.py"), "--repo-root", str(base), "apply"],
                        check=True, capture_output=True, env={**_git_env(), "HOME": str(TMP / "tune-home")})
         return (base / "agents" / "developer.md").read_text(encoding="utf-8")

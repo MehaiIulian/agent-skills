@@ -725,9 +725,6 @@ def cmd_create_agent(repo_root: Path, args: argparse.Namespace) -> int:
         "model": args.model,
         "mainAgent": args.main_agent,
         "subagent": args.subagent,
-        "commandExecutionPolicy": args.exec_policy,
-        "inheritMcp": True,
-        "inheritCustomizations": True,
         "tools": tools,
         "skills": skills,
         "can_spawn_subagents": args.can_spawn,
@@ -754,7 +751,7 @@ _RUNTIME_HARNESS = "antigravity"
 
 
 def _runtime_entry(exec_policy: str) -> dict[str, Any]:
-    """The runtime entry a new agent gets (today's values; D4 later moves them out of config.json)."""
+    """The Antigravity overlay runtime entry a new agent gets (D4; today's values, OC-1)."""
     return {"commandExecutionPolicy": exec_policy, "inheritMcp": True, "inheritCustomizations": True}
 
 
@@ -995,10 +992,12 @@ def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
     def _runtime(cur: dict[str, Any]) -> dict[str, Any]:
         restored = dict(default_runtime)
         for n in kept:
-            spec = current_agents[n] if isinstance(current_agents[n], dict) else {}
             entry = cur.get(n)
-            restored[n] = entry if isinstance(entry, dict) else _runtime_entry(
-                spec.get("commandExecutionPolicy", "sandbox"))
+            if not isinstance(entry, dict):
+                print(f"Warning: kept custom agent {n!r} had no {_RUNTIME_HARNESS} overlay agent_runtime "
+                      "entry; restored it with commandExecutionPolicy 'sandbox'.", file=sys.stderr)
+                entry = _runtime_entry("sandbox")
+            restored[n] = entry
         return restored
 
     try:

@@ -298,7 +298,8 @@ class TestValidateTuning(unittest.TestCase):
         errors = self.errors({"agents": {"developer": {"description": "x"}}})
         self.assertOneErrorMentions(errors, "developer", "description")
         errors = self.errors({"agents": {"developer": {"commandExecutionPolicy": "off"}}})
-        self.assertOneErrorMentions(errors, "commandExecutionPolicy")
+        self.assertOneErrorMentions(errors, "commandExecutionPolicy", "harnesses/antigravity/overlay.json agent_runtime")
+        self.assertEqual(len(errors), 1, errors)
 
     def test_fr_3_unknown_model(self) -> None:
         self.assertOneErrorMentions(self.errors({"agents": {"developer": {"model": "gpt"}}}), "gpt")

@@ -47,6 +47,19 @@ AGENT_FIELDS = (
     "can_spawn_subagents",
     "max_subagents",
 )
+# D4: Antigravity-only runtime fields live in the Antigravity overlay, never in config or tuning.
+RUNTIME_AGENT_FIELDS = ("commandExecutionPolicy", "inheritMcp", "inheritCustomizations")
+RUNTIME_OVERLAY_POINTER = "harnesses/antigravity/overlay.json agent_runtime"
+
+
+def runtime_fields_error(where: str, name: str, fields: Any) -> str:
+    """The single D4 error for Antigravity runtime fields set outside the Antigravity overlay."""
+    return (
+        f"{where}: {', '.join(sorted(fields))} moved to {RUNTIME_OVERLAY_POINTER} "
+        f"(agents.{name}; D4) and cannot be set here."
+    )
+
+
 LOCKED_ORCHESTRATION_KEYS = (
     "require_verifier_for_code_changes",
     "require_security_audit_for_sensitive_changes",
@@ -187,7 +200,10 @@ def _validate_agents(agents: Any, cfg: dict[str, Any], known_skills: set[str]) -
         if not isinstance(override, dict):
             errors.append(f"{where} must be an object.")
             continue
-        unknown = sorted(set(override) - set(AGENT_FIELDS))
+        runtime = set(override) & set(RUNTIME_AGENT_FIELDS)
+        if runtime:
+            errors.append(runtime_fields_error(where, name, runtime))
+        unknown = sorted(set(override) - set(AGENT_FIELDS) - runtime)
         if unknown:
             errors.append(
                 f"{where} has unknown or non-tunable field(s): {', '.join(unknown)} "

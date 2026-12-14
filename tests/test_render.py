@@ -33,6 +33,16 @@ def load_cfg() -> dict:
     return json.loads((REPO_ROOT / "config" / "config.json").read_text(encoding="utf-8"))
 
 
+def runtime(name: str) -> dict:
+    """D4: the agent's Antigravity runtime fields (`harnesses/antigravity/overlay.json` agent_runtime)."""
+    return dict(H.overlay("antigravity")["agent_runtime"]["agents"][name])
+
+
+def legacy_spec(name: str, spec: dict) -> dict:
+    """PHASE1-shaped spec (config + runtime fields) for the legacy `tune.py` renderers."""
+    return {**spec, **runtime(name)}
+
+
 def claude_overlay_map() -> dict:
     """Today's Claude tool map in the overlay shape (`{tool: {native, note}}`)."""
     return {
@@ -55,10 +65,10 @@ class RenderByteEqualityTests(unittest.TestCase):
     def test_br_15_tuning_block_with_runtime_line_equals_tune(self) -> None:
         for name, spec in self.cfg["agents"].items():
             with self.subTest(agent=name):
-                line = _render.execution_policy_line(spec["commandExecutionPolicy"])
+                line = _render.execution_policy_line(runtime(name)["commandExecutionPolicy"])
                 self.assertEqual(
                     _render.render_tuning_block(name, spec, self.cfg, runtime_lines=[line]),
-                    tune.render_tuning_block(name, spec, self.cfg),
+                    tune.render_tuning_block(name, legacy_spec(name, spec), self.cfg),
                 )
 
     def test_br_15_full_agent_document_equals_tune_and_committed_file(self) -> None:
@@ -67,14 +77,15 @@ class RenderByteEqualityTests(unittest.TestCase):
                 # ADR-007: the full (Antigravity-format) document is the committed harness file;
                 # the root role file is its core-neutral rendering.
                 existing = (REPO_ROOT / "harnesses" / "antigravity" / "agents" / f"{name}.md").read_text(encoding="utf-8")
-                rendered = _render.render_agent_document(name, spec, self.cfg, existing_text=existing)
-                self.assertEqual(rendered, tune.render_agent_document(name, spec, self.cfg, existing))
+                rendered = _render.render_agent_document(name, spec, self.cfg, existing_text=existing,
+                                                         runtime=runtime(name))
+                self.assertEqual(rendered, tune.render_agent_document(name, legacy_spec(name, spec), self.cfg, existing))
                 self.assertEqual(rendered, existing)
                 root = self.existing(name)
                 self.assertEqual(_render.render_core_agent_document(name, spec, self.cfg, existing_text=root), root)
                 self.assertEqual(
-                    _render.render_agent_document(name, spec, self.cfg),
-                    tune.render_agent_document(name, spec, self.cfg),
+                    _render.render_agent_document(name, spec, self.cfg, runtime=runtime(name)),
+                    tune.render_agent_document(name, legacy_spec(name, spec), self.cfg),
                 )
 
     def test_br_15_full_agent_document_takes_runtime_fields(self) -> None:
@@ -119,8 +130,10 @@ class RenderByteEqualityTests(unittest.TestCase):
 
     def test_nfr_4_rendering_is_deterministic(self) -> None:
         spec = self.cfg["agents"]["architect"]
-        first = _render.render_agent_document("architect", spec, self.cfg, self.existing("architect"))
-        second = _render.render_agent_document("architect", spec, self.cfg, self.existing("architect"))
+        first = _render.render_agent_document("architect", spec, self.cfg, self.existing("architect"),
+                                              runtime=runtime("architect"))
+        second = _render.render_agent_document("architect", spec, self.cfg, self.existing("architect"),
+                                               runtime=runtime("architect"))
         self.assertEqual(first, second)
 
 
@@ -192,10 +205,11 @@ class PreambleTests(unittest.TestCase):
         existing = (REPO_ROOT / "agents" / "developer.md").read_text(encoding="utf-8")
         for render in (_render.render_agent_document, _render.render_core_agent_document):
             with self.subTest(renderer=render.__name__):
-                text = render("developer", self.spec, self.cfg, existing, overlay_instructions=["Be brief"])
+                extra = {"runtime": runtime("developer")} if render is _render.render_agent_document else {}
+                text = render("developer", self.spec, self.cfg, existing, overlay_instructions=["Be brief"], **extra)
                 self.assertIn(f"{PREAMBLE}\n  ", text)
                 self.assertLess(text.index(PREAMBLE), text.index("Be brief"))
-                plain = render("developer", self.spec, self.cfg, existing)
+                plain = render("developer", self.spec, self.cfg, existing, **extra)
                 self.assertNotIn(PREAMBLE, plain)
 
     def test_fr_19_core_tuning_block_omits_execution_policy_by_default(self) -> None:

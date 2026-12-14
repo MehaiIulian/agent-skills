@@ -23,7 +23,6 @@ from _frontmatter import (
     TUNING_END_MARKER,
     TUNING_START_MARKER,
     VALID_ANTIGRAVITY_TOOLS_SET,
-    VALID_EXEC_POLICIES_SET,
     VALID_MODELS_SET,
     discover_skills,
     parse_frontmatter,
@@ -215,8 +214,9 @@ def validate_agents_and_config(
             report.error("config/config.json", f"Agent name '{agent_name}' collides with reserved built-in.")
         if spec.get("model") not in VALID_MODELS_SET:
             report.error("config/config.json", f"Agent '{agent_name}' has invalid model: {spec.get('model')!r}")
-        if spec.get("commandExecutionPolicy") not in VALID_EXEC_POLICIES_SET:
-            report.error("config/config.json", f"Agent '{agent_name}' has invalid commandExecutionPolicy.")
+        runtime = set(spec) & set(_tuning.RUNTIME_AGENT_FIELDS) if isinstance(spec, dict) else set()
+        if runtime:
+            report.error("config/config.json", _tuning.runtime_fields_error(f"agents.{agent_name}", agent_name, runtime))
         for t in spec.get("tools", []):
             if t not in VALID_ANTIGRAVITY_TOOLS_SET:
                 report.error("config/config.json", f"Agent '{agent_name}' lists unknown tool: {t!r}")

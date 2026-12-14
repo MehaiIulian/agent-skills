@@ -6,6 +6,7 @@ repository, ~/.claude and ~/.gemini are never written.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shutil
@@ -77,6 +78,8 @@ class CreateAgentRuntimeOverlayTests(_RepoCopyCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(self.overlay_runtime()["perf-auditor"],
                          {"commandExecutionPolicy": "sandbox", "inheritMcp": True, "inheritCustomizations": True})
+        spec = json.loads((self.repo / "config/config.json").read_text(encoding="utf-8"))["agents"]["perf-auditor"]
+        self.assertFalse(set(RUNTIME_KEYS) & set(spec), "D4: create-agent writes runtime fields to the overlay only")
         defaults = (self.repo / "harnesses/antigravity/overlay.defaults.json").read_text(encoding="utf-8")
         self.assertNotIn("perf-auditor", defaults)
         val = self.run_cli("validate.py", "--repo-root", str(self.repo))
@@ -132,6 +135,8 @@ class CreateAgentRuntimeOverlayTests(_RepoCopyCase):
 
 
 PHASE1_BASE = "5e3f3386675c5f232d5f78b95ddbf91105f893f1"
+RUNTIME_KEYS = ("commandExecutionPolicy", "inheritMcp", "inheritCustomizations")
+D4_POINTER = "harnesses/antigravity/overlay.json agent_runtime"
 
 
 class TuneAgentExecPolicyOverlayTests(_RepoCopyCase):
@@ -233,6 +238,61 @@ class TuneAgentExecPolicyOverlayTests(_RepoCopyCase):
         new = self.tune("show")
         self.assertEqual(new.returncode, 0, new.stderr)
         self.assertEqual(new.stdout, old.stdout.replace(str(p1repo), str(self.repo)))
+
+
+class ConfigRuntimeFieldsMovedD4Tests(_RepoCopyCase):
+    """D4 / FR-8 / BR-7: the Antigravity runtime fields exist only in the Antigravity overlay."""
+
+    def test_d4_config_defaults_and_schema_carry_no_runtime_fields(self) -> None:
+        for name in ("config.json", "defaults.json"):
+            agents = json.loads((ROOT / "config" / name).read_text(encoding="utf-8"))["agents"]
+            for agent, spec in agents.items():
+                with self.subTest(file=name, agent=agent):
+                    self.assertFalse(set(RUNTIME_KEYS) & set(spec))
+        agent_schema = json.loads((ROOT / "config/config.schema.json").read_text(encoding="utf-8"))["$defs"]["agentSpec"]
+        self.assertFalse(set(RUNTIME_KEYS) & (set(agent_schema["required"]) | set(agent_schema["properties"])))
+
+    def test_d4_runtime_field_in_global_config_is_exactly_one_error_pointing_to_the_overlay(self) -> None:
+        import validate
+
+        cfg_path = self.repo / "config/config.json"
+        for keys in (("commandExecutionPolicy",), RUNTIME_KEYS):
+            with self.subTest(keys=keys):
+                cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+                saved = copy.deepcopy(cfg)
+                cfg["agents"]["developer"].update({k: ("sandbox" if k == "commandExecutionPolicy" else True) for k in keys})
+                cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+                errors = [f for f in validate.run_validation(self.repo).findings if f["severity"] == "error"]
+                cfg_path.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
+                self.assertEqual(len(errors), 1, errors)
+                self.assertEqual(errors[0]["file"], "config/config.json")
+                self.assertIn(D4_POINTER, errors[0]["message"])
+                self.assertIn("developer", errors[0]["message"])
+
+    def test_d4_runtime_field_in_project_tuning_is_exactly_one_error_pointing_to_the_overlay(self) -> None:
+        import _tuning
+
+        cfg = json.loads((ROOT / "config/config.json").read_text(encoding="utf-8"))
+        for override in ({"commandExecutionPolicy": "off"}, {"inheritMcp": False, "inheritCustomizations": True}):
+            with self.subTest(override=override):
+                errors = _tuning.validate_tuning({"version": 1, "agents": {"verifier": override}}, cfg, set())
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(D4_POINTER, errors[0])
+
+    def test_reset_keeps_custom_agent_without_overlay_entry_as_sandbox_with_a_warning(self) -> None:
+        proc = self.tune("create-agent", "perf-auditor", "--description", "Profiles hot paths.",
+                         "--phase", "construction", "--exec-policy", "off")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        overlay = self.repo / AG_OVERLAY
+        data = json.loads(overlay.read_text(encoding="utf-8"))
+        del data["agent_runtime"]["agents"]["perf-auditor"]
+        overlay.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        proc = self.tune("reset", "--keep-custom-agents")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.overlay_runtime()["perf-auditor"],
+                         {"commandExecutionPolicy": "sandbox", "inheritMcp": True, "inheritCustomizations": True})
+        self.assertIn("perf-auditor", proc.stderr)
+        self.assertIn("sandbox", proc.stderr)
 
 
 class TuneSkipsAbsentHarnessDirsTests(_RepoCopyCase):

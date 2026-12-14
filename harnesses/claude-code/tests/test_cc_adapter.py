@@ -635,7 +635,10 @@ class TestAdapterContract(unittest.TestCase):
             # Same files as PHASE1_BASE tune.py `_sync_claude_agents` writes.
             with LEGACY.active():
                 tune = LEGACY.tune
-                rendered = {n: tune.render_agent_document(n, s, cfg, existing_text=(repo / "agents" / f"{n}.md").read_text(encoding="utf-8"))
+                # D4: PHASE1 config carried the runtime fields; the Claude line uses the frozen D7 value.
+                runtime = {"commandExecutionPolicy": ADAPTER.EXECUTION_POLICY, "inheritMcp": True,
+                           "inheritCustomizations": True}
+                rendered = {n: tune.render_agent_document(n, {**s, **runtime}, cfg, existing_text=(repo / "agents" / f"{n}.md").read_text(encoding="utf-8"))
                             for n, s in cfg["agents"].items()}
                 tune._sync_claude_agents(repo, cfg, rendered, write=True)
             for name in cfg["agents"]:
