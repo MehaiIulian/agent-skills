@@ -1,0 +1,59 @@
+{
+  "$schema": "../../config/overlay.schema.json",
+  "version": 1,
+  "harness": "antigravity",
+  "models": {
+    "tier_map": {
+      "inherit": "inherit",
+      "flash_lite": "flash_lite",
+      "flash": "flash",
+      "pro": "pro"
+    },
+    "agents": {}
+  },
+  "tools": {
+    "agents": {}
+  },
+  "instructions": {
+    "agents": {}
+  },
+  "agent_runtime": {
+    "agents": {
+      "orchestrator": {
+        "commandExecutionPolicy": "sandbox",
+        "inheritMcp": true,
+        "inheritCustomizations": true
+      },
+      "researcher": {
+        "commandExecutionPolicy": "sandbox",
+        "inheritMcp": true,
+        "inheritCustomizations": true
+      },
+      "architect": {
+        "commandExecutionPolicy": "sandbox",
+        "inheritMcp": true,
+        "inheritCustomizations": true
+      },
+      "developer": {
+        "commandExecutionPolicy": "sandbox",
+        "inheritMcp": true,
+        "inheritCustomizations": true
+      },
+      "verifier": {
+        "commandExecutionPolicy": "sandbox",
+        "inheritMcp": true,
+        "inheritCustomizations": true
+      },
+      "security": {
+        "commandExecutionPolicy": "sandbox",
+        "inheritMcp": true,
+        "inheritCustomizations": true
+      },
+      "operator": {
+        "commandExecutionPolicy": "sandbox",
+        "inheritMcp": true,
+        "inheritCustomizations": true
+      }
+    }
+  }
+}
