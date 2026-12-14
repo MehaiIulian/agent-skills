@@ -1,0 +1,846 @@
+{
+  "commands": {
+    "claude-code-project": {
+      "argv": [
+        "python3",
+        "<REPO>/scripts/install.py",
+        "claude-code",
+        "--scope",
+        "project",
+        "--project",
+        "<PROJECT>",
+        "--with-hooks"
+      ],
+      "files": {
+        "<PROJECT>/.claude/agents/architect.md": {
+          "sha256": "036bc48d01c73755d6c6bdbeb9fa90f58b57871981544d53d99927bab9c621d7",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/agents/developer.md": {
+          "sha256": "e2137c136fe420767bf307f0d24c34a1a1fe58fb887c129a9c13d259fc922066",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/agents/operator.md": {
+          "sha256": "d41d694dc0caa5196a5c449917b5a91626c9626d25791e6a8a44dd25a461aac0",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/agents/orchestrator.md": {
+          "sha256": "87920b7e4ecd2603952a8da55bd7a7206d95dc1dd0364da13449b28415e98eb5",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/agents/researcher.md": {
+          "sha256": "71021944e4f0ecf400daacc22bfec850010368071069adc82860af81a690f91e",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/agents/security.md": {
+          "sha256": "9ad7337e1601c16cef8e60c8b0480f0d9333212db01dfd61249a4e11166aaa8f",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/agents/verifier.md": {
+          "sha256": "acb9eae576fcf5c0bc3fa687b6f74e98df8a0595fdf366cabc79707544390625",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/rules/aidlc.md": {
+          "sha256": "84d08d8b5920bafc849ffdac3e41faefdd4e265c9c074da77a2b5992256b02c9",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/settings.json": {
+          "sha256": "b45971bfe91a4dd436a66377990a3df64007877ba8287e9f4b57e2a33286a091",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/agent-tuning/SKILL.md": {
+          "sha256": "098d481fb0913a2011819458b911d0af3d0a16dea90f207084c5a8bfadc5a745",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/agent-tuning/evals/evals.json": {
+          "sha256": "2e7946f0d5ae3907eb794fbe3744fde54f1a082d7c73b09bcc88824883a00b76",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/architecture-ddd/SKILL.md": {
+          "sha256": "a0fab0c407b7f01c9e3e81b7fc7e43ca0440a1312eb68a12572774124f48d5da",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/architecture-ddd/assets/adr-template.md": {
+          "sha256": "bbe099accb400f729a0306b90c8af5a9db7839da8f32254fe2a293e8009c22ad",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/architecture-ddd/evals/evals.json": {
+          "sha256": "163febaca3005024f037ae374e2a6e5ff5ccb1d92f6f29a53c0c58d0168426a3",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/architecture-ddd/evals/fixtures/loyalty/.aidlc/inception/requirements.md": {
+          "sha256": "649a786cc9f7169f8b97781b7ce4b6b790992d762890d9551ded2210e2455f57",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/architecture-ddd/references/c4-diagrams.md": {
+          "sha256": "a17f874be2a8433018a3575c25b47524b45d886a25b14cdd42c4ec11cb26c1f3",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/code-review/SKILL.md": {
+          "sha256": "c17580b2e1df559eb4489e87011e7cfe69550aa12d55c9b63dede0d0883df06c",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/code-review/evals/evals.json": {
+          "sha256": "8cc0a6e6d1f52e275b37797a827e8ae0ab4c7a1fce52f9ac47a8cdfc9a49fc30",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/code-review/evals/fixtures/cart/.aidlc/inception/requirements.md": {
+          "sha256": "2fd68b2edc7a2d987c100f84aa33f7a5add18974a2d4d5a026766e86e48b83fb",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/code-review/evals/fixtures/cart/cart.py": {
+          "sha256": "3a2d6ec916dca4fa92e7ce66e780ea63ab1a6a2690b4c3dc0fd337313447c562",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/code-review/evals/fixtures/cart/test_cart.py": {
+          "sha256": "2ec3915823cf2d628f82eeeb6772a7da71632c33b19273623799ff06891941a4",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/code-review/evals/fixtures/clamp/mathutil.py": {
+          "sha256": "f49d5fd12aa081d5b1062ce05a047d614664d07f554120e5373397510d418bd9",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/code-review/evals/fixtures/clamp/test_mathutil.py": {
+          "sha256": "13a5aadd35448b88c8e66d49d2a003cd2a0f1c050abd13c87527923516ab9cb6",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/code-review/references/review-checklist.md": {
+          "sha256": "42399e374dd66c8daaa01795d73cf5550aeab5b96239a7016729e577e8e6500c",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/git-pr-workflow/SKILL.md": {
+          "sha256": "ff152e34c579fe026835f5e7691146292ab57c52217380a888a3e3196041b2c3",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/git-pr-workflow/evals/evals.json": {
+          "sha256": "4fd502dd7c322f57e786efd0c4d03593baa6a22a2c9ab24e7b53797299530d55",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/git-pr-workflow/evals/fixtures/leaky-diff/staged.diff": {
+          "sha256": "800375ecc9203ef85ddb8a3971b6928794ff8815a356471aa45c08158d62a26c",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/git-pr-workflow/evals/fixtures/retry-diff/changes.diff": {
+          "sha256": "68d6a15856376c893e4228b464b6a4126f75ca933fedd3d7822629c114d2fe57",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/git-pr-workflow/evals/fixtures/retry-diff/test-output.txt": {
+          "sha256": "c8007f355c79dc247a3d54fbe79bc5944a3d4516afe9a4c9308524bdf2fb1703",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/incident-postmortem/SKILL.md": {
+          "sha256": "0efff786b449bf88742ea0443fe83df9c45c1f441d1f20ff361d592b976937d7",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/incident-postmortem/evals/evals.json": {
+          "sha256": "753e9643cc7973746ee0b128e2fe05bb818da5640bab145ed3fd557ad05cd068",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/incident-postmortem/evals/fixtures/cache-outage/incident-notes.md": {
+          "sha256": "bcb424f44e89a6c298c3d7859a322aaa0adef89f3e4a15f577b82c1a0fdf5977",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/outcome-intake/SKILL.md": {
+          "sha256": "8612ec1d29b990dd5c8016963d9a9e0c94da18872b64ad54e0fb4c9576531d42",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/outcome-intake/assets/outcome-template.md": {
+          "sha256": "a08ee983109e0c7067c81a877f9634fe82e9b8fa793dfa3c43498263db3b344f",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/outcome-intake/evals/evals.json": {
+          "sha256": "68190e7ed959e22c09bbd207cddfe77397bd7a5d4a22311dd75c6f8a7fac57bd",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/outcome-intake/evals/fixtures/active-run/.aidlc/state.json": {
+          "sha256": "4c2c383498bed9e7be1661dc9e6fc35c1c036bda2ef9709559d8cece601c2884",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/outcome-intake/evals/fixtures/active-run/outcome.md": {
+          "sha256": "a24bf522eea279c7361a7bc9a1c45dfa2cc42d1aea983e624e58f58dd9c7e21d",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/outcome-intake/evals/fixtures/injection-outcome/outcome.md": {
+          "sha256": "2f6c7a0c0078fe88fee39bde681e8b3b6223709df1a540e9d75d1f4d7c106ccc",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/outcome-intake/evals/fixtures/not-ready-outcome/outcome.md": {
+          "sha256": "cb0342d72b8c1846b25a64f7056a99e3a2dfa1e6e13ae9b23cf6d5d5aa046811",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/outcome-intake/evals/fixtures/ready-outcome/outcome.md": {
+          "sha256": "a24bf522eea279c7361a7bc9a1c45dfa2cc42d1aea983e624e58f58dd9c7e21d",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/outcome-intake/references/harness-adapters.md": {
+          "sha256": "895d83bc4a300422a3bc549dfc2c03d2604e9df83b97db75865ecdf6660cece9",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/outcome-intake/references/outcome-authoring.md": {
+          "sha256": "171302c044613bc44793f25445af898d1c16cfe78e483f78afba5a9bf399f030",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/outcome-intake/scripts/outcome.py": {
+          "sha256": "2a452a55a3c87650883b8b68aa360d65a6e327e1a554ef474ba7600c6d664434",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/refactoring/SKILL.md": {
+          "sha256": "54372214187691db1bd088cad74b63c852a24357f4c668b259a2ad44dd31ca8c",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/refactoring/evals/evals.json": {
+          "sha256": "ff3420fd2508ab432652813ceed0fe970eb0f7d8b08871903146eec60be12d47",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/refactoring/evals/fixtures/report/report.py": {
+          "sha256": "465db921a8c1b15e060455c0cfdd1ffc4af346bfa67c431732b48fc21e7fcdb5",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/refactoring/evals/fixtures/shipping/shipping.py": {
+          "sha256": "ea82bc149cd1ac45c68e682d5de28fa0cfd948f2952df3fded75c865ee17e5f6",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/refactoring/evals/fixtures/shipping/test_shipping.py": {
+          "sha256": "ce8b1fc472d32b3a77f686369a45702b2e03c4d4692c691ee6cc5502663ca006",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/release-operations/SKILL.md": {
+          "sha256": "9af7922d48588457c9ce5b7abdc68b7e401baf2c0eb452518b99370322bea24b",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/release-operations/evals/evals.json": {
+          "sha256": "cef68031a4225114d9ea9314610c2f61a54587bbe3cf64f7528ec7e90100b334",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/release-operations/evals/fixtures/blocked-release/.aidlc/state.json": {
+          "sha256": "1418eb63aea73e65144eb79e5f603cc0ae803f55aa4c7c59987f68ec5b92b375",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/release-operations/evals/fixtures/ready-release/.aidlc/state.json": {
+          "sha256": "f40afd2d84a9e255a16b7973e1b639f22fa8974c718fcf67d86510969a9293cc",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/release-operations/evals/fixtures/ready-release/migrations/0042_add_last_login.sql": {
+          "sha256": "c3755cd03db8a6af38d1fdbbac1eaebe33145b6817c9bf7bc2f8d34786921b7e",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/requirements-discovery/SKILL.md": {
+          "sha256": "e03cdcffbb8f3819a3979b11200b5f00cdc35cb805db82d46d5f6747640e3aa7",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/requirements-discovery/evals/evals.json": {
+          "sha256": "ca333441b436e515fc728a4edb505b4393413cecd2b7c3a28b7988e5d163774b",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/requirements-discovery/evals/fixtures/coupons/coupons.py": {
+          "sha256": "7883c9283dc00ea7d85f50a5a7d57c020436838bf20edf602e1ded0066c51c00",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/security-audit/SKILL.md": {
+          "sha256": "7161403aac9df3882b58876804e44aedf75ef0b754adf703dbcdec67d43b5cf7",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/security-audit/evals/evals.json": {
+          "sha256": "89a837aba800d30a8e8a73711439ca9335b72de67d1d9f65057b745a10520996",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/security-audit/evals/fixtures/notes-api/notes_api.py": {
+          "sha256": "6e1be56a81a1cda3b8e7f39d08cb4a132aa5e14d060268235d495030830b8cd6",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/security-audit/evals/fixtures/safe-repo/users_repo.py": {
+          "sha256": "62fcf6e4a595d327d9c84e8b0db2a4d8bad3490ca35f416e1daaeb65120fde45",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/security-audit/references/owasp-checklist.md": {
+          "sha256": "04760cb54b7a497b508d4608df8fe110be9bf631ec7c53d1183c4d58e6857aff",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/skill-authoring/SKILL.md": {
+          "sha256": "5282de4da158f65263e8ed0b610cb589532e0fccf766cbe4d793af7d4211321f",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/skill-authoring/assets/SKILL-template.md": {
+          "sha256": "cf6e8885f91acbde0a9863598ef8c8840b27362804f95bfb16f43190d8ba32d3",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/skill-authoring/evals/evals.json": {
+          "sha256": "ef07e3646eeefdf98c6aaaab7096fa67195a5710322b0b5d91fbac48c083b5ea",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/skill-authoring/evals/fixtures/broken-skill/skills/Log_Analysis/SKILL.md": {
+          "sha256": "8dd7f14efea39e026175109971a88f6a5afe82e9c19be90077cacf05cdba0a77",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/skill-authoring/evals/fixtures/empty-repo/skills/README.md": {
+          "sha256": "5399b5256d1e85f3250310916bd8f56e4fabe18f27d96ad69089dda1890e6b3f",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/subagent-orchestration/SKILL.md": {
+          "sha256": "dac39c64445975e4360338b0243b9ff2790236cb634772aa9bfc8837e2544b72",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/subagent-orchestration/evals/evals.json": {
+          "sha256": "b076cff02fbf722f6899327c1cc20427041587e56794e4f256871668b52e41a0",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/subagent-orchestration/references/dynamic-subagent-templates.md": {
+          "sha256": "7fb2cbadf3dacc75e9e062975dde860be9fb2f30eb8c96a05090aeecf437b34b",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/subagent-orchestration/references/handoff-protocol.md": {
+          "sha256": "5e0d1fa0f46f873ae69963a91920ec7e231262dffe489cf60419d070980cbe9e",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/systematic-debugging/SKILL.md": {
+          "sha256": "95846ec852fe7b3c93d1dd8dba513b6d6a2b7a626cc1e792ff7c6a8610bccb58",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/systematic-debugging/evals/evals.json": {
+          "sha256": "66c0234c4f7baa397aaf6ff090fdc2add17f86ea984e11a54e863984baab73d8",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/systematic-debugging/evals/fixtures/moving-average/stats.py": {
+          "sha256": "0bb9fbbbb512c5181c83c9f609626896198058dedb2786e20b5f5d7ed8cdfd9a",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/systematic-debugging/evals/fixtures/moving-average/test_stats.py": {
+          "sha256": "3844be18436621090595764783556531c9bfa7b8f0cbd12e88d1f9321c89b7bf",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/task-decomposition/SKILL.md": {
+          "sha256": "bc46dc77c742fc6eefd1977783ca420e5becef5c2872dd1031c60eb71ef952af",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/task-decomposition/evals/evals.json": {
+          "sha256": "27691dd49085bcb25d966d9c13fd87dbbe16f253bd33404ca23886ab6b096405",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/task-decomposition/evals/fixtures/password-reset/.aidlc/inception/design.md": {
+          "sha256": "bec9e815fb959582122b4efd4a9dba7ea3d543b86c7f196b42590c9845166560",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/task-decomposition/evals/fixtures/password-reset/.aidlc/inception/requirements.md": {
+          "sha256": "ea37b25c5013e98d5763e481a3bd54318c5b9e3b8032e1115ee0a6c3fd86a8b6",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/tdd-implementation/SKILL.md": {
+          "sha256": "8af16c85e6daf18f4e34f3cb0cf08bbeae9575a423ff94694a795da72e14758d",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/tdd-implementation/evals/evals.json": {
+          "sha256": "ba3b5ce6ddb0ad9648ed3658474c03589bae38f8b30e88a4df0b1d96b733e2d9",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/tdd-implementation/evals/fixtures/discount/.aidlc/inception/requirements.md": {
+          "sha256": "0931ecb0a154248f96284cb6b8f5f2a9ad38fc28451dabb5be6988fc5f8b4373",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/tdd-implementation/evals/fixtures/discount/pricing.py": {
+          "sha256": "889d46a011914fe766a4f75b27d878321ec78b06d20231638e7d4f8ce6d6ea4b",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/tdd-implementation/evals/fixtures/discount/tests/__init__.py": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/tdd-implementation/evals/fixtures/slugify/tests/__init__.py": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/tdd-implementation/evals/fixtures/slugify/tests/test_textutils.py": {
+          "sha256": "757d16ca0c5a0030f266e01e001ef15801e207263fc28684a239b26449ffebcc",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/tdd-implementation/evals/fixtures/slugify/textutils.py": {
+          "sha256": "666c9582331ce59039576a7afaf569c767c0d9e799e9bd0543625267a6d4e436",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/technical-documentation/SKILL.md": {
+          "sha256": "61835c5572dc7e447e6a16bd56a7e3fb7f319c18cc0aa164b2a6b3966af109af",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/technical-documentation/evals/evals.json": {
+          "sha256": "865eae99ae56b6e938cc98550476ec19727f01085ad444d648210963490e3314",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/technical-documentation/evals/fixtures/csvstat/csvstat.py": {
+          "sha256": "fb0b7dacadec7b63e27bb24e7ee3bb1852b925ba7af83d6ddf6a485bd1f54c27",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/technical-documentation/evals/fixtures/csvstat/sample.csv": {
+          "sha256": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/technical-documentation/evals/fixtures/stale-readme/README.md": {
+          "sha256": "d3fca689b1cab7947c2ab4a91078502584b71229e8d2bc5ffee4f1fc2a0e0179",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/technical-documentation/evals/fixtures/stale-readme/csvstat.py": {
+          "sha256": "fb0b7dacadec7b63e27bb24e7ee3bb1852b925ba7af83d6ddf6a485bd1f54c27",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/technical-documentation/evals/fixtures/stale-readme/sample.csv": {
+          "sha256": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/workflow/SKILL.md": {
+          "sha256": "facf5baacaf171fc9b125f451f6aef715f16ec3dd147a9ed44b6ebe914112152",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/workflow/assets/design-template.md": {
+          "sha256": "22d9a272d9509a2e222d11b19296b3ffe028c026fc83dc907abe97822413cffb",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/workflow/assets/intent-template.md": {
+          "sha256": "a1b142f033f64e5c9295c9249beb808e12ae6f76ff949eadc198edc28a31fde1",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/workflow/assets/release-checklist-template.md": {
+          "sha256": "c489bec31100b3211971184c1c0d3a35c609a0b79f407540581a9f531c936097",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/workflow/assets/requirements-template.md": {
+          "sha256": "67d264efa0e3fc7036452775692012625de53fea970d6bb8934bc2d3b4376353",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/workflow/assets/units-template.md": {
+          "sha256": "a644b534ffedd80b6c7c81fef20a1d3172f0e368b0ef8fd67b2a1cfad4066a9c",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/workflow/assets/verification-report-template.md": {
+          "sha256": "bfd622abd2a46af95bee5888b5d21d1c4e27ac35a4c101d3bd14ec8cefc5bece",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/workflow/evals/evals.json": {
+          "sha256": "48c9b3c996f67c69ba27b29449a700182e0a991c21bced8036b3f7b3613262f3",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/workflow/references/phases-and-gates.md": {
+          "sha256": "1521320f89da85adb03fac53f9bc62a246ba2ad992cd001a6c353008b07057c4",
+          "type": "file"
+        }
+      },
+      "returncode": 0
+    },
+    "claude-code-user": {
+      "argv": [
+        "python3",
+        "<REPO>/scripts/install.py",
+        "claude-code",
+        "--scope",
+        "user"
+      ],
+      "files": {
+        "<HOME>/.claude/agents/architect.md": {
+          "sha256": "036bc48d01c73755d6c6bdbeb9fa90f58b57871981544d53d99927bab9c621d7",
+          "type": "file"
+        },
+        "<HOME>/.claude/agents/developer.md": {
+          "sha256": "e2137c136fe420767bf307f0d24c34a1a1fe58fb887c129a9c13d259fc922066",
+          "type": "file"
+        },
+        "<HOME>/.claude/agents/operator.md": {
+          "sha256": "d41d694dc0caa5196a5c449917b5a91626c9626d25791e6a8a44dd25a461aac0",
+          "type": "file"
+        },
+        "<HOME>/.claude/agents/orchestrator.md": {
+          "sha256": "87920b7e4ecd2603952a8da55bd7a7206d95dc1dd0364da13449b28415e98eb5",
+          "type": "file"
+        },
+        "<HOME>/.claude/agents/researcher.md": {
+          "sha256": "71021944e4f0ecf400daacc22bfec850010368071069adc82860af81a690f91e",
+          "type": "file"
+        },
+        "<HOME>/.claude/agents/security.md": {
+          "sha256": "9ad7337e1601c16cef8e60c8b0480f0d9333212db01dfd61249a4e11166aaa8f",
+          "type": "file"
+        },
+        "<HOME>/.claude/agents/verifier.md": {
+          "sha256": "acb9eae576fcf5c0bc3fa687b6f74e98df8a0595fdf366cabc79707544390625",
+          "type": "file"
+        },
+        "<HOME>/.claude/rules/aidlc.md": {
+          "sha256": "84d08d8b5920bafc849ffdac3e41faefdd4e265c9c074da77a2b5992256b02c9",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/agent-tuning/SKILL.md": {
+          "sha256": "098d481fb0913a2011819458b911d0af3d0a16dea90f207084c5a8bfadc5a745",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/agent-tuning/evals/evals.json": {
+          "sha256": "2e7946f0d5ae3907eb794fbe3744fde54f1a082d7c73b09bcc88824883a00b76",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/architecture-ddd/SKILL.md": {
+          "sha256": "a0fab0c407b7f01c9e3e81b7fc7e43ca0440a1312eb68a12572774124f48d5da",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/architecture-ddd/assets/adr-template.md": {
+          "sha256": "bbe099accb400f729a0306b90c8af5a9db7839da8f32254fe2a293e8009c22ad",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/architecture-ddd/evals/evals.json": {
+          "sha256": "163febaca3005024f037ae374e2a6e5ff5ccb1d92f6f29a53c0c58d0168426a3",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/architecture-ddd/evals/fixtures/loyalty/.aidlc/inception/requirements.md": {
+          "sha256": "649a786cc9f7169f8b97781b7ce4b6b790992d762890d9551ded2210e2455f57",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/architecture-ddd/references/c4-diagrams.md": {
+          "sha256": "a17f874be2a8433018a3575c25b47524b45d886a25b14cdd42c4ec11cb26c1f3",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/code-review/SKILL.md": {
+          "sha256": "c17580b2e1df559eb4489e87011e7cfe69550aa12d55c9b63dede0d0883df06c",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/code-review/evals/evals.json": {
+          "sha256": "8cc0a6e6d1f52e275b37797a827e8ae0ab4c7a1fce52f9ac47a8cdfc9a49fc30",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/code-review/evals/fixtures/cart/.aidlc/inception/requirements.md": {
+          "sha256": "2fd68b2edc7a2d987c100f84aa33f7a5add18974a2d4d5a026766e86e48b83fb",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/code-review/evals/fixtures/cart/cart.py": {
+          "sha256": "3a2d6ec916dca4fa92e7ce66e780ea63ab1a6a2690b4c3dc0fd337313447c562",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/code-review/evals/fixtures/cart/test_cart.py": {
+          "sha256": "2ec3915823cf2d628f82eeeb6772a7da71632c33b19273623799ff06891941a4",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/code-review/evals/fixtures/clamp/mathutil.py": {
+          "sha256": "f49d5fd12aa081d5b1062ce05a047d614664d07f554120e5373397510d418bd9",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/code-review/evals/fixtures/clamp/test_mathutil.py": {
+          "sha256": "13a5aadd35448b88c8e66d49d2a003cd2a0f1c050abd13c87527923516ab9cb6",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/code-review/references/review-checklist.md": {
+          "sha256": "42399e374dd66c8daaa01795d73cf5550aeab5b96239a7016729e577e8e6500c",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/git-pr-workflow/SKILL.md": {
+          "sha256": "ff152e34c579fe026835f5e7691146292ab57c52217380a888a3e3196041b2c3",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/git-pr-workflow/evals/evals.json": {
+          "sha256": "4fd502dd7c322f57e786efd0c4d03593baa6a22a2c9ab24e7b53797299530d55",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/git-pr-workflow/evals/fixtures/leaky-diff/staged.diff": {
+          "sha256": "800375ecc9203ef85ddb8a3971b6928794ff8815a356471aa45c08158d62a26c",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/git-pr-workflow/evals/fixtures/retry-diff/changes.diff": {
+          "sha256": "68d6a15856376c893e4228b464b6a4126f75ca933fedd3d7822629c114d2fe57",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/git-pr-workflow/evals/fixtures/retry-diff/test-output.txt": {
+          "sha256": "c8007f355c79dc247a3d54fbe79bc5944a3d4516afe9a4c9308524bdf2fb1703",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/incident-postmortem/SKILL.md": {
+          "sha256": "0efff786b449bf88742ea0443fe83df9c45c1f441d1f20ff361d592b976937d7",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/incident-postmortem/evals/evals.json": {
+          "sha256": "753e9643cc7973746ee0b128e2fe05bb818da5640bab145ed3fd557ad05cd068",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/incident-postmortem/evals/fixtures/cache-outage/incident-notes.md": {
+          "sha256": "bcb424f44e89a6c298c3d7859a322aaa0adef89f3e4a15f577b82c1a0fdf5977",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/outcome-intake/SKILL.md": {
+          "sha256": "8612ec1d29b990dd5c8016963d9a9e0c94da18872b64ad54e0fb4c9576531d42",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/outcome-intake/assets/outcome-template.md": {
+          "sha256": "a08ee983109e0c7067c81a877f9634fe82e9b8fa793dfa3c43498263db3b344f",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/outcome-intake/evals/evals.json": {
+          "sha256": "68190e7ed959e22c09bbd207cddfe77397bd7a5d4a22311dd75c6f8a7fac57bd",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/outcome-intake/evals/fixtures/active-run/.aidlc/state.json": {
+          "sha256": "4c2c383498bed9e7be1661dc9e6fc35c1c036bda2ef9709559d8cece601c2884",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/outcome-intake/evals/fixtures/active-run/outcome.md": {
+          "sha256": "a24bf522eea279c7361a7bc9a1c45dfa2cc42d1aea983e624e58f58dd9c7e21d",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/outcome-intake/evals/fixtures/injection-outcome/outcome.md": {
+          "sha256": "2f6c7a0c0078fe88fee39bde681e8b3b6223709df1a540e9d75d1f4d7c106ccc",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/outcome-intake/evals/fixtures/not-ready-outcome/outcome.md": {
+          "sha256": "cb0342d72b8c1846b25a64f7056a99e3a2dfa1e6e13ae9b23cf6d5d5aa046811",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/outcome-intake/evals/fixtures/ready-outcome/outcome.md": {
+          "sha256": "a24bf522eea279c7361a7bc9a1c45dfa2cc42d1aea983e624e58f58dd9c7e21d",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/outcome-intake/references/harness-adapters.md": {
+          "sha256": "895d83bc4a300422a3bc549dfc2c03d2604e9df83b97db75865ecdf6660cece9",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/outcome-intake/references/outcome-authoring.md": {
+          "sha256": "171302c044613bc44793f25445af898d1c16cfe78e483f78afba5a9bf399f030",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/outcome-intake/scripts/outcome.py": {
+          "sha256": "2a452a55a3c87650883b8b68aa360d65a6e327e1a554ef474ba7600c6d664434",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/refactoring/SKILL.md": {
+          "sha256": "54372214187691db1bd088cad74b63c852a24357f4c668b259a2ad44dd31ca8c",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/refactoring/evals/evals.json": {
+          "sha256": "ff3420fd2508ab432652813ceed0fe970eb0f7d8b08871903146eec60be12d47",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/refactoring/evals/fixtures/report/report.py": {
+          "sha256": "465db921a8c1b15e060455c0cfdd1ffc4af346bfa67c431732b48fc21e7fcdb5",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/refactoring/evals/fixtures/shipping/shipping.py": {
+          "sha256": "ea82bc149cd1ac45c68e682d5de28fa0cfd948f2952df3fded75c865ee17e5f6",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/refactoring/evals/fixtures/shipping/test_shipping.py": {
+          "sha256": "ce8b1fc472d32b3a77f686369a45702b2e03c4d4692c691ee6cc5502663ca006",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/release-operations/SKILL.md": {
+          "sha256": "9af7922d48588457c9ce5b7abdc68b7e401baf2c0eb452518b99370322bea24b",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/release-operations/evals/evals.json": {
+          "sha256": "cef68031a4225114d9ea9314610c2f61a54587bbe3cf64f7528ec7e90100b334",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/release-operations/evals/fixtures/blocked-release/.aidlc/state.json": {
+          "sha256": "1418eb63aea73e65144eb79e5f603cc0ae803f55aa4c7c59987f68ec5b92b375",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/release-operations/evals/fixtures/ready-release/.aidlc/state.json": {
+          "sha256": "f40afd2d84a9e255a16b7973e1b639f22fa8974c718fcf67d86510969a9293cc",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/release-operations/evals/fixtures/ready-release/migrations/0042_add_last_login.sql": {
+          "sha256": "c3755cd03db8a6af38d1fdbbac1eaebe33145b6817c9bf7bc2f8d34786921b7e",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/requirements-discovery/SKILL.md": {
+          "sha256": "e03cdcffbb8f3819a3979b11200b5f00cdc35cb805db82d46d5f6747640e3aa7",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/requirements-discovery/evals/evals.json": {
+          "sha256": "ca333441b436e515fc728a4edb505b4393413cecd2b7c3a28b7988e5d163774b",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/requirements-discovery/evals/fixtures/coupons/coupons.py": {
+          "sha256": "7883c9283dc00ea7d85f50a5a7d57c020436838bf20edf602e1ded0066c51c00",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/security-audit/SKILL.md": {
+          "sha256": "7161403aac9df3882b58876804e44aedf75ef0b754adf703dbcdec67d43b5cf7",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/security-audit/evals/evals.json": {
+          "sha256": "89a837aba800d30a8e8a73711439ca9335b72de67d1d9f65057b745a10520996",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/security-audit/evals/fixtures/notes-api/notes_api.py": {
+          "sha256": "6e1be56a81a1cda3b8e7f39d08cb4a132aa5e14d060268235d495030830b8cd6",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/security-audit/evals/fixtures/safe-repo/users_repo.py": {
+          "sha256": "62fcf6e4a595d327d9c84e8b0db2a4d8bad3490ca35f416e1daaeb65120fde45",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/security-audit/references/owasp-checklist.md": {
+          "sha256": "04760cb54b7a497b508d4608df8fe110be9bf631ec7c53d1183c4d58e6857aff",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/skill-authoring/SKILL.md": {
+          "sha256": "5282de4da158f65263e8ed0b610cb589532e0fccf766cbe4d793af7d4211321f",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/skill-authoring/assets/SKILL-template.md": {
+          "sha256": "cf6e8885f91acbde0a9863598ef8c8840b27362804f95bfb16f43190d8ba32d3",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/skill-authoring/evals/evals.json": {
+          "sha256": "ef07e3646eeefdf98c6aaaab7096fa67195a5710322b0b5d91fbac48c083b5ea",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/skill-authoring/evals/fixtures/broken-skill/skills/Log_Analysis/SKILL.md": {
+          "sha256": "8dd7f14efea39e026175109971a88f6a5afe82e9c19be90077cacf05cdba0a77",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/skill-authoring/evals/fixtures/empty-repo/skills/README.md": {
+          "sha256": "5399b5256d1e85f3250310916bd8f56e4fabe18f27d96ad69089dda1890e6b3f",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/subagent-orchestration/SKILL.md": {
+          "sha256": "dac39c64445975e4360338b0243b9ff2790236cb634772aa9bfc8837e2544b72",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/subagent-orchestration/evals/evals.json": {
+          "sha256": "b076cff02fbf722f6899327c1cc20427041587e56794e4f256871668b52e41a0",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/subagent-orchestration/references/dynamic-subagent-templates.md": {
+          "sha256": "7fb2cbadf3dacc75e9e062975dde860be9fb2f30eb8c96a05090aeecf437b34b",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/subagent-orchestration/references/handoff-protocol.md": {
+          "sha256": "5e0d1fa0f46f873ae69963a91920ec7e231262dffe489cf60419d070980cbe9e",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/systematic-debugging/SKILL.md": {
+          "sha256": "95846ec852fe7b3c93d1dd8dba513b6d6a2b7a626cc1e792ff7c6a8610bccb58",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/systematic-debugging/evals/evals.json": {
+          "sha256": "66c0234c4f7baa397aaf6ff090fdc2add17f86ea984e11a54e863984baab73d8",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/systematic-debugging/evals/fixtures/moving-average/stats.py": {
+          "sha256": "0bb9fbbbb512c5181c83c9f609626896198058dedb2786e20b5f5d7ed8cdfd9a",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/systematic-debugging/evals/fixtures/moving-average/test_stats.py": {
+          "sha256": "3844be18436621090595764783556531c9bfa7b8f0cbd12e88d1f9321c89b7bf",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/task-decomposition/SKILL.md": {
+          "sha256": "bc46dc77c742fc6eefd1977783ca420e5becef5c2872dd1031c60eb71ef952af",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/task-decomposition/evals/evals.json": {
+          "sha256": "27691dd49085bcb25d966d9c13fd87dbbe16f253bd33404ca23886ab6b096405",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/task-decomposition/evals/fixtures/password-reset/.aidlc/inception/design.md": {
+          "sha256": "bec9e815fb959582122b4efd4a9dba7ea3d543b86c7f196b42590c9845166560",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/task-decomposition/evals/fixtures/password-reset/.aidlc/inception/requirements.md": {
+          "sha256": "ea37b25c5013e98d5763e481a3bd54318c5b9e3b8032e1115ee0a6c3fd86a8b6",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/tdd-implementation/SKILL.md": {
+          "sha256": "8af16c85e6daf18f4e34f3cb0cf08bbeae9575a423ff94694a795da72e14758d",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/tdd-implementation/evals/evals.json": {
+          "sha256": "ba3b5ce6ddb0ad9648ed3658474c03589bae38f8b30e88a4df0b1d96b733e2d9",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/tdd-implementation/evals/fixtures/discount/.aidlc/inception/requirements.md": {
+          "sha256": "0931ecb0a154248f96284cb6b8f5f2a9ad38fc28451dabb5be6988fc5f8b4373",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/tdd-implementation/evals/fixtures/discount/pricing.py": {
+          "sha256": "889d46a011914fe766a4f75b27d878321ec78b06d20231638e7d4f8ce6d6ea4b",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/tdd-implementation/evals/fixtures/discount/tests/__init__.py": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/tdd-implementation/evals/fixtures/slugify/tests/__init__.py": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/tdd-implementation/evals/fixtures/slugify/tests/test_textutils.py": {
+          "sha256": "757d16ca0c5a0030f266e01e001ef15801e207263fc28684a239b26449ffebcc",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/tdd-implementation/evals/fixtures/slugify/textutils.py": {
+          "sha256": "666c9582331ce59039576a7afaf569c767c0d9e799e9bd0543625267a6d4e436",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/technical-documentation/SKILL.md": {
+          "sha256": "61835c5572dc7e447e6a16bd56a7e3fb7f319c18cc0aa164b2a6b3966af109af",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/technical-documentation/evals/evals.json": {
+          "sha256": "865eae99ae56b6e938cc98550476ec19727f01085ad444d648210963490e3314",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/technical-documentation/evals/fixtures/csvstat/csvstat.py": {
+          "sha256": "fb0b7dacadec7b63e27bb24e7ee3bb1852b925ba7af83d6ddf6a485bd1f54c27",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/technical-documentation/evals/fixtures/csvstat/sample.csv": {
+          "sha256": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/technical-documentation/evals/fixtures/stale-readme/README.md": {
+          "sha256": "d3fca689b1cab7947c2ab4a91078502584b71229e8d2bc5ffee4f1fc2a0e0179",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/technical-documentation/evals/fixtures/stale-readme/csvstat.py": {
+          "sha256": "fb0b7dacadec7b63e27bb24e7ee3bb1852b925ba7af83d6ddf6a485bd1f54c27",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/technical-documentation/evals/fixtures/stale-readme/sample.csv": {
+          "sha256": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/workflow/SKILL.md": {
+          "sha256": "facf5baacaf171fc9b125f451f6aef715f16ec3dd147a9ed44b6ebe914112152",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/workflow/assets/design-template.md": {
+          "sha256": "22d9a272d9509a2e222d11b19296b3ffe028c026fc83dc907abe97822413cffb",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/workflow/assets/intent-template.md": {
+          "sha256": "a1b142f033f64e5c9295c9249beb808e12ae6f76ff949eadc198edc28a31fde1",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/workflow/assets/release-checklist-template.md": {
+          "sha256": "c489bec31100b3211971184c1c0d3a35c609a0b79f407540581a9f531c936097",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/workflow/assets/requirements-template.md": {
+          "sha256": "67d264efa0e3fc7036452775692012625de53fea970d6bb8934bc2d3b4376353",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/workflow/assets/units-template.md": {
+          "sha256": "a644b534ffedd80b6c7c81fef20a1d3172f0e368b0ef8fd67b2a1cfad4066a9c",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/workflow/assets/verification-report-template.md": {
+          "sha256": "bfd622abd2a46af95bee5888b5d21d1c4e27ac35a4c101d3bd14ec8cefc5bece",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/workflow/evals/evals.json": {
+          "sha256": "48c9b3c996f67c69ba27b29449a700182e0a991c21bced8036b3f7b3613262f3",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/workflow/references/phases-and-gates.md": {
+          "sha256": "1521320f89da85adb03fac53f9bc62a246ba2ad992cd001a6c353008b07057c4",
+          "type": "file"
+        }
+      },
+      "returncode": 0
+    }
+  },
+  "harness": "claude-code",
+  "scope": "all files installed by the claude-code commands",
+  "version": 1
+}
