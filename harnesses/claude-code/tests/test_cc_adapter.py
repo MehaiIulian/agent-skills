@@ -6,9 +6,10 @@ Parity reference ("today"): `scripts/install.py` / `scripts/tune.py` as of PHASE
 `git archive` into a temp dir and imported from there (never the live repo, which U6 cuts over).
 Each scenario runs with that reference and with the adapter in the same temp directory (paths appear
 in logs and files); return values and the file tree after *every* step must be equal.
-When PHASE1_BASE is not in the clone (CI `--depth 1`), nothing is skipped: the parity scenarios compare
-two adapter runs (determinism) plus their direct assertions, and `TestGolden` / pinned literals compare
-against `harnesses/claude-code/install-golden.json` and the values below (see PARITY_REFERENCE).
+When PHASE1_BASE is not in the clone (CI `--depth 1`), the pure parity scenarios run twice with the
+adapter (determinism) and are then skipped (LEGACY_SKIP), so the missing comparison shows in the counts;
+`TestDirectBehaviour`, `TestReviewScenarios`, `TestGolden` and the pinned literals below assert the
+behaviour directly and never skip (see PARITY_REFERENCE).
 Runs in a child process via core `run_harness_suites`, or directly with
 `python3 -m unittest discover -s harnesses/claude-code/tests -t harnesses/claude-code/tests`.
 Never writes the real $HOME.
@@ -24,10 +25,12 @@ import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -51,23 +54,25 @@ class Legacy:
     """PHASE1_BASE `scripts/` imported from a temp extract; its modules are only visible during `active()`."""
 
     def __init__(self, scripts: Path) -> None:
-        self.scripts = scripts
+        # Verifier F-6: legacy install.py inserts its *resolved* dir into sys.path; restore the whole list.
+        self.scripts = scripts = scripts.resolve()
         names = {p.stem for p in scripts.glob("*.py")}
         saved = {n: sys.modules.pop(n) for n in list(sys.modules) if n in names}
+        saved_path = sys.path[:]
         sys.path.insert(0, str(scripts))
         try:
             for name in ("_frontmatter", "_tuning", "_volume", "tune", "install"):
                 importlib.import_module(name)
             self.modules = {
                 n: m for n, m in sys.modules.items()
-                if getattr(m, "__file__", None) and Path(m.__file__).resolve().parent == scripts.resolve()
+                if getattr(m, "__file__", None) and Path(m.__file__).resolve().parent == scripts
             }
         finally:
             for n in list(sys.modules):
                 if n in names:
                     sys.modules.pop(n)
             sys.modules.update(saved)
-            sys.path.remove(str(scripts))
+            sys.path[:] = saved_path
         self.install = self.modules["install"]
         self.tune = self.modules["tune"]
 
@@ -78,7 +83,38 @@ class Legacy:
             yield
 
 
-def _load_legacy() -> Legacy | None:
+EXTRACT_PREFIX = "u4-phase1-"
+STALE_EXTRACT_AGE = 3600  # seconds; a whole suite run takes seconds
+
+
+def _purge_stale_extracts(tmp_root: Path, now: float | None = None) -> list[Path]:
+    """Security A2: remove extracts a killed run left behind (SIGKILL skips `atexit`).
+
+    Only `u4-phase1-*` entries that are real directories (not symlinks), owned by the current user,
+    unmodified for STALE_EXTRACT_AGE and holding nothing but this suite's `scripts/` extract (or nothing:
+    killed before extracting) are removed; returns them. Without `os.getuid` nothing is removed.
+    """
+    getuid = getattr(os, "getuid", None)
+    if getuid is None:
+        return []
+    now = time.time() if now is None else now
+    removed: list[Path] = []
+    for path in sorted(tmp_root.glob(f"{EXTRACT_PREFIX}*")):
+        try:
+            st = path.lstat()
+            if (not stat.S_ISDIR(st.st_mode) or st.st_uid != getuid() or now - st.st_mtime < STALE_EXTRACT_AGE
+                    or set(os.listdir(path)) - {"scripts"}):
+                continue
+        except OSError:
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        removed.append(path)
+    return removed
+
+
+def _load_legacy(tmp_root: Path | None = None) -> Legacy | None:
+    root = Path(tmp_root if tmp_root is not None else tempfile.gettempdir())
+    _purge_stale_extracts(root)
     try:
         git = cip._git_bin()
     except cip.GitMissing:
@@ -90,7 +126,7 @@ def _load_legacy() -> Legacy | None:
         return None
     tar = subprocess.run([git, "-C", str(REPO), "archive", "--format=tar", PHASE1_BASE, "scripts"],
                          env=env, capture_output=True, check=True).stdout
-    dst = Path(tempfile.mkdtemp(prefix="u4-phase1-"))
+    dst = Path(tempfile.mkdtemp(prefix=EXTRACT_PREFIX, dir=root)).resolve()
     atexit.register(shutil.rmtree, dst, True)
     with tarfile.open(fileobj=io.BytesIO(tar)) as archive:
         archive.extractall(dst, filter="data")
@@ -101,8 +137,9 @@ LEGACY = _load_legacy()
 PARITY_REFERENCE = (
     f"PHASE1_BASE {PHASE1_BASE[:12]} install.py/tune.py extract + install-golden.json + pinned literals"
     if LEGACY else
-    "PHASE1_BASE unavailable: install-golden.json + pinned literals + adapter determinism (no legacy run)"
+    "PHASE1_BASE unavailable: install-golden.json + pinned literals + direct assertions (parity tests skipped)"
 )
+LEGACY_SKIP = "PHASE1_BASE not available: legacy parity not compared"
 
 
 def setUpModule() -> None:
@@ -257,8 +294,13 @@ def outcome(fn: Callable[[], Any]) -> Any:
 class ParityCase(unittest.TestCase):
     """Run the same scenario with the PHASE1_BASE reference and the adapter in the same temp dir."""
 
-    def run_both(self, scenario: Callable[[Path, Callable[..., list[str]]], Any], expect_ok: bool = True) -> Any:
-        """Compare return values and the tree after every step; returns the adapter's value."""
+    def run_both(self, scenario: Callable[[Path, Callable[..., list[str]]], Any], expect_ok: bool = True,
+                 direct: bool = False) -> Any:
+        """Compare return values and the tree after every step; returns the adapter's value.
+
+        Without PHASE1_BASE the adapter runs twice (determinism) and the test is skipped, unless it makes
+        its own direct assertions on the returned value (`direct=True`).
+        """
         runners = [legacy_install, adapter_install] if LEGACY else [adapter_install, adapter_install]
         results = []
         with tempfile.TemporaryDirectory() as tmp:
@@ -285,6 +327,8 @@ class ParityCase(unittest.TestCase):
             self.assertEqual(sorted(new_tree), sorted(ref_tree), msg=f"step {idx}")
             for rel in ref_tree:
                 self.assertEqual(new_tree[rel], ref_tree[rel], msg=f"step {idx}: {rel}")
+        if LEGACY is None and not direct:
+            self.skipTest(LEGACY_SKIP)
         return new_value
 
 
@@ -543,7 +587,7 @@ class TestAdapterContract(unittest.TestCase):
 
 
 class TestReviewScenarios(ParityCase):
-    """Round-1 findings: per-step parity plus direct assertions that hold without PHASE1_BASE."""
+    """Round-1 findings: per-step parity plus direct assertions that hold without PHASE1_BASE (never skipped)."""
 
     def test_prefix_named_custom_agent_keeps_file_name_order(self) -> None:
         # Verifier F-1 (FR-5): `verifier-x.md` sorts before `verifier.md`, as today's file-name order.
@@ -561,7 +605,7 @@ class TestReviewScenarios(ParityCase):
             proj.mkdir()
             return [outcome(lambda: run(repo, project=proj)), outcome(lambda: run(repo, scope="user")),
                     outcome(lambda: run(repo, project=proj, uninstall=True))]
-        value = self.run_both(scenario)
+        value = self.run_both(scenario, direct=True)
         for status, logs in value:
             self.assertEqual(status, "ok")
             names = [Path(line.split()[-1]).name for line in logs if "/.claude/agents/" in line]
@@ -584,7 +628,7 @@ class TestReviewScenarios(ParityCase):
                     out.append(outcome(lambda: run(REPO, components=comps, uninstall=uninstall, **kw)))
                     out.append((scope, read_json(path)))
             return out
-        value = self.run_both(scenario)
+        value = self.run_both(scenario, direct=True)
         states = [v for v in value if v[0] in ("project", "user")]
         self.assertEqual(len(states), 6)
         for idx, (scope, data) in enumerate(states):
@@ -618,7 +662,7 @@ class TestReviewScenarios(ParityCase):
             out += [outcome(lambda: run(REPO, project=proj, components=ALL_COMPONENTS, uninstall=True)),
                     read_json(settings)]
             return out
-        value = self.run_both(scenario)
+        value = self.run_both(scenario, direct=True)
         self.assertEqual([v[0] for v in value[0::2]], ["ok", "ok", "ok"])
         for state in value[1::2]:
             self.assertTrue(set(user_deny) <= set(state["permissions"]["deny"]), msg=state)
@@ -640,7 +684,7 @@ class TestReviewScenarios(ParityCase):
                     outcome(lambda: run(REPO, project=tuned)),
                     outcome(lambda: run(REPO, project=plain, components=ALL_COMPONENTS, uninstall=True)),
                     target.read_bytes()]
-        value = self.run_both(scenario, expect_ok=False)
+        value = self.run_both(scenario, expect_ok=False, direct=True)
         self.assertEqual([v[0] for v in value[:4]], ["error"] * 4)
         self.assertEqual(value[4], json.dumps({"keep": 1}).encode())
 
@@ -662,7 +706,7 @@ class TestReviewScenarios(ParityCase):
             write_json(listed / ".claude" / "settings.json", {"permissions": []})
             out.append(outcome(lambda: run(REPO, project=listed, components=WITH_HOOKS)))
             return out
-        value = self.run_both(scenario)
+        value = self.run_both(scenario, direct=True)
         for err in value[1:3]:
             self.assertEqual(err[0], "error")
             self.assertIn("unknown component(s): bogus", err[1])
@@ -675,6 +719,248 @@ class TestReviewScenarios(ParityCase):
 def work_path(err: tuple[str, str]) -> str:
     """The settings path named in an error message (temp dir differs per run)."""
     return err[1].split(": 'permissions'", 1)[0]
+
+
+@contextlib.contextmanager
+def temp_work() -> Iterator[Path]:
+    """A resolved temp dir with HOME/USERPROFILE at `<work>/home` (never the real $HOME)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp).resolve()
+        home = work / "home"
+        home.mkdir()
+        with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}):
+            yield work
+
+
+def adapter_sync(project: Path, check: bool = False, dry_run: bool = False) -> Any:
+    return _harness.call_adapter(ADAPTER, "sync_project", REPO, project, check, dry_run, OVERLAY)
+
+
+class TestDirectBehaviour(unittest.TestCase):
+    """Verifier F-5/F-7, security A1 (FR-5, FR-15, BR-9): adapter behaviour asserted directly,
+    so a shallow clone without PHASE1_BASE still checks it (these tests never skip)."""
+
+    def test_sync_project_check_dry_run_and_apply(self) -> None:
+        # FR-15 (M18, M30, I11, I14): check/dry-run write nothing; apply repairs; project hook command.
+        with temp_work() as work:
+            proj = work / "proj"
+            write_tuning(proj, {"version": 1, "agents": {"operator": {"enabled": False}}})
+            adapter_install(REPO, project=proj, skills=NEEDED_WITHOUT_OPERATOR, components=WITH_HOOKS)
+            base = proj / ".claude"
+            settings, manifest = base / "settings.json", base / "aidlc-managed.json"
+            cmd = pinned_hook_command(REPO, proj, "project")
+            self.assertNotIn("--user-scope", cmd)
+            installed = read_json(settings)
+            self.assertEqual(installed["hooks"], pinned_hook_entries(cmd))
+            self.assertEqual((read_json(manifest)["skills_source"], read_json(manifest)["skills"]),
+                             ("cli", sorted(NEEDED_WITHOUT_OPERATOR)))
+            clean = snapshot(proj)
+            for kw in ({"check": True}, {"dry_run": True}, {}):
+                self.assertEqual(adapter_sync(proj, **kw), (True, []), msg=kw)
+                self.assertEqual(snapshot(proj), clean, msg=kw)
+
+            (base / "agents" / "developer.md").write_text("stale", encoding="utf-8")
+            shutil.rmtree(base / "skills" / NEEDED_WITHOUT_OPERATOR[0])
+            write_json(settings, {**installed, "hooks": pinned_hook_entries(pinned_hook_command(REPO, proj, "user"))})
+            want = (False, [".claude/agents/developer.md", f".claude/skills/{NEEDED_WITHOUT_OPERATOR[0]} (missing)",
+                            ".claude/settings.json"])
+            drifted = snapshot(proj)
+            for kw in ({"check": True}, {"dry_run": True}, {"check": True, "dry_run": True}):
+                self.assertEqual(adapter_sync(proj, **kw), want, msg=kw)
+                self.assertEqual(snapshot(proj), drifted, msg=kw)
+            self.assertEqual(adapter_sync(proj), want)
+            self.assertEqual(snapshot(proj), clean)
+            self.assertEqual(read_json(settings), installed)
+            self.assertEqual(adapter_sync(proj, check=True), (True, []))
+
+    def test_sync_project_symlink_method_and_no_manifest(self) -> None:
+        # FR-15 (I5): symlink installs report a wrong target / a copied dir; no manifest / home write nothing.
+        first, second = NEEDED_WITHOUT_OPERATOR[:2]
+        with temp_work() as work:
+            proj, plain = work / "proj", work / "plain"
+            write_tuning(proj, TUNING)
+            plain.mkdir()
+            adapter_install(REPO, project=proj, method="symlink")
+            link = proj / ".claude" / "skills" / first
+            self.assertEqual(adapter_sync(proj, check=True), (True, []))
+            link.unlink()
+            link.symlink_to(REPO / "skills" / second, target_is_directory=True)
+            self.assertEqual(adapter_sync(proj, check=True),
+                             (False, [f".claude/skills/{first} (wrong symlink target)"]))
+            link.unlink()
+            link.mkdir()
+            self.assertEqual(adapter_sync(proj, check=True), (False, [f".claude/skills/{first} (not a symlink)"]))
+            self.assertEqual(adapter_sync(plain), (True, [
+                f"no AI-DLC project install manifest at {plain / '.claude' / 'aidlc-managed.json'}; "
+                f"run install.py claude-code --project {plain}"]))
+            self.assertEqual(snapshot(plain), {})
+        self.assertEqual(adapter_sync(REPO), (True, [ADAPTER.SELF_INSTALL_NOTE]))
+
+    def test_uninstall_updates_deny_manifest_and_keeps_hooks(self) -> None:
+        # Security A1 (M19, I3, I10, I12): per-component uninstall of managed deny entries and manifest.
+        user_deny = ["Bash(rm -rf *)"]
+        skill_deny = [f"Skill({p.name})" for p in _install_lib._iter_skills(REPO)
+                      if p.name not in NEEDED_WITHOUT_OPERATOR]
+        self.assertTrue(skill_deny)
+        with temp_work() as work:
+            proj = work / "proj"
+            write_tuning(proj, TUNING)
+            settings, manifest = proj / ".claude" / "settings.json", proj / ".claude" / "aidlc-managed.json"
+            write_json(settings, {"permissions": {"deny": user_deny}})
+            adapter_install(REPO, project=proj, components=WITH_HOOKS)
+            hooks = pinned_hook_entries(pinned_hook_command(REPO, proj, "project"))
+            self.assertEqual(read_json(settings),
+                             {"permissions": {"deny": user_deny + ["Agent(operator)"] + skill_deny}, "hooks": hooks})
+            installed = read_json(manifest)
+            self.assertEqual((installed["components"], installed["deny"]),
+                             (sorted(WITH_HOOKS), sorted(["Agent(operator)"] + skill_deny)))
+
+            before = snapshot(proj)
+            logs = adapter_install(REPO, project=proj, components=frozenset({"skills"}), uninstall=True, dry_run=True)
+            self.assertEqual(snapshot(proj), before)
+            self.assertEqual(logs[-2:], [f"[dry-run] remove managed permissions.deny entries in {settings}",
+                                         f"[dry-run] update {manifest}"])
+
+            logs = adapter_install(REPO, project=proj, components=frozenset({"skills"}), uninstall=True)
+            self.assertEqual(logs[-2:], [f"removed managed permissions.deny entries: {settings}",
+                                         f"updated: {manifest}"])
+            self.assertEqual(read_json(settings),
+                             {"permissions": {"deny": user_deny + ["Agent(operator)"]}, "hooks": hooks})
+            self.assertEqual(read_json(manifest), {**installed, "components": ["agents", "hooks", "rules"],
+                                                   "deny": ["Agent(operator)"]})
+            self.assertEqual(sorted((proj / ".claude" / "skills").iterdir()), [])
+
+            logs = adapter_install(REPO, project=proj, components=ALL_COMPONENTS, uninstall=True)
+            self.assertIn(f"removed: {manifest}", logs)
+            self.assertEqual(read_json(settings), {"permissions": {"deny": user_deny}})
+            self.assertFalse(manifest.exists())
+
+            only = work / "only"
+            write_tuning(only, TUNING)
+            adapter_install(REPO, project=only, components=frozenset({"agents"}))
+            only_settings = only / ".claude" / "settings.json"
+            self.assertEqual(read_json(only_settings), {"permissions": {"deny": ["Agent(operator)"]}})
+            logs = adapter_install(REPO, project=only, components=frozenset({"agents"}), uninstall=True)
+            self.assertEqual(logs[-2:], [f"removed empty: {only_settings}",
+                                         f"removed: {only / '.claude' / 'aidlc-managed.json'}"])
+            self.assertFalse(only_settings.exists())
+
+    def test_symlink_outside_refused_before_any_write(self) -> None:
+        # NFR-2 (I6, M13, M31): every destination is checked before the first write; nothing is half-installed.
+        cases = (("tuned", "agents/developer.md"), ("plain", "agents/developer.md"), ("tuned", "settings.json"))
+        for kind, rel in cases:
+            with self.subTest(kind=kind, rel=rel), temp_work() as work:
+                proj, outside = work / "proj", work / "outside"
+                outside.write_text('{"keep": 1}', encoding="utf-8")
+                if kind == "tuned":
+                    write_tuning(proj, TUNING)
+                link = proj / ".claude" / rel
+                link.parent.mkdir(parents=True)
+                link.symlink_to(outside)
+                before = snapshot(proj)
+                with self.assertRaisesRegex(ValueError, f"refusing to write or remove {link}"):
+                    adapter_install(REPO, project=proj, components=WITH_HOOKS)
+                self.assertEqual(snapshot(proj), before)
+                self.assertEqual(outside.read_text(encoding="utf-8"), '{"keep": 1}')
+
+    def test_settings_and_manifest_shapes_and_disabled_agents(self) -> None:
+        # Verifier F-7 (I1, I4, I7, I8; M27): verbatim-moved checks asserted directly.
+        cmd = pinned_hook_command(REPO, None, "user")
+        user = {"hooks": {"Stop": [{"matcher": "x", "hooks": []}]}}
+        merged = ADAPTER.merge_hooks(user, cmd, OVERLAY)
+        self.assertEqual(merged["hooks"]["Stop"], user["hooks"]["Stop"])
+        self.assertEqual(ADAPTER.merge_hooks(merged, None, OVERLAY), user)
+        cfg = json.loads(json.dumps(CFG))
+        cfg["agents"]["operator"]["enabled"] = False
+        names = list(ADAPTER.render_agents(REPO, cfg, OVERLAY))
+        self.assertEqual(names, sorted(f"{n}.md" for n in CFG["agents"] if n != "operator"))
+        with temp_work() as work:
+            plain, tuned = work / "plain", work / "tuned"
+            write_json(plain / ".claude" / "settings.json", {"hooks": {"PreToolUse": {"matcher": "Bash"}}})
+            before = snapshot(plain)
+            with self.assertRaisesRegex(ValueError, "'hooks.PreToolUse' must be a list"):
+                adapter_install(REPO, project=plain, components=WITH_HOOKS)
+            self.assertEqual(snapshot(plain), before)
+            write_tuning(tuned, TUNING)
+            write_json(tuned / ".claude" / "settings.json", {"permissions": {"deny": "Bash"}})
+            before = snapshot(tuned)
+            with self.assertRaisesRegex(ValueError, "'permissions.deny' must be a list"):
+                adapter_install(REPO, project=tuned)
+            self.assertEqual(snapshot(tuned), before)
+            (tuned / ".claude" / "settings.json").unlink()
+            adapter_install(REPO, project=tuned)
+            manifest = tuned / ".claude" / "aidlc-managed.json"
+            write_json(manifest, {**read_json(manifest), "method": "bogus"})
+            before = snapshot(tuned)
+            for call in (lambda: adapter_install(REPO, project=tuned), lambda: adapter_sync(tuned, check=True)):
+                with self.assertRaisesRegex(ValueError, "'method' must be copy or symlink"):
+                    call()
+            self.assertEqual(snapshot(tuned), before)
+
+
+class TestReferenceLoader(unittest.TestCase):
+    """Verifier F-6, security A2: the PHASE1_BASE loader leaves nothing behind."""
+
+    FAKE_INSTALL = "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+
+    def test_loader_restores_sys_path_with_symlinked_tmpdir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            real, link = Path(tmp) / "real", Path(tmp) / "link"
+            real.mkdir()
+            link.symlink_to(real, target_is_directory=True)
+            scripts = link / "u4-phase1-fake" / "scripts"
+            scripts.mkdir(parents=True)
+            for name in ("_frontmatter", "_tuning", "_volume", "tune"):
+                (scripts / f"{name}.py").write_text("", encoding="utf-8")
+            (scripts / "install.py").write_text(self.FAKE_INSTALL, encoding="utf-8")
+            path_before = sys.path[:]
+            legacy = Legacy(scripts)
+            self.assertEqual(sys.path, path_before)
+            self.assertIs(sys.modules["_frontmatter"], _frontmatter)
+            self.assertNotIn(legacy.install, list(sys.modules.values()))
+            with legacy.active():
+                self.assertIs(sys.modules["install"], legacy.install)
+            self.assertEqual(sys.path, path_before)
+            if LEGACY is None:
+                return  # the git extract itself needs PHASE1_BASE; the loader above is what it uses
+            extracted = _load_legacy(tmp_root=link)
+            assert extracted is not None
+            try:
+                self.assertEqual(extracted.scripts, extracted.scripts.resolve())
+                self.assertEqual(sys.path, path_before)
+            finally:
+                shutil.rmtree(extracted.scripts.parent, ignore_errors=True)
+
+    def test_stale_extracts_are_purged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = 1_000_000.0
+            now = old + STALE_EXTRACT_AGE + 1
+
+            def make(name: str, entries: tuple[str, ...] = ("scripts",), mtime: float = old) -> Path:
+                path = root / name
+                path.mkdir()
+                for entry in entries:
+                    (path / entry).mkdir()
+                os.utime(path, (mtime, mtime))
+                return path
+
+            stale, empty = make("u4-phase1-stale"), make("u4-phase1-empty", ())
+            kept = [make("u4-phase1-fresh", mtime=now - 60), make("u4-phase1-extra", ("scripts", "other")),
+                    make("u4-phase2-stale")]
+            target = make("outside")
+            (root / "u4-phase1-link").symlink_to(target, target_is_directory=True)
+            (root / "u4-phase1-file").write_text("", encoding="utf-8")
+            os.utime(root / "u4-phase1-file", (old, old))
+            if not hasattr(os, "getuid"):  # no owner check possible: never delete
+                self.assertEqual(_purge_stale_extracts(root, now), [])
+                return
+            with mock.patch.object(os, "getuid", return_value=os.getuid() + 1):
+                self.assertEqual(_purge_stale_extracts(root, now), [])  # another user's dirs
+            self.assertEqual(_purge_stale_extracts(root, now), [empty, stale])
+            self.assertEqual(sorted(p.name for p in root.iterdir()),
+                             sorted([p.name for p in kept] + ["outside", "u4-phase1-link", "u4-phase1-file"]))
+            self.assertTrue((target / "scripts").is_dir())
 
 
 class TestOverlayPrecedence(unittest.TestCase):
