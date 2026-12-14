@@ -30,7 +30,7 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import install  # noqa: E402
+import _install_helpers as H  # noqa: E402
 import tune  # noqa: E402
 import validate  # noqa: E402
 from _frontmatter import (  # noqa: E402
@@ -403,7 +403,7 @@ class TestResearcherCrossPlatformInstallAndValidation(unittest.TestCase):
     def test_claude_code_export_translates_researcher_without_bash_write_or_spawner(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp) / "claude"
-            install.install_claude_code(
+            H.install_claude_code(
                 repo_root=REPO_ROOT,
                 scope="user",
                 project=None,
@@ -427,7 +427,7 @@ class TestResearcherCrossPlatformInstallAndValidation(unittest.TestCase):
     def test_antigravity_export_includes_researcher(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ag_dst = Path(tmp) / "ag"
-            install.install_antigravity(
+            H.install_antigravity(
                 repo_root=REPO_ROOT,
                 scope="user",
                 project=None,
@@ -445,7 +445,7 @@ class TestResearcherCrossPlatformInstallAndValidation(unittest.TestCase):
             p_dis = run_script("scripts/tune.py", "tune-agent", AGENT_NAME, "--disable", cwd=repo)
             self.assertEqual(p_dis.returncode, 0, p_dis.stderr)
             dst = Path(tmp) / "claude-disabled"
-            install.install_claude_code(
+            H.install_claude_code(
                 repo_root=repo,
                 scope="user",
                 project=None,

@@ -26,7 +26,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import _install_lib as lib  # noqa: E402
-import install  # noqa: E402
+import _install_helpers as H  # noqa: E402
 
 HAS_GIT = shutil.which("git") is not None
 GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
@@ -119,26 +119,44 @@ def write_plugin_json(directory: Path) -> None:
 
 
 class VerbatimGuardTests(unittest.TestCase):
-    """L3: existing guards are copied verbatim and behave exactly like the install.py originals."""
+    """L3: existing guards are copied verbatim and behave exactly like the install.py originals.
 
-    VERBATIM = (
-        "is_self_install", "render_home_note", "_copy_filtered_tree", "_install_dir_entry",
-        "_remove_path", "_iter_skills", "_within", "_present", "_guard", "_check_project_base",
-        "_check_component_dirs", "_trusted_deny", "_check_plain_destinations",
-    )
+    U6 cutover: `scripts/install.py` no longer carries these guards, so the originals are pinned
+    as literals taken from `scripts/install.py` at PHASE1_BASE (5e3f338): the sha256 of each
+    function's source, the constants, and the observed outcomes (`{root}` = the temp dir).
+    """
+
+    PHASE1_BASE = "5e3f3386675c5f232d5f78b95ddbf91105f893f1"
+    VERBATIM = {
+        "is_self_install": "a794d49bcf5189dd4bd046f7a0b86672a1b7cd84684ccb9ee832a17f7444a8dd",
+        "render_home_note": "5b2f1f2183d9b735e51508f79fc44e5588c425d4e19f7c6c5191b24f12773d62",
+        "_copy_filtered_tree": "a693e0857cabf438ab92771b1b304f1cea1d1528405372d524b0f4eac2663f6b",
+        "_install_dir_entry": "d91c871e5ddeca6837db70c8c5eae386a5dc0c81f590dd26032c962b102fe711",
+        "_remove_path": "0476f401040d72b871c95f6c89c1456318b109042970a32544aa8fb30e71184b",
+        "_iter_skills": "8231d8bc70537604f882fdf640b5e1525a6b0d8ca2187b85c400471b7631f9e2",
+        "_within": "933617edc99eee6edb83dd8d29af8b278e31d2de2d43574bd49f95be3e7248ef",
+        "_present": "f24a61be88f7e5c6bb6c37eba9390f274f0d21b984da4b2399360c7676ca2b70",
+        "_guard": "d06db356016b16814b5258d47077ece651ecb9e65e13bf2ba81a52d67a85a453",
+        "_check_project_base": "956a7a44cf1dc4ab34b22078fb582bd3f34ded6f54651339bd74a5361db66dbf",
+        "_check_component_dirs": "4095553c6adf190e9754f2d3bfd5a6eed018c06916066ee26ff830b3d2b532c1",
+        "_trusted_deny": "9c55b278f3252bce7820a34d553cca1bdefc7565220b8de63ca155f47cf55a6b",
+        "_check_plain_destinations": "97c78421dcd537c015e10bb53b9c18e2b532b79c096b2cb655fdc352886aa1d3",
+    }
 
     def test_br_12_guard_sources_are_verbatim(self) -> None:
-        for name in self.VERBATIM:
+        for name, digest in self.VERBATIM.items():
             with self.subTest(function=name):
-                self.assertEqual(
-                    inspect.getsource(getattr(lib, name)), inspect.getsource(getattr(install, name))
-                )
+                source = inspect.getsource(getattr(lib, name))
+                self.assertEqual(hashlib.sha256(source.encode("utf-8")).hexdigest(), digest)
 
     def test_br_5_constants_equal_install(self) -> None:
-        self.assertEqual(lib.PLUGIN_NAME, install.PLUGIN_NAME)
-        self.assertEqual(lib.PLUGIN_IGNORED_ENTRIES, install.PLUGIN_IGNORED_ENTRIES)
-        self.assertEqual(lib.COMPONENT_DIRS, install.COMPONENT_DIRS)
-        self.assertEqual(lib.GATE_GUARD_MARKER, install.CLAUDE_HOOK_MARKER)
+        self.assertEqual(lib.PLUGIN_NAME, "agent-skills")
+        self.assertEqual(
+            lib.PLUGIN_IGNORED_ENTRIES,
+            {".git", "__pycache__", ".aidlc", "tests", ".pytest_cache", ".claude", "CLAUDE.md"},
+        )
+        self.assertEqual(lib.COMPONENT_DIRS, ("skills", "agents", "rules"))
+        self.assertEqual(lib.GATE_GUARD_MARKER, "scripts/hooks/gate_guard.py")
 
     def outcome_of(self, fn, *args):
         try:
@@ -154,35 +172,44 @@ class VerbatimGuardTests(unittest.TestCase):
             outside.mkdir()
             (base / "agents").symlink_to(outside, target_is_directory=True)
             (base / "file.md").symlink_to(outside / "x.md")
+
+            def refused(path: str, culprit: str) -> tuple[str, str]:
+                return ("error", f"refusing to write or remove {path}: {culprit} is a symlink (or path) "
+                                 f"outside {root}/base.")
+
             cases = [
-                (base / "skills" / "s", base, False), (base / "skills" / "s", base, True),
-                (base / "agents" / "a.md", base, True), (base / "agents" / "a.md", base, False),
-                (base / "file.md", base, True), (base / "file.md", base, False),
-                (root / "elsewhere", base, False),
+                (base / "skills" / "s", base, False, ("ok", None)),
+                (base / "skills" / "s", base, True, ("ok", None)),
+                (base / "agents" / "a.md", base, True, refused(f"{root}/base/agents/a.md", f"{root}/base/agents/a.md")),
+                (base / "agents" / "a.md", base, False, refused(f"{root}/base/agents/a.md", f"{root}/base/agents")),
+                (base / "file.md", base, True, refused(f"{root}/base/file.md", f"{root}/base/file.md")),
+                (base / "file.md", base, False, ("ok", None)),
+                (root / "elsewhere", base, False, refused(f"{root}/elsewhere", f"{root}")),
             ]
-            for path, b, follow in cases:
+            for path, b, follow, expected in cases:
                 with self.subTest(path=str(path), follow=follow):
-                    self.assertEqual(
-                        self.outcome_of(lib._guard, path, b, follow),
-                        self.outcome_of(install._guard, path, b, follow),
-                    )
-            for fn in ("_check_component_dirs",):
-                self.assertEqual(
-                    self.outcome_of(getattr(lib, fn), base), self.outcome_of(getattr(install, fn), base)
-                )
+                    self.assertEqual(self.outcome_of(lib._guard, path, b, follow), expected)
+            self.assertEqual(
+                self.outcome_of(lib._check_component_dirs, base),
+                ("error", f"refusing to install: {root}/base/agents is a symlink outside {root}/base."),
+            )
             project = root / "proj"
             project.mkdir()
             (project / ".claude").symlink_to(outside, target_is_directory=True)
             self.assertEqual(
                 self.outcome_of(lib._check_project_base, project, project / ".claude"),
-                self.outcome_of(install._check_project_base, project, project / ".claude"),
+                ("error", f"refusing to install into {root}/proj/.claude: it is a symlink or resolves "
+                          f"outside {root}/proj. Use a real .claude directory (or an explicit --target-dir)."),
             )
-            self.assertEqual(lib._trusted_deny(REPO_ROOT), install._trusted_deny(REPO_ROOT))
+            expected_deny = {f"Agent({p.stem})" for p in (REPO_ROOT / "agents").glob("*.md")} | {
+                f"Skill({p.parent.name})" for p in (REPO_ROOT / "skills").glob("*/SKILL.md")
+            }
+            self.assertEqual(lib._trusted_deny(REPO_ROOT), expected_deny)
 
     def test_br_12_remove_path_equals_install(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for mod in (lib, install):
+            for mod in (lib,):  # the install.py original is pinned verbatim (VERBATIM digest)
                 target = root / mod.__name__
                 (target / "d").mkdir(parents=True)
                 self.assertEqual(mod._remove_path(root / "none", False), None)
@@ -207,11 +234,11 @@ class GateGuardCommandTests(unittest.TestCase):
             ]
             for args in cases:
                 with self.subTest(args=args):
-                    self.assertEqual(lib.gate_guard_command(*args), install.claude_hook_command(*args))
+                    self.assertEqual(lib.gate_guard_command(*args), H.claude_hook_command(*args))
 
     def test_br_9_antigravity_command_matches_hooks_json(self) -> None:
         self.assertEqual(lib.ANTIGRAVITY_GATE_GUARD_COMMAND, "python3 ./scripts/hooks/gate_guard.py")
-        hooks_file = REPO_ROOT / "hooks.json"
+        hooks_file = REPO_ROOT / "harnesses" / "antigravity" / "hooks.json"
         if not hooks_file.is_file():
             hooks_file = REPO_ROOT / "harnesses" / "antigravity" / "hooks.json"
         commands = {

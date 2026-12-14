@@ -747,7 +747,12 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
                 "symlink",
             )
             self.assertEqual(p_agy_p.returncode, 0, msg=p_agy_p.stderr)
-            self.assertTrue((agy_proj / ".agents" / "plugins" / "agent-skills").is_symlink())
+            # U5/U6: the symlink method composes a real plugin dir (top-level plugin.json from
+            # harnesses/antigravity/) whose shipped entries are live symlinks into the repo.
+            agy_plugin = agy_proj / ".agents" / "plugins" / "agent-skills"
+            self.assertTrue(agy_plugin.is_dir() and not agy_plugin.is_symlink())
+            self.assertTrue((agy_plugin / "skills").is_symlink())
+            self.assertEqual((agy_plugin / "skills").resolve(), (REPO_ROOT / "skills").resolve())
             run_script(
                 "scripts/install.py",
                 "antigravity",

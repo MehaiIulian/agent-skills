@@ -25,7 +25,7 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import install  # noqa: E402
+import _install_helpers as H  # noqa: E402
 from _frontmatter import parse_frontmatter  # noqa: E402
 
 CFG = json.loads((REPO_ROOT / "config" / "config.json").read_text(encoding="utf-8"))
@@ -40,7 +40,7 @@ DEV = CFG["agents"]["developer"]
 UNBOUND_DEV_SKILL = next(s for s in REPO_SKILLS if s not in DEV["skills"])
 OTHER_MODEL = "pro" if DEV["model"] != "pro" else "flash"
 OTHER_PARALLEL = 2 if ORCH["max_parallel_subagents"] != 2 else 3
-SELF_NOTE = install.SELF_INSTALL_NOTE
+SELF_NOTE = H.CC.SELF_INSTALL_NOTE
 
 
 # Pre-feature commit (on main, last before per-project tuning): the golden "old" baseline.
@@ -131,13 +131,13 @@ class _CliCase(unittest.TestCase):
 
     def install_project(self) -> Path:
         """Project-aware install that records a manifest (needs a tuning or --skills)."""
-        install.install_claude_code(
+        H.install_claude_code(
             repo_root=REPO_ROOT, scope="project", project=self.proj, target_dir=None,
             method="copy", dry_run=False, uninstall=False, force=True, components=None,
             skills=list(REPO_SKILLS),
         )
         base = self.proj / ".claude"
-        self.assertTrue((base / install.MANIFEST_FILE).is_file())
+        self.assertTrue((base / H.CC.MANIFEST_FILE).is_file())
         return base
 
 
@@ -527,13 +527,13 @@ class TestHardening(_CliCase):
 
     def plain_install(self) -> Path:
         """Untuned project install: BR-1 records no manifest."""
-        install.install_claude_code(
+        H.install_claude_code(
             repo_root=REPO_ROOT, scope="project", project=self.proj, target_dir=None,
             method="copy", dry_run=False, uninstall=False, force=True, components=None,
         )
         base = self.proj / ".claude"
         self.assertTrue((base / "agents" / "developer.md").is_file())
-        self.assertFalse((base / install.MANIFEST_FILE).exists())
+        self.assertFalse((base / H.CC.MANIFEST_FILE).exists())
         return base
 
     def untracked_message(self) -> str:
@@ -622,7 +622,7 @@ class TestHardening(_CliCase):
 
     def break_manifest(self) -> None:
         base = self.install_project()
-        (base / install.MANIFEST_FILE).write_text("{not json", encoding="utf-8")
+        (base / H.CC.MANIFEST_FILE).write_text("{not json", encoding="utf-8")
 
     def test_fr_8_sync_failure_after_write_keeps_tuning_and_exits_1(self) -> None:
         # Covers: FR-8, FR-5 (M3)
@@ -654,7 +654,7 @@ class TestHardening(_CliCase):
 
         self.install_project()
         err = io.StringIO()
-        with mock.patch.object(install, "sync_project_install", side_effect=PermissionError("denied")), \
+        with mock.patch.object(H.adapter(), "sync_project", side_effect=PermissionError("denied")), \
                 contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             code = tune._sync_after_write(REPO_ROOT, self.proj)
         self.assertEqual(code, 1)

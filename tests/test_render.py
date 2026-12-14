@@ -11,6 +11,7 @@ import copy
 import json
 import sys
 import unittest
+import hashlib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -19,7 +20,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import _render  # noqa: E402
-import install  # noqa: E402
+import _install_helpers as H  # noqa: E402
 import tune  # noqa: E402
 from _frontmatter import TUNING_END_MARKER, TUNING_START_MARKER, parse_frontmatter  # noqa: E402
 
@@ -36,7 +37,8 @@ def claude_overlay_map() -> dict:
     """Today's Claude tool map in the overlay shape (`{tool: {native, note}}`)."""
     return {
         tool: {"native": list(names), "note": note}
-        for tool, (names, note) in install.HARNESS_TOOL_MAPS["claude-code"].items()
+        for tool, entry in H.overlay("claude-code")["tools"]["map"].items()
+        for names, note in [(entry["native"], entry["note"])]
     }
 
 
@@ -94,14 +96,21 @@ class RenderByteEqualityTests(unittest.TestCase):
         tool_map = claude_overlay_map()
         for name, spec in self.cfg["agents"].items():
             with self.subTest(agent=name):
+                # U6: the install.py renderer is gone; its output is the committed (golden-checked)
+                # `.claude/agents/<name>.md` tail, which the legacy install wrote.
+                committed = (REPO_ROOT / ".claude" / "agents" / f"{name}.md").read_text(encoding="utf-8")
+                header = "## Harness Tool Mapping (Claude Code)"
                 self.assertEqual(
-                    _render.render_harness_tool_notes("Claude Code", tool_map, spec["tools"]),
-                    install.render_harness_tool_notes("claude-code", spec["tools"]),
+                    _render.render_harness_tool_notes("Claude Code", tool_map, spec["tools"]).rstrip("\n"),
+                    committed[committed.index(header):].rstrip("\n"),
                 )
         every = list(tool_map) + ["not_a_tool"]
+        # sha256 of legacy `install.render_harness_tool_notes("claude-code", every)` at PHASE1_BASE (5e3f338).
         self.assertEqual(
-            _render.render_harness_tool_notes("Claude Code", tool_map, every),
-            install.render_harness_tool_notes("claude-code", every),
+            hashlib.sha256(
+                _render.render_harness_tool_notes("Claude Code", tool_map, every).encode("utf-8")
+            ).hexdigest(),
+            "cb4a147e4331b6f6e14b172fb8e7b7a4a3751f0280e283862693ee44c3418ddd",
         )
 
     def test_nfr_4_rendering_is_deterministic(self) -> None:

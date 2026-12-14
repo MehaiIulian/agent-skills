@@ -32,25 +32,8 @@ from evals import validate_all_evals
 from tune import apply_config
 from _volume import validate_levels as validate_volume_levels
 import _tuning
+import _harness
 
-PLUGIN_ALLOWED_FIELDS = {
-    "$schema",
-    "name",
-    "displayName",
-    "description",
-    "version",
-    "disabled",
-    "logo",
-    "suggestedPrompts",
-    "skills",
-    "author",
-    "homepage",
-    "repository",
-    "license",
-    "keywords",
-    "extensions",
-}
-FORBIDDEN_BRAND_PREFIXES = ("antigravity", "gemini", "claude", "cursor")
 MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 RULE_MAX_BYTES = 24000
 
@@ -74,51 +57,43 @@ class Report:
         return sum(1 for f in self.findings if f["severity"] == "warning")
 
 
-def validate_plugin(repo_root: Path, report: Report) -> None:
-    p = repo_root / "plugin.json"
+AG_PLUGIN_REL = "harnesses/antigravity/plugin.json"
+AG_HOOKS_REL = "harnesses/antigravity/hooks.json"
+# FR-17: none of these may exist at the repo root (a legacy whole-repo symlink install must never be
+# recognised as an Antigravity plugin; the last two would ship as pass-through entries).
+ROOT_FORBIDDEN_MANIFESTS = ("plugin.json", "hooks.json", ".antigravity-plugin", "mcp_config.json", "mcp.json")
+
+
+def _load_json_file(repo_root: Path, rel: str, report: Report, label: str) -> Any:
+    p = repo_root / rel
     if not p.is_file():
-        report.error("plugin.json", "Missing required plugin.json manifest.")
-        return
+        report.error(rel, f"Missing required {label}.")
+        return None
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        report.error("plugin.json", f"Invalid JSON: {exc}")
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        report.error(rel, f"Invalid JSON: {exc}")
+        return None
+
+
+def validate_root_manifest_guard(repo_root: Path, report: Report) -> None:
+    for name in ROOT_FORBIDDEN_MANIFESTS:
+        if os.path.lexists(repo_root / name):
+            report.error(
+                name,
+                f"{name} must not exist at the repository root (FR-17): the Antigravity manifests live in "
+                "harnesses/antigravity/, and a root manifest would let a legacy whole-repo symlink install "
+                "load as a plugin without the harness agents and execution policy.",
+            )
+
+
+def validate_plugin(repo_root: Path, report: Report) -> None:
+    """Core `plugin.json` allow-list (BR-14); the adapter checks logo, prompts and brand names."""
+    data = _load_json_file(repo_root, AG_PLUGIN_REL, report, "plugin.json manifest")
+    if data is None:
         return
-    if not isinstance(data, dict):
-        report.error("plugin.json", "plugin.json root must be a JSON object.")
-        return
-
-    unknown = sorted(set(data.keys()) - PLUGIN_ALLOWED_FIELDS)
-    if unknown:
-        report.error("plugin.json", f"Disallowed top-level fields: {', '.join(unknown)}")
-
-    name = data.get("name")
-    if not isinstance(name, str) or not KEBAB_CASE_RE.match(name):
-        report.error("plugin.json", "Field 'name' must be a non-empty lowercase kebab-case string.")
-    elif name.lower().startswith(FORBIDDEN_BRAND_PREFIXES):
-        report.warning("plugin.json", f"Plugin 'name' ({name}) should not start with a platform brand prefix.")
-
-    display = data.get("displayName", "")
-    if isinstance(display, str) and display.lower().startswith(FORBIDDEN_BRAND_PREFIXES):
-        report.warning("plugin.json", f"Plugin 'displayName' ({display}) should not start with a platform brand prefix.")
-
-    prompts = data.get("suggestedPrompts")
-    if prompts is not None:
-        if not isinstance(prompts, list) or len(prompts) > 3:
-            report.error("plugin.json", "'suggestedPrompts' must be a list of at most 3 strings.")
-        elif any(not isinstance(item, str) or not item.strip() for item in prompts):
-            report.error("plugin.json", "Every entry in 'suggestedPrompts' must be a non-empty string.")
-
-    logo = data.get("logo")
-    if logo is not None:
-        if not isinstance(logo, str) or logo.startswith("/") or "://" in logo:
-            report.error("plugin.json", "'logo' must be a relative file path inside the plugin.")
-        elif not (repo_root / logo).is_file():
-            report.error("plugin.json", f"Logo file does not exist: {logo}")
-
-    repo = data.get("repository")
-    if repo is not None and not isinstance(repo, str):
-        report.error("plugin.json", "'repository' must be a URL string in Antigravity plugin.json schema.")
+    for field, message in _harness.check_plugin_manifest(data, AG_PLUGIN_REL):
+        report.error(AG_PLUGIN_REL, f"{field}: {message}")
 
 
 def validate_skills(repo_root: Path, report: Report) -> set[str]:
@@ -293,7 +268,11 @@ def validate_agents_and_config(
         if TUNING_START_MARKER not in raw or TUNING_END_MARKER not in raw:
             report.error(rel, "Missing managed tuning markers (<!-- AIDLC:TUNING:START/END -->).")
 
-    in_sync, changed = apply_config(repo_root, check=True)
+    try:
+        in_sync, changed = apply_config(repo_root, check=True)
+    except ValueError as exc:  # OverlayError / invalid generated artifact: report, never a traceback
+        report.error("config/config.json", f"Cannot check generated files: {exc}")
+        return
     if not in_sync:
         report.error(
             "config/config.json",
@@ -337,17 +316,13 @@ def validate_rules(repo_root: Path, report: Report) -> None:
 
 
 def validate_hooks(repo_root: Path, report: Report) -> None:
-    hooks_file = repo_root / "hooks.json"
-    if not hooks_file.is_file():
-        report.error("hooks.json", "Missing hooks.json.")
+    data = _load_json_file(repo_root, AG_HOOKS_REL, report, "hooks.json")
+    if data is None:
         return
-    try:
-        data = json.loads(hooks_file.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        report.error("hooks.json", f"Invalid JSON: {exc}")
-        return
+    for field, message in _harness.validate_hook_wiring("antigravity", data, AG_HOOKS_REL, None):
+        report.error(AG_HOOKS_REL, f"{field}: {message}")
     if not isinstance(data, dict) or not data:
-        report.error("hooks.json", "hooks.json must be a non-empty object keyed by hook name.")
+        report.error(AG_HOOKS_REL, "hooks.json must be a non-empty object keyed by hook name.")
         return
 
     flat_events = {"SessionStart", "PreInvocation", "PostInvocation", "Stop"}
@@ -355,35 +330,35 @@ def validate_hooks(repo_root: Path, report: Report) -> None:
 
     def _check_handler(hook_name: str, h: Any) -> None:
         if not isinstance(h, dict) or not isinstance(h.get("command"), str):
-            report.error("hooks.json", f"Hook '{hook_name}' has invalid handler entry.")
+            report.error(AG_HOOKS_REL, f"Hook '{hook_name}' has invalid handler entry.")
             return
         for token in h["command"].split():
             if token.startswith("./"):
                 target = (repo_root / token[2:]).resolve()
                 if not target.is_file():
-                    report.error("hooks.json", f"Hook script not found: {token}")
+                    report.error(AG_HOOKS_REL, f"Hook script not found: {token}")
                 elif not os.access(target, os.X_OK):
-                    report.error("hooks.json", f"Hook script is not executable (0755): {token}")
+                    report.error(AG_HOOKS_REL, f"Hook script is not executable (0755): {token}")
 
     for hook_name, spec in data.items():
         if not isinstance(spec, dict):
-            report.error("hooks.json", f"Hook '{hook_name}' must map to an object.")
+            report.error(AG_HOOKS_REL, f"Hook '{hook_name}' must map to an object.")
             continue
         for ev in flat_events:
             if ev in spec:
                 if not isinstance(spec[ev], list):
-                    report.error("hooks.json", f"{hook_name}.{ev} must be a flat handler list.")
+                    report.error(AG_HOOKS_REL, f"{hook_name}.{ev} must be a flat handler list.")
                 else:
                     for h in spec[ev]:
                         _check_handler(hook_name, h)
         for ev in grouped_events:
             if ev in spec:
                 if not isinstance(spec[ev], list):
-                    report.error("hooks.json", f"{hook_name}.{ev} must be a grouped matcher list.")
+                    report.error(AG_HOOKS_REL, f"{hook_name}.{ev} must be a grouped matcher list.")
                 else:
                     for grp in spec[ev]:
                         if not isinstance(grp, dict) or "matcher" not in grp or not isinstance(grp.get("hooks"), list):
-                            report.error("hooks.json", f"{hook_name}.{ev} items require 'matcher' and 'hooks' list.")
+                            report.error(AG_HOOKS_REL, f"{hook_name}.{ev} items require 'matcher' and 'hooks' list.")
                         else:
                             for h in grp["hooks"]:
                                 _check_handler(hook_name, h)
@@ -401,6 +376,15 @@ def validate_python_files(repo_root: Path, report: Report) -> None:
                 report.error(rel, f"Python syntax error: {exc}")
             if not py.name.startswith("_") and not os.access(py, os.X_OK):
                 report.error(rel, f"CLI/hook script missing executable permission (+x): {rel}")
+
+    harnesses_dir = repo_root / "harnesses"
+    if harnesses_dir.is_dir():
+        for py in sorted(harnesses_dir.rglob("*.py")):
+            rel = str(py.relative_to(repo_root))
+            try:
+                ast.parse(py.read_text(encoding="utf-8"), filename=rel)
+            except (SyntaxError, UnicodeDecodeError) as exc:
+                report.error(rel, f"Python syntax error: {exc}")
 
     workflows_dir = repo_root / "workflows"
     if workflows_dir.is_dir():
@@ -420,15 +404,68 @@ def validate_skill_evals(repo_root: Path, report: Report) -> None:
         report.error(file_part or "skills", msg or err)
 
 
+def validate_overlays(repo_root: Path, report: Report) -> None:
+    """FR-6 / FR-19: every harness `overlay.json` and `overlay.defaults.json`, core only.
+
+    `overlay.json` is checked against `config/config.json`; `overlay.defaults.json` against
+    `config/defaults.json`, the pair `tune.py reset` restores together (N-BR7: a custom agent
+    created by `create-agent` lives in config.json + overlay.json only).
+    """
+    try:
+        cfg = json.loads((repo_root / "config" / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return  # reported by validate_agents_and_config
+    try:
+        defaults_cfg = json.loads((repo_root / "config" / "defaults.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        defaults_cfg = cfg  # the unreadable defaults.json is reported by validate_agents_and_config
+    for name in _harness.HARNESSES:
+        for filename, against in (("overlay.json", cfg), ("overlay.defaults.json", defaults_cfg)):
+            rel = f"harnesses/{name}/{filename}"
+            data = _load_json_file(repo_root, rel, report, "overlay file")
+            if data is None:
+                continue
+            result = _harness.validate_overlay(rel, data, name, against)
+            for field, message in result.errors:
+                report.error(rel, f"{field}: {message}")
+            for field, message in result.warnings:
+                report.warning(rel, f"{field}: {message}")
+
+
+def validate_adapters(repo_root: Path, report: Report) -> None:
+    """After every core check: per adapter `load_adapter` -> `validate` -> `verify_core_integrity`."""
+    try:
+        cfg = json.loads((repo_root / "config" / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    for name in _harness.HARNESSES:
+        who = f"harnesses/{name}/adapter.py"
+        try:
+            overlay = _harness.load_overlay(repo_root, name, cfg=cfg)
+        except ValueError:
+            continue  # reported by validate_overlays
+        snap = _harness.core_integrity_snapshot()
+        try:
+            module = _harness.load_adapter(repo_root, name)
+            _harness.call_adapter(module, "validate", repo_root, cfg, overlay, report)
+            _harness.verify_core_integrity(snap, who)
+        except Exception as exc:  # noqa: BLE001 - any adapter failure is a validation error
+            report.error(who, f"adapter failed: {type(exc).__name__}: {exc}")
+
+
 def run_validation(repo_root: Path) -> Report:
     report = Report()
+    # Core checks first (BR-13): nothing below imports adapter code.
+    validate_root_manifest_guard(repo_root, report)
     validate_plugin(repo_root, report)
+    validate_hooks(repo_root, report)
+    validate_overlays(repo_root, report)
     known_skills = validate_skills(repo_root, report)
     validate_skill_evals(repo_root, report)
     validate_agents_and_config(repo_root, known_skills, report)
     validate_rules(repo_root, report)
-    validate_hooks(repo_root, report)
     validate_python_files(repo_root, report)
+    validate_adapters(repo_root, report)
     return report
 
 
@@ -466,7 +503,8 @@ def main(argv: list[str] | None = None) -> int:
             f"{report.error_count} error(s), {report.warning_count} warning(s)"
         )
         for f in report.findings:
-            print(f"  [{f['severity'].upper()}] {f['file']}: {f['message']}")
+            tag = "WARN" if f["severity"] == "warning" else f["severity"].upper()
+            print(f"  [{tag}] {f['file']}: {f['message']}")
 
     return 1 if report.error_count > 0 else 0
 

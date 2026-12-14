@@ -30,6 +30,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import install  # noqa: E402
+import _install_helpers as H  # noqa: E402
 
 # Last commit before this guard (fix/plain-install-symlink-guard): the golden "old" installer.
 PRE_GUARD_BASELINE = "d1bfb52"
@@ -154,7 +155,7 @@ class TestSymlinkedProjectBase(_Case):
     def test_br_1_manifest_in_symlinked_dot_claude_still_refused_on_uninstall(self) -> None:
         # Covers: BR-1 — uninstall validates before any removal, manifest or not.
         project, outside = self.fresh("manifest")
-        (outside / install.MANIFEST_FILE).write_text('{"version": 1}\n', encoding="utf-8")
+        (outside / H.CC.MANIFEST_FILE).write_text('{"version": 1}\n', encoding="utf-8")
         (project / ".claude").symlink_to(outside, target_is_directory=True)
         self.assert_refused(cli_args(project, True, True, False), project, outside)
 
@@ -162,7 +163,7 @@ class TestSymlinkedProjectBase(_Case):
 class TestSymlinkedComponentDirs(_Case):
     def test_fr_1_symlinked_component_dir_refused(self) -> None:
         # Covers: FR-1 — skills/agents/rules symlinked outside the base: install and uninstall refused.
-        for comp in install.COMPONENT_DIRS:
+        for comp in H._install_lib.COMPONENT_DIRS:
             for uninstall in (False, True):
                 for hooks in (False, True):
                     with self.subTest(component=comp, uninstall=uninstall, hooks=hooks):
@@ -299,7 +300,7 @@ class TestMidRunEscape(_Case):
         (base / "settings.json").symlink_to(f"{hop}/settings.json")
         # Precondition: up front everything resolves inside the base (the static check passes).
         for rel in ("agents/orchestrator.md", "rules/aidlc.md", "settings.json"):
-            self.assertTrue(install._within(base / rel, base.resolve()), msg=rel)
+            self.assertTrue(H._install_lib._within(base / rel, base.resolve()), msg=rel)
         return root, project, outside, repo
 
     def _assert_mid_run_refusal(self, method: str) -> None:

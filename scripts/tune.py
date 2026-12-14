@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import json
 import os
 import shlex
 import stat
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,14 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from _volume import effective_settings, volume_levels
 import _tuning
+import _harness
+import _install_lib
+
+# Core guards are bound here, before any adapter can be loaded (BR-13a, N12).
+_check_artifact_path = _harness.check_artifact_path
+_check_claude_settings = _harness.check_claude_settings
+_gate_guard_command = _install_lib.gate_guard_command
+_is_self_install = _install_lib.is_self_install
 from _frontmatter import (
     KEBAB_CASE_RE,
     RESERVED_AGENT_NAMES,
@@ -322,43 +332,54 @@ def apply_config(
             gates_file.parent.mkdir(parents=True, exist_ok=True)
             gates_file.write_text(gates_rendered, encoding="utf-8")
 
-    changed.extend(
-        _sync_claude_agents(repo_root, cfg, rendered_agents, write=not (dry_run or check))
-    )
+    changed.extend(_sync_adapter_artifacts(repo_root, cfg, write=not (dry_run or check)))
 
     return len(changed) == 0, changed
 
 
-def _sync_claude_agents(
-    repo_root: Path, cfg: dict[str, Any], rendered_agents: dict[str, str], write: bool
-) -> list[str]:
-    """Keep a repo-local `.claude/agents/` (Claude Code role install) in sync, if present.
+def _write_artifact(repo_root: Path, harness: str, full: Path, wanted: str | None) -> None:
+    if wanted is None:
+        full.unlink()
+        return
+    if full.relative_to(repo_root.resolve()).as_posix() == ".claude/settings.json":
+        command = _gate_guard_command(repo_root, repo_root, "project", None)
+        problems = _check_claude_settings(json.loads(wanted), ".claude/settings.json", command, (), tracked=True)
+        if problems:
+            raise ValueError("; ".join(f"{f}: {m}" for f, m in problems))
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_text(wanted, encoding="utf-8")
 
-    Only files named after agents in `config/config.json` are managed; any other Claude
-    agent files in that directory are left untouched. Other harnesses are unaffected.
+
+def _sync_adapter_artifacts(repo_root: Path, cfg: dict[str, Any], write: bool) -> list[str]:
+    """Keep every adapter's committed `generated_artifacts` in sync (FR-14, N12).
+
+    Each path is checked by core (kind `generated`, configured agent names, no symlinks, inside the
+    repo; `.claude/settings.json` must be a `str`) before it is compared, written or deleted.
     """
-    claude_dir = repo_root / ".claude" / "agents"
-    if not claude_dir.is_dir():
-        return []
-    from install import render_claude_agent  # local import: install imports _frontmatter only
-
     changed: list[str] = []
-    for name in cfg["agents"]:
-        dst = claude_dir / f"{name}.md"
-        existing = dst.read_text(encoding="utf-8") if dst.is_file() else None
-        fm, body = parse_frontmatter(rendered_agents[name])
-        enabled = not (fm.get("mainAgent") is False and fm.get("subagent") is False)
-        agent_file = repo_root / "agents" / f"{name}.md"
-        wanted = render_claude_agent(agent_file, fm, body) if enabled else None
-        if existing == wanted:
-            continue
-        changed.append(str(dst.relative_to(repo_root)))
-        if write:
-            if wanted is None:
-                dst.unlink()
-            else:
-                dst.write_text(wanted, encoding="utf-8")
+    names = list(cfg["agents"])
+    for harness in _harness.HARNESSES:
+        overlay = _harness.load_overlay(repo_root, harness, cfg=cfg)
+        module = _harness.load_adapter(repo_root, harness)
+        artifacts = _harness.call_adapter(module, "generated_artifacts", repo_root, cfg, overlay)
+        for rel, wanted in sorted(artifacts.items(), key=lambda item: str(item[0])):
+            full = _check_artifact_path(repo_root, harness, Path(rel), names, kind="generated", value=wanted)
+            existing = full.read_text(encoding="utf-8") if full.is_file() else None
+            if existing == wanted:
+                continue
+            if existing is None and not full.parent.is_dir():
+                continue  # a harness directory the repo does not carry (e.g. no .claude/) is never created
+            changed.append(full.relative_to(repo_root.resolve()).as_posix())
+            if write:
+                _write_artifact(repo_root, harness, full, wanted)
     return changed
+
+
+def _claude_adapter(repo_root: Path) -> tuple[Any, Any, dict[str, Any]]:
+    """The Claude Code adapter (project install sync is Claude-specific) and its validated overlay."""
+    cfg = load_json(repo_root / "config" / "config.json")
+    overlay = _harness.load_overlay(repo_root, "claude-code", cfg=cfg)
+    return _harness.load_adapter(repo_root, "claude-code"), overlay, cfg
 
 
 def _show_lines(
@@ -676,10 +697,88 @@ def cmd_create_agent(repo_root: Path, args: argparse.Namespace) -> int:
         "max_subagents": args.max_subagents,
         "custom_instructions": [],
     }
+    entry = _runtime_entry(args.exec_policy)
+    try:
+        overlay_path, overlay_text = _prepare_ag_runtime(repo_root, cfg, lambda cur: {**cur, name: entry})
+    except (_harness.OverlayError, ValueError) as exc:
+        return _err(f"Error: agent '{name}' not created: {exc}")
     save_json(cfg_path, cfg)
+    _atomic_write(overlay_path, overlay_text)
     _, changed = apply_config(repo_root)
     print(f"Created agent '{name}' and synced {len(changed)} file(s).")
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Antigravity runtime overlay (N-BR7): every configured agent has an
+# `agent_runtime.agents.<name>` entry in harnesses/antigravity/overlay.json.
+# ---------------------------------------------------------------------------
+_RUNTIME_HARNESS = "antigravity"
+
+
+def _runtime_entry(exec_policy: str) -> dict[str, Any]:
+    """The runtime entry a new agent gets (today's values; D4 later moves them out of config.json)."""
+    return {"commandExecutionPolicy": exec_policy, "inheritMcp": True, "inheritCustomizations": True}
+
+
+def _read_overlay_json(path: Path, rel: str) -> dict[str, Any]:
+    """Raw overlay JSON from a regular, non-symlink file; OverlayError otherwise."""
+    if path.is_symlink() or not path.is_file():
+        raise _harness.OverlayError(f"{rel}: must be a regular file (not a symlink)")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise _harness.OverlayError(f"{rel}: unreadable: {exc}") from None
+    if not isinstance(data, dict):
+        raise _harness.OverlayError(f"{rel}: overlay must be a JSON object")
+    return data
+
+
+def _runtime_agents(data: dict[str, Any]) -> dict[str, Any]:
+    runtime = data.get("agent_runtime")
+    agents = runtime.get("agents") if isinstance(runtime, dict) else None
+    return dict(agents) if isinstance(agents, dict) else {}
+
+
+def _prepare_ag_runtime(
+    repo_root: Path, cfg: dict[str, Any], build: Any
+) -> tuple[Path, str]:
+    """Return (path, text) of overlay.json with `agent_runtime.agents = build(current)`.
+
+    The result is re-validated with `_harness.validate_overlay` against `cfg` (the config about
+    to be saved); any error raises OverlayError so nothing is written.
+    """
+    hdir = _harness.harness_dir(repo_root, _RUNTIME_HARNESS)
+    rel = f"harnesses/{_RUNTIME_HARNESS}/overlay.json"
+    path = hdir / "overlay.json"
+    data = _read_overlay_json(path, rel)
+    runtime = data.get("agent_runtime")
+    runtime = dict(runtime) if isinstance(runtime, dict) else {}
+    runtime["agents"] = build(_runtime_agents(data))
+    data["agent_runtime"] = runtime
+    report = _harness.validate_overlay(rel, data, _RUNTIME_HARNESS, cfg)
+    if report.errors:
+        raise _harness.OverlayError("\n".join(f"{f}: {m}" for f, m in report.errors))
+    return path, json.dumps(data, indent=2) + "\n"
+
+
+def _default_runtime_agents(repo_root: Path) -> dict[str, Any]:
+    rel = f"harnesses/{_RUNTIME_HARNESS}/overlay.defaults.json"
+    path = _harness.harness_dir(repo_root, _RUNTIME_HARNESS) / "overlay.defaults.json"
+    return _runtime_agents(_read_overlay_json(path, rel))
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """Write `text` to `path` via a same-directory temp file and os.replace."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        raise
 
 
 def cmd_apply(repo_root: Path, args: argparse.Namespace) -> int:
@@ -726,7 +825,7 @@ def _current_agent_specs(cfg_path: Path) -> dict[str, Any]:
 
 def _safe_agent_file(repo_root: Path, name: str, rel_dir: str = "agents") -> Path | None:
     """Return <rel_dir>/<name>.md only if it is a regular, non-symlink file directly in
-    <rel_dir>/ (default `agents/`; `.claude/agents` for the Claude Code role install)."""
+    <rel_dir>/ (default `agents/`, the core agent sources)."""
     if not KEBAB_CASE_RE.match(name):
         return None
     agents_dir = repo_root / rel_dir
@@ -766,6 +865,42 @@ def _remove_custom_agent_file(repo_root: Path, name: str, rel_dir: str) -> None:
         )
 
 
+def _remove_adapter_custom_files(repo_root: Path, name: str) -> None:
+    """Delete each adapter's `custom_agent_files` for a removed custom agent.
+
+    Every path is checked by `_harness.check_artifact_path(kind="custom_agent")` (refused with a
+    warning otherwise); a path whose parent directory is absent is skipped; only regular files go.
+    """
+    root = repo_root.resolve()
+    for harness in _harness.HARNESSES:
+        module = _harness.load_adapter(repo_root, harness)
+        for path in _harness.call_adapter(module, "custom_agent_files", repo_root, name):
+            candidate = Path(path)
+            rel = candidate.as_posix()
+            if candidate.is_absolute():
+                with contextlib.suppress(ValueError):
+                    rel = candidate.relative_to(root).as_posix()
+            full = candidate if candidate.is_absolute() else root / candidate
+            if not os.path.lexists(full.parent) and not os.path.lexists(full):
+                continue  # a harness directory the repo does not carry is never touched
+            try:
+                full = _check_artifact_path(repo_root, harness, candidate, {name}, kind="custom_agent")
+            except ValueError as exc:
+                print(f"Warning: refused to remove {rel}: {exc}. Review and remove it manually.",
+                      file=sys.stderr)
+                continue
+            try:
+                mode = full.lstat().st_mode
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(mode):
+                print(f"Warning: refused to remove {rel}: not a regular file. Review and remove it manually.",
+                      file=sys.stderr)
+                continue
+            full.unlink()
+            print(f"Removed custom agent file {rel} (not in defaults).")
+
+
 def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
     if args.project is not None and args.keep_custom_agents:
         return _err(
@@ -795,6 +930,8 @@ def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
         if p.stem not in default_names and p.stem not in current_agents
     ) if agents_dir.is_dir() else []
 
+    kept: list[str] = []
+    new_cfg = defaults
     if args.keep_custom_agents:
         kept = [n for n in custom_names if KEBAB_CASE_RE.match(n)]
         for name in custom_names:
@@ -805,7 +942,25 @@ def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
                 )
         new_cfg = dict(defaults)
         new_cfg["agents"] = {**defaults["agents"], **{n: current_agents[n] for n in kept}}
+
+    def _runtime(cur: dict[str, Any]) -> dict[str, Any]:
+        restored = dict(default_runtime)
+        for n in kept:
+            spec = current_agents[n] if isinstance(current_agents[n], dict) else {}
+            entry = cur.get(n)
+            restored[n] = entry if isinstance(entry, dict) else _runtime_entry(
+                spec.get("commandExecutionPolicy", "sandbox"))
+        return restored
+
+    try:
+        default_runtime = _default_runtime_agents(repo_root)
+        overlay_path, overlay_text = _prepare_ag_runtime(repo_root, new_cfg, _runtime)
+    except (_harness.OverlayError, ValueError) as exc:
+        return _err(f"Error: reset refused, nothing changed: {exc}")
+
+    if args.keep_custom_agents:
         save_json(cfg_path, new_cfg)
+        _atomic_write(overlay_path, overlay_text)
         known_skills = discover_skills(repo_root)
         for name in kept:
             print(f"Kept custom agent '{name}' (config entry carried over).")
@@ -822,6 +977,7 @@ def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
     else:
         summary = "Reset config to defaults."
         cfg_path.write_text(defaults_path.read_text(encoding="utf-8"), encoding="utf-8")
+        _atomic_write(overlay_path, overlay_text)
         for name in custom_names:
             if not KEBAB_CASE_RE.match(name):
                 print(
@@ -829,13 +985,9 @@ def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 continue
-            # agents/<name>.md (source) and .claude/agents/<name>.md (Claude Code role install
-            # generated by `_sync_claude_agents`; only checked when that directory exists).
+            # agents/<name>.md (core source) plus every adapter's generated custom-agent files.
             _remove_custom_agent_file(repo_root, name, "agents")
-            if (repo_root / ".claude" / "agents").exists() or (
-                repo_root / ".claude" / "agents"
-            ).is_symlink():
-                _remove_custom_agent_file(repo_root, name, ".claude/agents")
+            _remove_adapter_custom_files(repo_root, name)
 
     if stray:
         print(
@@ -963,14 +1115,16 @@ def _has_untracked_aidlc_agents(repo_root: Path, project: Path) -> bool:
 
     Uses lstat only: a symlinked `.claude` or `agents` directory is never followed (False).
     """
-    import install  # local import, as in _sync_claude_agents
-
+    try:
+        adapter = _claude_adapter(repo_root)[0]
+    except _harness.OverlayError:
+        return False  # a broken overlay is reported by the sync step, never as a traceback
     base = project / ".claude"
     agents_dir = base / "agents"
     try:
         if base.is_symlink() or agents_dir.is_symlink() or not agents_dir.is_dir():
             return False
-        if os.path.lexists(base / install.MANIFEST_FILE):
+        if os.path.lexists(base / adapter.MANIFEST_FILE):
             return False
         names = {f"{name}.md" for name in load_json(repo_root / "config" / "config.json")["agents"]}
         with os.scandir(agents_dir) as entries:
@@ -1000,12 +1154,14 @@ def _tuned_untracked(repo_root: Path, project: Path) -> bool:
 
 def _sync_after_write(repo_root: Path, project: Path, outcome: str = "saved") -> int:
     """Refresh the project's Claude Code install (if any) after its tuning was `outcome`."""
-    import install  # local import, as in _sync_claude_agents
-
-    if install.is_self_install(repo_root, project, "project", None):
-        print(install.SELF_INSTALL_NOTE)
+    try:
+        adapter, overlay, cfg = _claude_adapter(repo_root)
+    except _harness.OverlayError as exc:
+        return _err(f"Error: tuning {outcome}, but syncing the project install failed: {exc}")
+    if _is_self_install(repo_root, project, "project", None):
+        print(adapter.SELF_INSTALL_NOTE)
         return 0
-    manifest = project / ".claude" / install.MANIFEST_FILE
+    manifest = project / ".claude" / adapter.MANIFEST_FILE
     try:
         manifest_present = _tuning.path_present(manifest)
     except _tuning.TuningError as exc:  # e.g. an untraversable .claude: never read as "absent"
@@ -1018,7 +1174,8 @@ def _sync_after_write(repo_root: Path, project: Path, outcome: str = "saved") ->
         print(f"No AI-DLC project install recorded in {project / '.claude'}. To install it, run: {cmd}")
         return 0
     try:
-        in_sync, changed = install.sync_project_install(repo_root, project)
+        in_sync, changed = _harness.call_adapter(adapter, "sync_project", repo_root, project,
+                                                 overlay=overlay, cfg=cfg)
     except (ValueError, OSError) as exc:  # _tuning.TuningError is a ValueError
         return _err(f"Error: tuning {outcome}, but syncing the project install failed: {exc}")
     if in_sync:
@@ -1210,20 +1367,18 @@ def _show_project(repo_root: Path, cfg: dict[str, Any], args: argparse.Namespace
 
 
 def _apply_project(repo_root: Path, args: argparse.Namespace) -> int:
-    import install  # local import, as in _sync_claude_agents
-
     if args.config:
         return _err("Error: --config cannot be combined with --project (projects merge config/config.json).")
     project = _project_dir(args)
     if project is None:
         return 1
     try:
-        in_sync, lines = install.sync_project_install(
-            repo_root, project, check=args.check, dry_run=args.dry_run
-        )
+        adapter, overlay, cfg = _claude_adapter(repo_root)
+        in_sync, lines = _harness.call_adapter(adapter, "sync_project", repo_root, project, check=args.check,
+                                               dry_run=args.dry_run, overlay=overlay, cfg=cfg)
     except (ValueError, OSError) as exc:
         return _err(f"Error: {exc}")
-    if in_sync and not install.is_self_install(repo_root, project, "project", None) \
+    if in_sync and not _is_self_install(repo_root, project, "project", None) \
             and _tuned_untracked(repo_root, project):
         # M1: no manifest, so the tuning never reached these AI-DLC files.
         if args.check:

@@ -31,32 +31,12 @@ def core_config() -> dict:
 
 
 def claude_overlay_today() -> dict:
-    """Today's Claude Code values (install.py constants) as an overlay; the committed overlay once it exists."""
+    """Today's Claude Code values: the committed overlay (the install.py constants moved there in U4)."""
     committed = REPO_ROOT / CLAUDE_REL
     if committed.is_file():
         return json.loads(committed.read_text(encoding="utf-8"))
-    import install  # core script; constants only
-
-    tool_map = install.HARNESS_TOOL_MAPS["claude-code"]
-    return {
-        "$schema": "../../config/overlay.schema.json",
-        "version": 1,
-        "harness": "claude-code",
-        "models": {"tier_map": dict(install.CLAUDE_MODEL_MAP), "agents": {}},
-        "tools": {
-            "label": install.HARNESS_LABELS["claude-code"],
-            "map": {tool: {"native": list(natives), "note": note} for tool, (natives, note) in tool_map.items()},
-            "agents": {},
-        },
-        "hooks": {
-            "timeout": 10,
-            "events": [
-                {"event": "SessionStart"},
-                {"event": "PreToolUse", "matcher": install.CLAUDE_HOOK_FILE_MATCHER},
-            ],
-        },
-        "instructions": {"agents": {}},
-    }
+    # U6: install.py no longer carries the Claude constants; the committed overlay is the source.
+    raise AssertionError(f"{CLAUDE_REL} is missing")
 
 
 def antigravity_overlay_today() -> dict:
