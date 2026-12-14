@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
-"""OC-1 install parity tool (ADR-006, design §3.6; FR-1, FR-2, NFR-4, NFR-8).
+"""OC-1 install parity tool (ADR-006, design §3.6; BR-8, FR-1, FR-2, FR-15, NFR-4, NFR-8).
 
 Runs the four OC-1 install commands literally, as subprocesses, with an
 explicit temp ``HOME`` and empty temp ``--project`` dirs, and records a
 manifest of what they install::
 
-    {relpath: {"type": "file", "sha256", "sha256_nopath"} | {"type": "symlink", "target"}}
+    {relpath: {"type": "file", "sha256"} | {"type": "symlink", "target"}}
 
 Only the absolute repo path (``<REPO>``) and the temp roots (``<HOME>``,
-``<PROJECT>``) are normalised. ``sha256_nopath`` ignores lines that contain the
-repo path, which OC-1 allows to differ.
+``<PROJECT>``) are normalised, in raw and JSON-escaped spellings. Any remaining
+difference in the normalised sha256 is a ``FAIL``: a path-line-only difference
+(FR-1) is one that vanishes under normalisation, so it never shows up as a
+difference at all. Lines are never dropped.
+
+Scope (D6): every output is in scope unless it is strictly inside the
+Antigravity plugin dir, its top-level entry is a pass-through entry the base
+install copies (``PASS_THROUGH_DIRS`` / ``PASS_THROUGH_FILES``) and it is not
+part of the frozen governance runtime (BR-8, FR-15), which is always in scope.
 
 Subcommands::
 
@@ -52,11 +59,35 @@ HARNESS_COMMANDS: dict[str, tuple[str, ...]] = {
     "claude-code": ("claude-code-user", "claude-code-project"),
     "antigravity": ("antigravity-user", "antigravity-project"),
 }
-# D6: Antigravity-loaded artifacts. Everything else in the plugin dir is pass-through.
+# D6: Antigravity-loaded artifacts (documentation; scope itself defaults to "in scope").
 ANTIGRAVITY_LOADED = ("plugin.json", "hooks.json", "agents", "skills", "rules", "assets")
+# The install root of the Antigravity plugin per command; pass-through exists only strictly inside it.
+PLUGIN_ROOTS = {
+    "antigravity-user": "<HOME>/.gemini/config/plugins/agent-skills/",
+    "antigravity-project": "<PROJECT>/.agents/plugins/agent-skills/",
+}
+# D6: the non-loaded entries the base Antigravity install copies. Nothing else may pass through.
+PASS_THROUGH_DIRS = (".github", "config", "docs", "harnesses", "scripts", "workflows")
+PASS_THROUGH_FILES = (".gitignore", "LICENSE", "README.md")
+# BR-8 / FR-15: governance runtime that Phase 1 never changes. Always in scope, never pass-through.
+FROZEN_GOVERNANCE = (
+    "scripts/hooks/",
+    "scripts/state.py",
+    "scripts/_audit.py",
+    "scripts/_signoff.py",
+    "scripts/_statelock.py",
+    "scripts/_volume.py",
+    "scripts/_traceability.py",
+)
 GOLDEN_SCOPE = {
     "claude-code": "all files installed by the claude-code commands",
-    "antigravity": "Antigravity-loaded artifacts only (D6): " + ", ".join(ANTIGRAVITY_LOADED),
+    "antigravity": (
+        "every installed path except D6 pass-through entries of the plugin dir ("
+        + ", ".join(PASS_THROUGH_DIRS + PASS_THROUGH_FILES)
+        + "); the frozen governance runtime is always in scope ("
+        + ", ".join(FROZEN_GOVERNANCE)
+        + ")"
+    ),
 }
 # Isolation acceptance scenario: a valid per-agent model override in the probed overlay.
 OVERLAY_MODEL_OVERRIDE = {"claude-code": "haiku", "antigravity": "flash"}
@@ -84,39 +115,50 @@ def _pairs(roots: Roots) -> list[tuple[str, str]]:
     return list(roots)
 
 
+def _spellings(path: str) -> set[bytes]:
+    """Raw and JSON-escaped (ASCII and UTF-8) byte spellings of ``path``."""
+    forms = {os.fsencode(path)}
+    for ascii_only in (True, False):
+        forms.add(json.dumps(path, ensure_ascii=ascii_only)[1:-1].encode("utf-8", "surrogateescape"))
+    return forms
+
+
 def normalise(data: bytes, roots: Roots) -> bytes:
-    """Replace each root path with its placeholder, longest path first."""
-    for path, placeholder in sorted(_pairs(roots), key=lambda pair: len(pair[0]), reverse=True):
-        if path:
-            data = data.replace(os.fsencode(path), placeholder.encode())
+    """Replace every spelling of each root path with its placeholder, longest first."""
+    pairs = [(form, placeholder) for path, placeholder in _pairs(roots) if path for form in _spellings(path)]
+    for form, placeholder in sorted(pairs, key=lambda pair: len(pair[0]), reverse=True):
+        data = data.replace(form, placeholder.encode())
     return data
 
 
 def file_entry(data: bytes, roots: Roots) -> dict:
-    text = normalise(data, roots)
-    kept = b"\n".join(line for line in text.split(b"\n") if b"<REPO>" not in line)
-    return {
-        "type": "file",
-        "sha256": hashlib.sha256(text).hexdigest(),
-        "sha256_nopath": hashlib.sha256(kept).hexdigest(),
-    }
+    return {"type": "file", "sha256": hashlib.sha256(normalise(data, roots)).hexdigest()}
 
 
-def plugin_relpath(key: str) -> str:
-    """Path inside the Antigravity plugin dir (``.../plugins/<name>/<rel>``)."""
-    parts = key.split("/")
-    if "plugins" in parts:
-        index = parts.index("plugins")
-        if len(parts) > index + 2:
-            return "/".join(parts[index + 2 :])
-    return "/".join(parts[1:])
+def plugin_relpath(cmd_id: str, key: str) -> str | None:
+    """Path strictly inside the command's Antigravity plugin dir, else ``None``."""
+    root = PLUGIN_ROOTS.get(cmd_id)
+    if root is None or not key.startswith(root) or len(key) == len(root):
+        return None
+    return key[len(root) :]
 
 
-def is_loaded(cmd_id: str, key: str) -> bool:
-    """D6: every Claude output is in scope; Antigravity only the loaded artifacts."""
-    if not cmd_id.startswith("antigravity"):
-        return True
-    return plugin_relpath(key).split("/", 1)[0] in ANTIGRAVITY_LOADED
+def is_frozen(rel: str) -> bool:
+    return any(rel == entry or (entry.endswith("/") and rel.startswith(entry)) for entry in FROZEN_GOVERNANCE)
+
+
+def may_pass_through(cmd_id: str, key: str) -> bool:
+    """D6: only listed, non-frozen entries strictly inside the plugin dir may be pass-through."""
+    rel = plugin_relpath(cmd_id, key)
+    if rel is None or is_frozen(rel):
+        return False
+    top, sep, _rest = rel.partition("/")
+    return rel in PASS_THROUGH_FILES or (bool(sep) and top in PASS_THROUGH_DIRS)
+
+
+def in_golden_scope(cmd_id: str, key: str) -> bool:
+    """D6 default: in scope (loaded) unless the path may be pass-through."""
+    return not may_pass_through(cmd_id, key)
 
 
 # --------------------------------------------------------------------------- installs
@@ -132,7 +174,7 @@ class CommandRun:
 
 
 def _install_env(home: Path) -> dict[str, str]:
-    env = dict(os.environ)
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONSTARTUP")}
     env["HOME"] = str(home)
     env["USERPROFILE"] = str(home)
     env["PYTHONDONTWRITEBYTECODE"] = "1"  # never write __pycache__ into the repo
@@ -226,12 +268,8 @@ def run_installs(repo: Path) -> int:
 
 
 def classify_entry(old: dict | None, new: dict | None) -> str | None:
-    """``None`` when identical, ``path-line-only`` when only repo-path lines differ, else ``FAIL``."""
-    if old == new:
-        return None
-    if old and new and old["type"] == new["type"] == "file" and old["sha256_nopath"] == new["sha256_nopath"]:
-        return "path-line-only"
-    return "FAIL"
+    """``None`` when the normalised entries are identical, else ``FAIL`` (no line is ever ignored)."""
+    return None if old == new else "FAIL"
 
 
 def compare_manifests(
@@ -255,7 +293,7 @@ def compare_manifests(
         old_files, new_files = old_run["files"], new_run["files"]
         for key in sorted(set(old_files) | set(new_files)):
             verdict = classify_entry(old_files.get(key), new_files.get(key))
-            if verdict == "FAIL" and pass_through and not is_loaded(cmd_id, key):
+            if verdict == "FAIL" and pass_through and may_pass_through(cmd_id, key):
                 if pass_through(cmd_id, key, new_files.get(key)):
                     verdict = "pass-through"
             if verdict:
@@ -267,7 +305,7 @@ def _scoped(snap: dict, harness: str) -> dict:
     commands = {}
     for cmd_id in HARNESS_COMMANDS[harness]:
         run = snap["commands"][cmd_id]
-        files = {key: entry for key, entry in run["files"].items() if is_loaded(cmd_id, key)}
+        files = {key: entry for key, entry in run["files"].items() if in_golden_scope(cmd_id, key)}
         commands[cmd_id] = {"argv": run["argv"], "returncode": run["returncode"], "files": files}
     return {"version": 1, "harness": harness, "scope": GOLDEN_SCOPE[harness], "commands": commands}
 
@@ -314,9 +352,18 @@ def _git_bin() -> str:
     return git
 
 
+GIT_ENV_DROP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
+
+
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    """Run git on ``repo`` only: repo env overrides stripped, repository hooks disabled."""
+    env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_DROP}
     return subprocess.run(
-        [_git_bin(), "-C", str(repo), *args], capture_output=True, check=check, shell=False
+        [_git_bin(), "-c", "core.hooksPath=/dev/null", "-C", str(repo), *args],
+        capture_output=True,
+        check=check,
+        shell=False,
+        env=env,
     )
 
 
@@ -348,10 +395,10 @@ def compare_rev(repo: Path, base: str, head: str = "HEAD") -> tuple[int, list[st
         changed = {os.fsdecode(name) for name in names.split(b"\0") if name}
 
         def pass_through(cmd_id: str, key: str, entry: dict | None) -> bool:
-            # D6: a non-loaded Antigravity path is explained only when its source
-            # changed between the revs and the installed bytes equal the head source.
-            rel = plugin_relpath(key)
-            if rel not in changed:
+            # D6: a pass-through path is explained only when its source changed
+            # between the revs and the installed bytes equal the head source.
+            rel = plugin_relpath(cmd_id, key)
+            if rel is None or rel not in changed:
                 return False
             source = head_root / rel
             if entry is None:
@@ -367,10 +414,10 @@ def compare_rev(repo: Path, base: str, head: str = "HEAD") -> tuple[int, list[st
     finally:
         for worktree in created:
             _git(repo, "worktree", "remove", "--force", str(worktree), check=False)
-        _git(repo, "worktree", "prune", check=False)
         shutil.rmtree(tmp, ignore_errors=True)
+        _git(repo, "worktree", "prune", check=False)
     lines = ["\t".join(diff) for diff in diffs]
-    counts = {name: sum(1 for diff in diffs if diff[0] == name) for name in ("FAIL", "path-line-only", "pass-through")}
+    counts = {name: sum(1 for diff in diffs if diff[0] == name) for name in ("FAIL", "pass-through")}
     lines.append(
         f"compare-rev {base_sha[:12]}..{head_sha[:12]}: "
         + ", ".join(f"{count} {name}" for name, count in counts.items())
@@ -400,6 +447,8 @@ def copy_tracked_tree(src: Path, dst: Path) -> None:
         except FileNotFoundError:
             continue  # tracked but deleted in the working tree
         parent = os.path.dirname(target)
+        if not _inside(os.path.realpath(parent), root):
+            raise ValueError(f"refusing to write outside the copy: {rel}")
         os.makedirs(parent, exist_ok=True)
         if not _inside(os.path.realpath(parent), root):
             raise ValueError(f"refusing to write outside the copy: {rel}")
@@ -499,6 +548,16 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _git_error(exc: subprocess.CalledProcessError) -> str:
+    """One line naming the failed git subcommand (no paths, no raw stderr)."""
+    cmd = [str(word) for word in (exc.cmd if isinstance(exc.cmd, (list, tuple)) else [exc.cmd])]
+    if "-C" in cmd:
+        cmd = cmd[cmd.index("-C") + 2 :]
+    elif cmd and os.path.basename(cmd[0]) == "git":
+        cmd = cmd[1:]
+    return f"error: git {' '.join(cmd[:2])} failed (exit {exc.returncode})"
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -520,6 +579,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except InvalidRevision as exc:
         print(f"error: invalid revision: {exc.args[0]!r}", file=sys.stderr)
+        return 2
+    except subprocess.CalledProcessError as exc:
+        print(_git_error(exc), file=sys.stderr)
         return 2
     print("\n".join(lines))
     return code

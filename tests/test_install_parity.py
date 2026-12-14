@@ -1,4 +1,4 @@
-"""OC-1 install parity tool tests (U1: BR-4, BR-5, FR-1, FR-2, FR-9, NFR-2, NFR-4, NFR-8).
+"""OC-1 install parity tool tests (U1: BR-4, BR-5, BR-8, FR-1, FR-2, FR-9, FR-15, NFR-2, NFR-4, NFR-8).
 
 Every install runs as a subprocess with an explicit temp ``HOME`` and temp
 project dirs; the real ``$HOME`` is never used. Temp git repos are built from
@@ -9,7 +9,9 @@ the tracked tree only, so nothing here depends on untracked content such as
 from __future__ import annotations
 
 import hashlib
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -26,6 +28,16 @@ TOOL = REPO / "scripts" / "check_install_parity.py"
 HAS_GIT = shutil.which("git") is not None
 GIT_ID = ["-c", "user.name=parity", "-c", "user.email=parity@example.invalid", "-c", "commit.gpgsign=false"]
 COMMAND_IDS = {"claude-code-user", "claude-code-project", "antigravity-user", "antigravity-project"}
+AG_USER = "<HOME>/.gemini/config/plugins/agent-skills/"
+FROZEN = (
+    "scripts/hooks/gate_guard.py",
+    "scripts/state.py",
+    "scripts/_audit.py",
+    "scripts/_signoff.py",
+    "scripts/_statelock.py",
+    "scripts/_volume.py",
+    "scripts/_traceability.py",
+)
 
 
 def _load_tool():
@@ -72,6 +84,47 @@ def _append(path: Path, text: str) -> None:
         fh.write(text)
 
 
+def _replace_once(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        raise AssertionError(f"expected one {old!r} in {path}")
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def _mutate_install(repo: Path, move_hook: bool = False, drop_home_lines: bool = False, append_plugin: bool = False) -> None:
+    """Edit ``scripts/install.py`` in a temp repo to produce realistic install regressions."""
+    install = repo / "scripts/install.py"
+    if move_hook:  # the settings.json hook command points to a missing script
+        _replace_once(install, "(repo_root / CLAUDE_HOOK_MARKER).resolve()", '(repo_root / "scripts/hooks/moved.py").resolve()')
+    if drop_home_lines:  # every rendered line naming the repo path disappears
+        _replace_once(
+            install,
+            "\ndef build_parser(",
+            "\n_parity_home_note = render_home_note\n\n\n"
+            "def render_home_note(repo_root):\n"
+            "    root = str(repo_root.resolve())\n"
+            '    return "\\n".join(line for line in _parity_home_note(repo_root).split("\\n") if root not in line)\n\n\n'
+            "def build_parser(",
+        )
+    if append_plugin:  # the Antigravity install rewrites two pass-through files
+        _replace_once(
+            install,
+            "    msg = _install_dir_entry(repo_root, plugin_dst, method, dry_run, force)\n",
+            "    msg = _install_dir_entry(repo_root, plugin_dst, method, dry_run, force)\n"
+            '    for _name in ("LICENSE", "README.md"):\n'
+            '        with open(plugin_dst / _name, "a", encoding="utf-8") as _fh:\n'
+            '            _fh.write("\\nappended by install\\n")\n',
+        )
+
+
+def _file(sha: str = "0" * 64) -> dict:
+    return {"type": "file", "sha256": sha}
+
+
+def _manifest(files: dict[str, dict], cmd_id: str = "antigravity-user") -> dict:
+    return {"version": 1, "commands": {cmd_id: {"argv": ["python3"], "returncode": 0, "files": files}}}
+
+
 class ParityTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -101,14 +154,97 @@ class NormalisationTests(ParityTestCase):
             b"hook <REPO>/scripts/hooks/gate_guard.py\nhome <HOME>/a proj <PROJECT>/b\n",
         )
 
-    def test_path_lines_are_ignored_only_by_the_nopath_hash(self) -> None:
+    def test_any_normalised_difference_is_fail(self) -> None:
+        """Security 1: a changed or deleted <REPO> line is a real change, never path-line-only."""
         roots = {"<REPO>": "/x/one"}
-        first = self.tool.file_entry(b"same\nrepo at /x/one\n", roots)
-        second = self.tool.file_entry(b"same\nrepo is <REPO>\n".replace(b"<REPO>", b"/x/one"), roots)
-        self.assertNotEqual(first["sha256"], second["sha256"])
-        self.assertEqual(first["sha256_nopath"], second["sha256_nopath"])
-        third = self.tool.file_entry(b"other\nrepo at /x/one\n", roots)
-        self.assertNotEqual(first["sha256_nopath"], third["sha256_nopath"])
+        base = self.tool.file_entry(b"same\nrepo at /x/one\n", roots)
+        self.assertNotIn("sha256_nopath", base)
+        moved = self.tool.file_entry(b"same\nrepo at /x/one/moved\n", roots)
+        deleted = self.tool.file_entry(b"same\n", roots)
+        self.assertEqual(self.tool.classify_entry(base, moved), "FAIL")
+        self.assertEqual(self.tool.classify_entry(base, deleted), "FAIL")
+        elsewhere = self.tool.file_entry(b"same\nrepo at /y/two\n", {"<REPO>": "/y/two"})
+        self.assertIsNone(self.tool.classify_entry(base, elsewhere))
+
+    def test_json_escaped_repo_paths_are_normalised(self) -> None:
+        for path in ('/x/a"b\\c', "/x/\u00fcber"):
+            for ascii_only in (True, False):
+                with self.subTest(path=path, ascii_only=ascii_only):
+                    data = json.dumps({"command": f'python3 "{path}/hook.py"'}, ensure_ascii=ascii_only).encode()
+                    self.assertEqual(
+                        self.tool.normalise(data, {"<REPO>": path}),
+                        json.dumps({"command": 'python3 "<REPO>/hook.py"'}).encode(),
+                    )
+
+
+class ScopeTests(ParityTestCase):
+    """D6 scope: in scope by default; pass-through only for listed plugin entries (security 2/3, F-1)."""
+
+    def classes(self, base: dict, head: dict) -> dict[str, str]:
+        diffs = self.tool.compare_manifests(base, head, list(head["commands"]), lambda *_args: True)
+        return {key: verdict for verdict, _cmd, key in diffs}
+
+    def test_paths_outside_the_plugin_dir_are_in_scope(self) -> None:
+        cases = {
+            "antigravity-user": ["<HOME>/.gemini/settings.json", "<HOME>/.gemini/config/plugins/agent-skills",
+                                 "<HOME>/.gemini/config/plugins/other/README.md"],
+            "antigravity-project": ["<PROJECT>/.agents/mcp.json"],
+        }
+        for cmd_id, keys in cases.items():
+            with self.subTest(cmd_id=cmd_id):
+                head = _manifest({key: _file() for key in keys}, cmd_id)
+                self.assertEqual(self.classes(_manifest({}, cmd_id), head), {key: "FAIL" for key in keys})
+                for key in keys:
+                    self.assertTrue(self.tool.in_golden_scope(cmd_id, key), key)
+
+    def test_frozen_governance_runtime_never_passes_through(self) -> None:
+        base = _manifest({AG_USER + rel: _file() for rel in FROZEN})
+        changed = _manifest({AG_USER + rel: _file("1" * 64) for rel in FROZEN})
+        self.assertEqual(self.classes(base, changed), {AG_USER + rel: "FAIL" for rel in FROZEN})
+        self.assertEqual(self.classes(base, _manifest({})), {AG_USER + rel: "FAIL" for rel in FROZEN})
+        for rel in FROZEN:
+            self.assertTrue(self.tool.in_golden_scope("antigravity-user", AG_USER + rel), rel)
+
+    def test_only_listed_plugin_entries_may_pass_through(self) -> None:
+        passing = ["README.md", "LICENSE", ".gitignore", ".github/workflows/ci.yml", "config/config.json",
+                   "docs/architecture.md", "harnesses/antigravity/x.json", "scripts/install.py", "workflows/pipeline.py"]
+        failing = ["skills/workflow/SKILL.md", "plugin.json", "hooks.json", "assets/logo.svg", "newdir/x.md",
+                   "scripts", "README.md/x", "CLAUDE.md"]
+        head = _manifest({AG_USER + rel: _file() for rel in passing + failing})
+        expected = {AG_USER + rel: "pass-through" for rel in passing}
+        expected.update({AG_USER + rel: "FAIL" for rel in failing})
+        self.assertEqual(self.classes(_manifest({}), head), expected)
+        for rel in passing:
+            self.assertFalse(self.tool.in_golden_scope("antigravity-user", AG_USER + rel), rel)
+        self.assertTrue(self.tool.in_golden_scope("claude-code-user", "<HOME>/.claude/README.md"))
+
+
+class HardeningTests(ParityTestCase):
+    def test_install_env_drops_python_injection_vars(self) -> None:
+        with mock.patch.dict(os.environ, {"PYTHONPATH": "/evil", "PYTHONSTARTUP": "/evil.py"}):
+            env = self.tool._install_env(Path("/t/home"))
+        self.assertNotIn("PYTHONPATH", env)
+        self.assertNotIn("PYTHONSTARTUP", env)
+        self.assertEqual(env["HOME"], "/t/home")
+
+    def test_git_error_is_one_line_and_exit_2(self) -> None:
+        err = subprocess.CalledProcessError(128, ["git", "worktree", "add"], stderr=b"fatal: boom\nmore\n")
+        stderr = io.StringIO()
+        with mock.patch.object(self.tool, "compare_rev", side_effect=err), contextlib.redirect_stderr(stderr):
+            code = self.tool.main(["compare-rev", "--base", "HEAD"])
+        self.assertEqual(code, 2)
+        lines = stderr.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("error: git worktree add failed"), lines)
+
+    def test_rev_is_validated_after_end_of_options(self) -> None:
+        done = subprocess.CompletedProcess([], 0, stdout=b"a" * 40 + b"\n", stderr=b"")
+        with mock.patch.object(self.tool, "_git_bin", return_value="git"), mock.patch.object(
+            self.tool.subprocess, "run", return_value=done
+        ) as run:
+            self.assertEqual(self.tool.resolve_rev(Path("/r"), "-x"), "a" * 40)
+        argv = run.call_args.args[0]
+        self.assertLess(argv.index("--end-of-options"), argv.index("-x^{commit}"))
 
 
 class SnapshotTests(ParityTestCase):
@@ -137,6 +273,7 @@ class SnapshotTests(ParityTestCase):
         self.assertEqual(text, json.dumps(data, indent=2, sort_keys=True) + "\n")
         self.assertEqual(set(data["commands"]), COMMAND_IDS)
 
+    @unittest.skipUnless(HAS_GIT, "git is required to copy the tracked tree")
     def test_snapshot_never_writes_real_home_or_repo(self) -> None:
         tmp = self.make_tmp()
         repo = tmp / "repo"
@@ -161,26 +298,45 @@ class GoldenTests(ParityTestCase):
         self.assertEqual(set(claude["commands"]), {"claude-code-user", "claude-code-project"})
         self.assertEqual(set(anti["commands"]), {"antigravity-user", "antigravity-project"})
         self.assertIn("<PROJECT>/.claude/settings.json", claude["commands"]["claude-code-project"]["files"])
+        for run in claude["commands"].values():
+            self.assertFalse(any("sha256_nopath" in entry for entry in run["files"].values()))
         for cmd_id, run in anti["commands"].items():
             with self.subTest(cmd_id=cmd_id):
-                rels = {self.tool.plugin_relpath(key) for key in run["files"]}
-                tops = {rel.split("/", 1)[0] for rel in rels}
-                self.assertLessEqual(tops, set(self.tool.ANTIGRAVITY_LOADED))
-                self.assertIn("plugin.json", rels)
-                self.assertIn("hooks.json", rels)
-                self.assertIn("skills/workflow/SKILL.md", rels)
+                self.assertTrue(all(self.tool.in_golden_scope(cmd_id, key) for key in run["files"]))
+                rels = {self.tool.plugin_relpath(cmd_id, key) for key in run["files"]}
+                self.assertLessEqual({"plugin.json", "hooks.json", "skills/workflow/SKILL.md", *FROZEN}, rels)
+                self.assertNotIn("README.md", rels)
+                self.assertNotIn("scripts/install.py", rels)
 
     def test_golden_check_passes_on_current_tree(self) -> None:
         proc = _run_tool("golden", "--check", "--repo", str(REPO))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
-    def test_golden_check_fails_when_a_loaded_artifact_changes(self) -> None:
+    def golden_repo(self) -> Path:
         repo = self.make_tmp() / "repo"
         self.tool.copy_tracked_tree(REPO, repo)
         for harness in ("claude-code", "antigravity"):
             golden = Path("harnesses", harness, "install-golden.json")
             (repo / golden).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / golden, repo / golden)
+        return repo
+
+    @unittest.skipUnless(HAS_GIT, "git is required to copy the tracked tree")
+    def test_golden_check_fails_on_hook_path_repo_line_and_frozen_file_changes(self) -> None:
+        """Security 1 + 2, FR-15: these used to be path-line-only / out of the golden."""
+        repo = self.golden_repo()
+        _mutate_install(repo, move_hook=True, drop_home_lines=True)
+        (repo / "scripts/hooks/gate_guard.py").unlink()
+        proc = _run_tool("golden", "--check", "--repo", str(repo))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("FAIL\tclaude-code-project\t<PROJECT>/.claude/settings.json\n", proc.stdout)
+        self.assertIn("FAIL\tclaude-code-user\t<HOME>/.claude/rules/aidlc.md\n", proc.stdout)
+        self.assertIn(f"FAIL\tantigravity-user\t{AG_USER}scripts/hooks/gate_guard.py\n", proc.stdout)
+        self.assertNotIn("path-line-only", proc.stdout)
+
+    @unittest.skipUnless(HAS_GIT, "git is required to copy the tracked tree")
+    def test_golden_check_fails_when_a_loaded_artifact_changes(self) -> None:
+        repo = self.golden_repo()
         proc = _run_tool("golden", "--check", "--repo", str(repo))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         _append(repo / "skills/workflow/SKILL.md", "\nparity drift line\n")
@@ -190,6 +346,7 @@ class GoldenTests(ParityTestCase):
         self.assertIn("skills/workflow/SKILL.md", proc.stdout)
 
 
+@unittest.skipUnless(HAS_GIT, "git is required to copy the tracked tree")
 class PropagationTests(ParityTestCase):
     def test_skill_edit_reaches_all_four_installs(self) -> None:
         """FR-9 / BR-4: one skills/ source feeds every install."""
@@ -217,21 +374,18 @@ class CompareRevTests(ParityTestCase):
     def worktree_entries(self, repo: Path) -> int:
         return _git(repo, "worktree", "list", "--porcelain").count("worktree ")
 
-    def test_classifies_path_line_only_pass_through_and_fail(self) -> None:
+    def test_classifies_pass_through_and_fail(self) -> None:
         repo = self.make_git_repo()
         base = _git(repo, "rev-parse", "HEAD")
-        install = repo / "scripts/install.py"
-        text = install.read_text(encoding="utf-8")
-        self.assertIn("AI-DLC is installed from `{root}`", text)
-        install.write_text(text.replace("AI-DLC is installed from `{root}`", "AI-DLC lives at `{root}`"), encoding="utf-8")
         _append(repo / "README.md", "\npass-through edit\n")
-        _git(repo, "commit", "-qam", "path-line and pass-through only")
+        _append(repo / "scripts/validate.py", "\n# pass-through edit\n")
+        _git(repo, "commit", "-qam", "pass-through only")
         explained = _git(repo, "rev-parse", "HEAD")
 
         proc = _run_tool("compare-rev", "--repo", str(repo), "--base", base, "--head", explained)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("path-line-only\tclaude-code-user\t<HOME>/.claude/rules/aidlc.md", proc.stdout)
-        self.assertRegex(proc.stdout, r"pass-through\tantigravity-user\t<HOME>/\S+/README\.md")
+        self.assertIn(f"pass-through\tantigravity-user\t{AG_USER}README.md\n", proc.stdout)
+        self.assertRegex(proc.stdout, r"pass-through\tantigravity-project\t<PROJECT>/\S+/scripts/validate\.py\n")
         self.assertNotIn("FAIL\t", proc.stdout)
 
         _append(repo / "skills/workflow/SKILL.md", "\nbehaviour change\n")
@@ -240,6 +394,49 @@ class CompareRevTests(ParityTestCase):
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertRegex(proc.stdout, r"FAIL\tclaude-code-user\t<HOME>/\.claude/skills/workflow/SKILL\.md")
         self.assertRegex(proc.stdout, r"FAIL\tantigravity-project\t<PROJECT>/\S+/skills/workflow/SKILL\.md")
+        self.assertEqual(self.worktree_entries(repo), 1)
+
+    def test_fails_on_repo_lines_frozen_files_and_install_written_pass_through(self) -> None:
+        """Security 1 + 2, F-2: none of these may be explained away."""
+        repo = self.make_git_repo()
+        base = _git(repo, "rev-parse", "HEAD")
+        _mutate_install(repo, move_hook=True, drop_home_lines=True, append_plugin=True)
+        _append(repo / "README.md", "\nsource edit\n")
+        (repo / "scripts/hooks/gate_guard.py").unlink()
+        _git(repo, "commit", "-qam", "regressions")
+
+        proc = _run_tool("compare-rev", "--repo", str(repo), "--base", base)
+        out = proc.stdout
+        self.assertEqual(proc.returncode, 1, out + proc.stderr)
+        self.assertIn("FAIL\tclaude-code-project\t<PROJECT>/.claude/settings.json\n", out)
+        self.assertIn("FAIL\tclaude-code-user\t<HOME>/.claude/rules/aidlc.md\n", out)
+        for rel in ("scripts/hooks/gate_guard.py", "LICENSE", "README.md"):
+            self.assertIn(f"FAIL\tantigravity-user\t{AG_USER}{rel}\n", out)
+        self.assertIn(f"pass-through\tantigravity-user\t{AG_USER}scripts/install.py\n", out)
+        self.assertNotIn("path-line-only", out)
+        self.assertEqual(self.worktree_entries(repo), 1)
+
+    def test_git_env_and_repo_hooks_are_ignored(self) -> None:
+        """Security 6: GIT_DIR & co. are stripped and checkout hooks never run."""
+        repo = self.make_tmp() / "small"
+        repo.mkdir()
+        (repo / "a.txt").write_text("a\n", encoding="utf-8")
+        _git(repo, "init", "-q")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "one")
+        head = _git(repo, "rev-parse", "HEAD")
+        marker = repo.parent / "hook-ran"
+        hook = repo / ".git/hooks/post-checkout"
+        hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n", encoding="utf-8")
+        hook.chmod(0o755)
+        bogus = str(repo.parent / "bogus")
+        env = {"GIT_DIR": bogus, "GIT_WORK_TREE": bogus, "GIT_INDEX_FILE": bogus}
+        with mock.patch.dict(os.environ, env), mock.patch.object(
+            self.tool, "snapshot", return_value={"version": 1, "commands": {}}
+        ):
+            code, _lines = self.tool.compare_rev(repo, head, head)
+        self.assertEqual(code, 1)  # the stub snapshot has no commands
+        self.assertFalse(marker.exists())
         self.assertEqual(self.worktree_entries(repo), 1)
 
     def test_option_like_and_non_commit_revs_are_rejected(self) -> None:
@@ -264,11 +461,25 @@ class CompareRevTests(ParityTestCase):
             made.append(path)
             return path
 
+        events: list[str] = []
+        real_git, real_rmtree = self.tool._git, self.tool.shutil.rmtree
+
+        def tracking_git(*args, **kwargs):
+            events.append(" ".join(args[1:3]))
+            return real_git(*args, **kwargs)
+
+        def tracking_rmtree(*args, **kwargs):
+            events.append("rmtree")
+            return real_rmtree(*args, **kwargs)
+
         with mock.patch.object(self.tool, "snapshot", side_effect=RuntimeError("injected")), mock.patch.object(
             self.tool.tempfile, "mkdtemp", side_effect=tracking_mkdtemp
+        ), mock.patch.object(self.tool, "_git", side_effect=tracking_git), mock.patch.object(
+            self.tool.shutil, "rmtree", side_effect=tracking_rmtree
         ):
             with self.assertRaises(RuntimeError):
                 self.tool.compare_rev(repo, head, head)
+        self.assertLess(events.index("rmtree"), events.index("worktree prune"), events)
         self.assertEqual(self.worktree_entries(repo), 1)
         self.assertFalse((repo / ".git/worktrees").exists() and any((repo / ".git/worktrees").iterdir()))
         self.assertTrue(made)

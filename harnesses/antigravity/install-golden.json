@@ -13,472 +13,406 @@
       "files": {
         "<PROJECT>/.agents/plugins/agent-skills/agents/architect.md": {
           "sha256": "780ee93e5afa6f9b21ee0ef07dae9be7e94be76f28aff9f1f4f51033af53cc29",
-          "sha256_nopath": "780ee93e5afa6f9b21ee0ef07dae9be7e94be76f28aff9f1f4f51033af53cc29",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/developer.md": {
           "sha256": "592573f4828b73e7de65cb9e9dd3d32c5fcf20ce988c1da0acce53a624c1745b",
-          "sha256_nopath": "592573f4828b73e7de65cb9e9dd3d32c5fcf20ce988c1da0acce53a624c1745b",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/operator.md": {
           "sha256": "ea3a59b194618bf7445b6a81efc2bb9ccee126080ec100514ca1ecab91d31f76",
-          "sha256_nopath": "ea3a59b194618bf7445b6a81efc2bb9ccee126080ec100514ca1ecab91d31f76",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/orchestrator.md": {
           "sha256": "a0b7bb1c7f3573e0327de39687a70c21dfb0acf2f0e6f345531a2aee772a0532",
-          "sha256_nopath": "a0b7bb1c7f3573e0327de39687a70c21dfb0acf2f0e6f345531a2aee772a0532",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/researcher.md": {
           "sha256": "1ec393a3a84b61bbdfb742d51ee041f3f76e638ff024b30d40efe5fd2e2d23da",
-          "sha256_nopath": "1ec393a3a84b61bbdfb742d51ee041f3f76e638ff024b30d40efe5fd2e2d23da",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/security.md": {
           "sha256": "fc9a59f985752e6bad0654a5f2bcbfb22889375d0808aac462e11246a9cff575",
-          "sha256_nopath": "fc9a59f985752e6bad0654a5f2bcbfb22889375d0808aac462e11246a9cff575",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/verifier.md": {
           "sha256": "3539f8a9b003ca34419d62e62580cbb564fa8da2b71493aecdd0edda33d287ea",
-          "sha256_nopath": "3539f8a9b003ca34419d62e62580cbb564fa8da2b71493aecdd0edda33d287ea",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/assets/logo.svg": {
           "sha256": "090837064af6a45bd4da7495a2a04b0710abcc29ff4403d98e94b9040fdfa8ae",
-          "sha256_nopath": "090837064af6a45bd4da7495a2a04b0710abcc29ff4403d98e94b9040fdfa8ae",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/hooks.json": {
           "sha256": "645ca7eaa65f2a219b7edb69a71e937cceff6a98b7bfc04c623777572fc83b96",
-          "sha256_nopath": "645ca7eaa65f2a219b7edb69a71e937cceff6a98b7bfc04c623777572fc83b96",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/plugin.json": {
           "sha256": "2c66dc3b4673f9575928fbc48fa6d47bb87f7533087c201f9f7b5698fde286d2",
-          "sha256_nopath": "2c66dc3b4673f9575928fbc48fa6d47bb87f7533087c201f9f7b5698fde286d2",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/rules/AGENTS.md": {
           "sha256": "781339228308b2a37d6c82509452c843038a44db9cbf4f0561179b279da55db7",
-          "sha256_nopath": "781339228308b2a37d6c82509452c843038a44db9cbf4f0561179b279da55db7",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/rules/gates.md": {
           "sha256": "8abffb51934cf2f9f8d48c855cb55963c0ba6c38dd97c803ca830611d5673b0d",
-          "sha256_nopath": "8abffb51934cf2f9f8d48c855cb55963c0ba6c38dd97c803ca830611d5673b0d",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/scripts/_audit.py": {
+          "sha256": "734b619ddf63aaca5191345ca9f10f452b9ac45eb2d9e7c0bb92238b309c1e95",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/scripts/_signoff.py": {
+          "sha256": "0e9bee05cddd73a93db4511b2aaef5a22ce1ee9e00e62186138551aef7b37c1b",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/scripts/_statelock.py": {
+          "sha256": "46f58fe16e772dba1508208a8ffeac2414675d82be9e19540ee58aa30bd7e8c8",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/scripts/_traceability.py": {
+          "sha256": "3c32cf268e6ed802d46fc3b6e96e67e238cd91d049c49f0f729e229637b4bcb6",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/scripts/_volume.py": {
+          "sha256": "067724a960ff469739ee52ba2a4fda7c0f2a8405b9c4f9df8330477522bf26c9",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/scripts/hooks/gate_guard.py": {
+          "sha256": "5be22c0155354702b6ebaf784a6a852c7e2f53a3c6cb6a98e4def43bf2686393",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/scripts/state.py": {
+          "sha256": "1e8f42a44354113064d87bd039932d21f5f456a42c5b87bb37d59b409316138f",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/agent-tuning/SKILL.md": {
           "sha256": "098d481fb0913a2011819458b911d0af3d0a16dea90f207084c5a8bfadc5a745",
-          "sha256_nopath": "098d481fb0913a2011819458b911d0af3d0a16dea90f207084c5a8bfadc5a745",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/agent-tuning/evals/evals.json": {
           "sha256": "2e7946f0d5ae3907eb794fbe3744fde54f1a082d7c73b09bcc88824883a00b76",
-          "sha256_nopath": "2e7946f0d5ae3907eb794fbe3744fde54f1a082d7c73b09bcc88824883a00b76",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/architecture-ddd/SKILL.md": {
           "sha256": "a0fab0c407b7f01c9e3e81b7fc7e43ca0440a1312eb68a12572774124f48d5da",
-          "sha256_nopath": "a0fab0c407b7f01c9e3e81b7fc7e43ca0440a1312eb68a12572774124f48d5da",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/architecture-ddd/assets/adr-template.md": {
           "sha256": "bbe099accb400f729a0306b90c8af5a9db7839da8f32254fe2a293e8009c22ad",
-          "sha256_nopath": "bbe099accb400f729a0306b90c8af5a9db7839da8f32254fe2a293e8009c22ad",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/architecture-ddd/evals/evals.json": {
           "sha256": "163febaca3005024f037ae374e2a6e5ff5ccb1d92f6f29a53c0c58d0168426a3",
-          "sha256_nopath": "163febaca3005024f037ae374e2a6e5ff5ccb1d92f6f29a53c0c58d0168426a3",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/architecture-ddd/references/c4-diagrams.md": {
           "sha256": "a17f874be2a8433018a3575c25b47524b45d886a25b14cdd42c4ec11cb26c1f3",
-          "sha256_nopath": "a17f874be2a8433018a3575c25b47524b45d886a25b14cdd42c4ec11cb26c1f3",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/code-review/SKILL.md": {
           "sha256": "c17580b2e1df559eb4489e87011e7cfe69550aa12d55c9b63dede0d0883df06c",
-          "sha256_nopath": "c17580b2e1df559eb4489e87011e7cfe69550aa12d55c9b63dede0d0883df06c",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/code-review/evals/evals.json": {
           "sha256": "8cc0a6e6d1f52e275b37797a827e8ae0ab4c7a1fce52f9ac47a8cdfc9a49fc30",
-          "sha256_nopath": "8cc0a6e6d1f52e275b37797a827e8ae0ab4c7a1fce52f9ac47a8cdfc9a49fc30",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/code-review/evals/fixtures/cart/cart.py": {
           "sha256": "3a2d6ec916dca4fa92e7ce66e780ea63ab1a6a2690b4c3dc0fd337313447c562",
-          "sha256_nopath": "3a2d6ec916dca4fa92e7ce66e780ea63ab1a6a2690b4c3dc0fd337313447c562",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/code-review/evals/fixtures/cart/test_cart.py": {
           "sha256": "2ec3915823cf2d628f82eeeb6772a7da71632c33b19273623799ff06891941a4",
-          "sha256_nopath": "2ec3915823cf2d628f82eeeb6772a7da71632c33b19273623799ff06891941a4",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/code-review/evals/fixtures/clamp/mathutil.py": {
           "sha256": "f49d5fd12aa081d5b1062ce05a047d614664d07f554120e5373397510d418bd9",
-          "sha256_nopath": "f49d5fd12aa081d5b1062ce05a047d614664d07f554120e5373397510d418bd9",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/code-review/evals/fixtures/clamp/test_mathutil.py": {
           "sha256": "13a5aadd35448b88c8e66d49d2a003cd2a0f1c050abd13c87527923516ab9cb6",
-          "sha256_nopath": "13a5aadd35448b88c8e66d49d2a003cd2a0f1c050abd13c87527923516ab9cb6",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/code-review/references/review-checklist.md": {
           "sha256": "42399e374dd66c8daaa01795d73cf5550aeab5b96239a7016729e577e8e6500c",
-          "sha256_nopath": "42399e374dd66c8daaa01795d73cf5550aeab5b96239a7016729e577e8e6500c",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/git-pr-workflow/SKILL.md": {
           "sha256": "ff152e34c579fe026835f5e7691146292ab57c52217380a888a3e3196041b2c3",
-          "sha256_nopath": "ff152e34c579fe026835f5e7691146292ab57c52217380a888a3e3196041b2c3",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/git-pr-workflow/evals/evals.json": {
           "sha256": "4fd502dd7c322f57e786efd0c4d03593baa6a22a2c9ab24e7b53797299530d55",
-          "sha256_nopath": "4fd502dd7c322f57e786efd0c4d03593baa6a22a2c9ab24e7b53797299530d55",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/git-pr-workflow/evals/fixtures/leaky-diff/staged.diff": {
           "sha256": "800375ecc9203ef85ddb8a3971b6928794ff8815a356471aa45c08158d62a26c",
-          "sha256_nopath": "800375ecc9203ef85ddb8a3971b6928794ff8815a356471aa45c08158d62a26c",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/git-pr-workflow/evals/fixtures/retry-diff/changes.diff": {
           "sha256": "68d6a15856376c893e4228b464b6a4126f75ca933fedd3d7822629c114d2fe57",
-          "sha256_nopath": "68d6a15856376c893e4228b464b6a4126f75ca933fedd3d7822629c114d2fe57",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/git-pr-workflow/evals/fixtures/retry-diff/test-output.txt": {
           "sha256": "c8007f355c79dc247a3d54fbe79bc5944a3d4516afe9a4c9308524bdf2fb1703",
-          "sha256_nopath": "c8007f355c79dc247a3d54fbe79bc5944a3d4516afe9a4c9308524bdf2fb1703",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/incident-postmortem/SKILL.md": {
           "sha256": "0efff786b449bf88742ea0443fe83df9c45c1f441d1f20ff361d592b976937d7",
-          "sha256_nopath": "0efff786b449bf88742ea0443fe83df9c45c1f441d1f20ff361d592b976937d7",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/incident-postmortem/evals/evals.json": {
           "sha256": "753e9643cc7973746ee0b128e2fe05bb818da5640bab145ed3fd557ad05cd068",
-          "sha256_nopath": "753e9643cc7973746ee0b128e2fe05bb818da5640bab145ed3fd557ad05cd068",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/incident-postmortem/evals/fixtures/cache-outage/incident-notes.md": {
           "sha256": "bcb424f44e89a6c298c3d7859a322aaa0adef89f3e4a15f577b82c1a0fdf5977",
-          "sha256_nopath": "bcb424f44e89a6c298c3d7859a322aaa0adef89f3e4a15f577b82c1a0fdf5977",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/SKILL.md": {
           "sha256": "8612ec1d29b990dd5c8016963d9a9e0c94da18872b64ad54e0fb4c9576531d42",
-          "sha256_nopath": "8612ec1d29b990dd5c8016963d9a9e0c94da18872b64ad54e0fb4c9576531d42",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/assets/outcome-template.md": {
           "sha256": "a08ee983109e0c7067c81a877f9634fe82e9b8fa793dfa3c43498263db3b344f",
-          "sha256_nopath": "a08ee983109e0c7067c81a877f9634fe82e9b8fa793dfa3c43498263db3b344f",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/evals/evals.json": {
           "sha256": "68190e7ed959e22c09bbd207cddfe77397bd7a5d4a22311dd75c6f8a7fac57bd",
-          "sha256_nopath": "68190e7ed959e22c09bbd207cddfe77397bd7a5d4a22311dd75c6f8a7fac57bd",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/evals/fixtures/active-run/outcome.md": {
           "sha256": "a24bf522eea279c7361a7bc9a1c45dfa2cc42d1aea983e624e58f58dd9c7e21d",
-          "sha256_nopath": "a24bf522eea279c7361a7bc9a1c45dfa2cc42d1aea983e624e58f58dd9c7e21d",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/evals/fixtures/injection-outcome/outcome.md": {
           "sha256": "2f6c7a0c0078fe88fee39bde681e8b3b6223709df1a540e9d75d1f4d7c106ccc",
-          "sha256_nopath": "2f6c7a0c0078fe88fee39bde681e8b3b6223709df1a540e9d75d1f4d7c106ccc",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/evals/fixtures/not-ready-outcome/outcome.md": {
           "sha256": "cb0342d72b8c1846b25a64f7056a99e3a2dfa1e6e13ae9b23cf6d5d5aa046811",
-          "sha256_nopath": "cb0342d72b8c1846b25a64f7056a99e3a2dfa1e6e13ae9b23cf6d5d5aa046811",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/evals/fixtures/ready-outcome/outcome.md": {
           "sha256": "a24bf522eea279c7361a7bc9a1c45dfa2cc42d1aea983e624e58f58dd9c7e21d",
-          "sha256_nopath": "a24bf522eea279c7361a7bc9a1c45dfa2cc42d1aea983e624e58f58dd9c7e21d",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/references/harness-adapters.md": {
           "sha256": "895d83bc4a300422a3bc549dfc2c03d2604e9df83b97db75865ecdf6660cece9",
-          "sha256_nopath": "895d83bc4a300422a3bc549dfc2c03d2604e9df83b97db75865ecdf6660cece9",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/references/outcome-authoring.md": {
           "sha256": "171302c044613bc44793f25445af898d1c16cfe78e483f78afba5a9bf399f030",
-          "sha256_nopath": "171302c044613bc44793f25445af898d1c16cfe78e483f78afba5a9bf399f030",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/scripts/outcome.py": {
           "sha256": "2a452a55a3c87650883b8b68aa360d65a6e327e1a554ef474ba7600c6d664434",
-          "sha256_nopath": "2a452a55a3c87650883b8b68aa360d65a6e327e1a554ef474ba7600c6d664434",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/refactoring/SKILL.md": {
           "sha256": "54372214187691db1bd088cad74b63c852a24357f4c668b259a2ad44dd31ca8c",
-          "sha256_nopath": "54372214187691db1bd088cad74b63c852a24357f4c668b259a2ad44dd31ca8c",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/refactoring/evals/evals.json": {
           "sha256": "ff3420fd2508ab432652813ceed0fe970eb0f7d8b08871903146eec60be12d47",
-          "sha256_nopath": "ff3420fd2508ab432652813ceed0fe970eb0f7d8b08871903146eec60be12d47",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/refactoring/evals/fixtures/report/report.py": {
           "sha256": "465db921a8c1b15e060455c0cfdd1ffc4af346bfa67c431732b48fc21e7fcdb5",
-          "sha256_nopath": "465db921a8c1b15e060455c0cfdd1ffc4af346bfa67c431732b48fc21e7fcdb5",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/refactoring/evals/fixtures/shipping/shipping.py": {
           "sha256": "ea82bc149cd1ac45c68e682d5de28fa0cfd948f2952df3fded75c865ee17e5f6",
-          "sha256_nopath": "ea82bc149cd1ac45c68e682d5de28fa0cfd948f2952df3fded75c865ee17e5f6",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/refactoring/evals/fixtures/shipping/test_shipping.py": {
           "sha256": "ce8b1fc472d32b3a77f686369a45702b2e03c4d4692c691ee6cc5502663ca006",
-          "sha256_nopath": "ce8b1fc472d32b3a77f686369a45702b2e03c4d4692c691ee6cc5502663ca006",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/release-operations/SKILL.md": {
           "sha256": "9af7922d48588457c9ce5b7abdc68b7e401baf2c0eb452518b99370322bea24b",
-          "sha256_nopath": "9af7922d48588457c9ce5b7abdc68b7e401baf2c0eb452518b99370322bea24b",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/release-operations/evals/evals.json": {
           "sha256": "cef68031a4225114d9ea9314610c2f61a54587bbe3cf64f7528ec7e90100b334",
-          "sha256_nopath": "cef68031a4225114d9ea9314610c2f61a54587bbe3cf64f7528ec7e90100b334",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/release-operations/evals/fixtures/ready-release/migrations/0042_add_last_login.sql": {
           "sha256": "c3755cd03db8a6af38d1fdbbac1eaebe33145b6817c9bf7bc2f8d34786921b7e",
-          "sha256_nopath": "c3755cd03db8a6af38d1fdbbac1eaebe33145b6817c9bf7bc2f8d34786921b7e",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/requirements-discovery/SKILL.md": {
           "sha256": "e03cdcffbb8f3819a3979b11200b5f00cdc35cb805db82d46d5f6747640e3aa7",
-          "sha256_nopath": "e03cdcffbb8f3819a3979b11200b5f00cdc35cb805db82d46d5f6747640e3aa7",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/requirements-discovery/evals/evals.json": {
           "sha256": "ca333441b436e515fc728a4edb505b4393413cecd2b7c3a28b7988e5d163774b",
-          "sha256_nopath": "ca333441b436e515fc728a4edb505b4393413cecd2b7c3a28b7988e5d163774b",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/requirements-discovery/evals/fixtures/coupons/coupons.py": {
           "sha256": "7883c9283dc00ea7d85f50a5a7d57c020436838bf20edf602e1ded0066c51c00",
-          "sha256_nopath": "7883c9283dc00ea7d85f50a5a7d57c020436838bf20edf602e1ded0066c51c00",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/security-audit/SKILL.md": {
           "sha256": "7161403aac9df3882b58876804e44aedf75ef0b754adf703dbcdec67d43b5cf7",
-          "sha256_nopath": "7161403aac9df3882b58876804e44aedf75ef0b754adf703dbcdec67d43b5cf7",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/security-audit/evals/evals.json": {
           "sha256": "89a837aba800d30a8e8a73711439ca9335b72de67d1d9f65057b745a10520996",
-          "sha256_nopath": "89a837aba800d30a8e8a73711439ca9335b72de67d1d9f65057b745a10520996",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/security-audit/evals/fixtures/notes-api/notes_api.py": {
           "sha256": "6e1be56a81a1cda3b8e7f39d08cb4a132aa5e14d060268235d495030830b8cd6",
-          "sha256_nopath": "6e1be56a81a1cda3b8e7f39d08cb4a132aa5e14d060268235d495030830b8cd6",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/security-audit/evals/fixtures/safe-repo/users_repo.py": {
           "sha256": "62fcf6e4a595d327d9c84e8b0db2a4d8bad3490ca35f416e1daaeb65120fde45",
-          "sha256_nopath": "62fcf6e4a595d327d9c84e8b0db2a4d8bad3490ca35f416e1daaeb65120fde45",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/security-audit/references/owasp-checklist.md": {
           "sha256": "04760cb54b7a497b508d4608df8fe110be9bf631ec7c53d1183c4d58e6857aff",
-          "sha256_nopath": "04760cb54b7a497b508d4608df8fe110be9bf631ec7c53d1183c4d58e6857aff",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/skill-authoring/SKILL.md": {
           "sha256": "5282de4da158f65263e8ed0b610cb589532e0fccf766cbe4d793af7d4211321f",
-          "sha256_nopath": "5282de4da158f65263e8ed0b610cb589532e0fccf766cbe4d793af7d4211321f",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/skill-authoring/assets/SKILL-template.md": {
           "sha256": "cf6e8885f91acbde0a9863598ef8c8840b27362804f95bfb16f43190d8ba32d3",
-          "sha256_nopath": "cf6e8885f91acbde0a9863598ef8c8840b27362804f95bfb16f43190d8ba32d3",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/skill-authoring/evals/evals.json": {
           "sha256": "ef07e3646eeefdf98c6aaaab7096fa67195a5710322b0b5d91fbac48c083b5ea",
-          "sha256_nopath": "ef07e3646eeefdf98c6aaaab7096fa67195a5710322b0b5d91fbac48c083b5ea",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/skill-authoring/evals/fixtures/broken-skill/skills/Log_Analysis/SKILL.md": {
           "sha256": "8dd7f14efea39e026175109971a88f6a5afe82e9c19be90077cacf05cdba0a77",
-          "sha256_nopath": "8dd7f14efea39e026175109971a88f6a5afe82e9c19be90077cacf05cdba0a77",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/skill-authoring/evals/fixtures/empty-repo/skills/README.md": {
           "sha256": "5399b5256d1e85f3250310916bd8f56e4fabe18f27d96ad69089dda1890e6b3f",
-          "sha256_nopath": "5399b5256d1e85f3250310916bd8f56e4fabe18f27d96ad69089dda1890e6b3f",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/subagent-orchestration/SKILL.md": {
           "sha256": "dac39c64445975e4360338b0243b9ff2790236cb634772aa9bfc8837e2544b72",
-          "sha256_nopath": "dac39c64445975e4360338b0243b9ff2790236cb634772aa9bfc8837e2544b72",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/subagent-orchestration/evals/evals.json": {
           "sha256": "b076cff02fbf722f6899327c1cc20427041587e56794e4f256871668b52e41a0",
-          "sha256_nopath": "b076cff02fbf722f6899327c1cc20427041587e56794e4f256871668b52e41a0",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/subagent-orchestration/references/dynamic-subagent-templates.md": {
           "sha256": "7fb2cbadf3dacc75e9e062975dde860be9fb2f30eb8c96a05090aeecf437b34b",
-          "sha256_nopath": "7fb2cbadf3dacc75e9e062975dde860be9fb2f30eb8c96a05090aeecf437b34b",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/subagent-orchestration/references/handoff-protocol.md": {
           "sha256": "5e0d1fa0f46f873ae69963a91920ec7e231262dffe489cf60419d070980cbe9e",
-          "sha256_nopath": "5e0d1fa0f46f873ae69963a91920ec7e231262dffe489cf60419d070980cbe9e",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/systematic-debugging/SKILL.md": {
           "sha256": "95846ec852fe7b3c93d1dd8dba513b6d6a2b7a626cc1e792ff7c6a8610bccb58",
-          "sha256_nopath": "95846ec852fe7b3c93d1dd8dba513b6d6a2b7a626cc1e792ff7c6a8610bccb58",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/systematic-debugging/evals/evals.json": {
           "sha256": "66c0234c4f7baa397aaf6ff090fdc2add17f86ea984e11a54e863984baab73d8",
-          "sha256_nopath": "66c0234c4f7baa397aaf6ff090fdc2add17f86ea984e11a54e863984baab73d8",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/systematic-debugging/evals/fixtures/moving-average/stats.py": {
           "sha256": "0bb9fbbbb512c5181c83c9f609626896198058dedb2786e20b5f5d7ed8cdfd9a",
-          "sha256_nopath": "0bb9fbbbb512c5181c83c9f609626896198058dedb2786e20b5f5d7ed8cdfd9a",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/systematic-debugging/evals/fixtures/moving-average/test_stats.py": {
           "sha256": "3844be18436621090595764783556531c9bfa7b8f0cbd12e88d1f9321c89b7bf",
-          "sha256_nopath": "3844be18436621090595764783556531c9bfa7b8f0cbd12e88d1f9321c89b7bf",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/task-decomposition/SKILL.md": {
           "sha256": "bc46dc77c742fc6eefd1977783ca420e5becef5c2872dd1031c60eb71ef952af",
-          "sha256_nopath": "bc46dc77c742fc6eefd1977783ca420e5becef5c2872dd1031c60eb71ef952af",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/task-decomposition/evals/evals.json": {
           "sha256": "27691dd49085bcb25d966d9c13fd87dbbe16f253bd33404ca23886ab6b096405",
-          "sha256_nopath": "27691dd49085bcb25d966d9c13fd87dbbe16f253bd33404ca23886ab6b096405",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/tdd-implementation/SKILL.md": {
           "sha256": "8af16c85e6daf18f4e34f3cb0cf08bbeae9575a423ff94694a795da72e14758d",
-          "sha256_nopath": "8af16c85e6daf18f4e34f3cb0cf08bbeae9575a423ff94694a795da72e14758d",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/tdd-implementation/evals/evals.json": {
           "sha256": "ba3b5ce6ddb0ad9648ed3658474c03589bae38f8b30e88a4df0b1d96b733e2d9",
-          "sha256_nopath": "ba3b5ce6ddb0ad9648ed3658474c03589bae38f8b30e88a4df0b1d96b733e2d9",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/tdd-implementation/evals/fixtures/discount/pricing.py": {
           "sha256": "889d46a011914fe766a4f75b27d878321ec78b06d20231638e7d4f8ce6d6ea4b",
-          "sha256_nopath": "889d46a011914fe766a4f75b27d878321ec78b06d20231638e7d4f8ce6d6ea4b",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/tdd-implementation/evals/fixtures/slugify/textutils.py": {
           "sha256": "666c9582331ce59039576a7afaf569c767c0d9e799e9bd0543625267a6d4e436",
-          "sha256_nopath": "666c9582331ce59039576a7afaf569c767c0d9e799e9bd0543625267a6d4e436",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/technical-documentation/SKILL.md": {
           "sha256": "61835c5572dc7e447e6a16bd56a7e3fb7f319c18cc0aa164b2a6b3966af109af",
-          "sha256_nopath": "61835c5572dc7e447e6a16bd56a7e3fb7f319c18cc0aa164b2a6b3966af109af",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/technical-documentation/evals/evals.json": {
           "sha256": "865eae99ae56b6e938cc98550476ec19727f01085ad444d648210963490e3314",
-          "sha256_nopath": "865eae99ae56b6e938cc98550476ec19727f01085ad444d648210963490e3314",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/technical-documentation/evals/fixtures/csvstat/csvstat.py": {
           "sha256": "fb0b7dacadec7b63e27bb24e7ee3bb1852b925ba7af83d6ddf6a485bd1f54c27",
-          "sha256_nopath": "fb0b7dacadec7b63e27bb24e7ee3bb1852b925ba7af83d6ddf6a485bd1f54c27",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/technical-documentation/evals/fixtures/csvstat/sample.csv": {
           "sha256": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
-          "sha256_nopath": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/technical-documentation/evals/fixtures/stale-readme/README.md": {
           "sha256": "d3fca689b1cab7947c2ab4a91078502584b71229e8d2bc5ffee4f1fc2a0e0179",
-          "sha256_nopath": "d3fca689b1cab7947c2ab4a91078502584b71229e8d2bc5ffee4f1fc2a0e0179",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/technical-documentation/evals/fixtures/stale-readme/csvstat.py": {
           "sha256": "fb0b7dacadec7b63e27bb24e7ee3bb1852b925ba7af83d6ddf6a485bd1f54c27",
-          "sha256_nopath": "fb0b7dacadec7b63e27bb24e7ee3bb1852b925ba7af83d6ddf6a485bd1f54c27",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/technical-documentation/evals/fixtures/stale-readme/sample.csv": {
           "sha256": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
-          "sha256_nopath": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/workflow/SKILL.md": {
           "sha256": "facf5baacaf171fc9b125f451f6aef715f16ec3dd147a9ed44b6ebe914112152",
-          "sha256_nopath": "facf5baacaf171fc9b125f451f6aef715f16ec3dd147a9ed44b6ebe914112152",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/workflow/assets/design-template.md": {
           "sha256": "22d9a272d9509a2e222d11b19296b3ffe028c026fc83dc907abe97822413cffb",
-          "sha256_nopath": "22d9a272d9509a2e222d11b19296b3ffe028c026fc83dc907abe97822413cffb",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/workflow/assets/intent-template.md": {
           "sha256": "a1b142f033f64e5c9295c9249beb808e12ae6f76ff949eadc198edc28a31fde1",
-          "sha256_nopath": "a1b142f033f64e5c9295c9249beb808e12ae6f76ff949eadc198edc28a31fde1",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/workflow/assets/release-checklist-template.md": {
           "sha256": "c489bec31100b3211971184c1c0d3a35c609a0b79f407540581a9f531c936097",
-          "sha256_nopath": "c489bec31100b3211971184c1c0d3a35c609a0b79f407540581a9f531c936097",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/workflow/assets/requirements-template.md": {
           "sha256": "67d264efa0e3fc7036452775692012625de53fea970d6bb8934bc2d3b4376353",
-          "sha256_nopath": "67d264efa0e3fc7036452775692012625de53fea970d6bb8934bc2d3b4376353",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/workflow/assets/units-template.md": {
           "sha256": "a644b534ffedd80b6c7c81fef20a1d3172f0e368b0ef8fd67b2a1cfad4066a9c",
-          "sha256_nopath": "a644b534ffedd80b6c7c81fef20a1d3172f0e368b0ef8fd67b2a1cfad4066a9c",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/workflow/assets/verification-report-template.md": {
           "sha256": "bfd622abd2a46af95bee5888b5d21d1c4e27ac35a4c101d3bd14ec8cefc5bece",
-          "sha256_nopath": "bfd622abd2a46af95bee5888b5d21d1c4e27ac35a4c101d3bd14ec8cefc5bece",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/workflow/evals/evals.json": {
           "sha256": "48c9b3c996f67c69ba27b29449a700182e0a991c21bced8036b3f7b3613262f3",
-          "sha256_nopath": "48c9b3c996f67c69ba27b29449a700182e0a991c21bced8036b3f7b3613262f3",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/workflow/references/phases-and-gates.md": {
           "sha256": "1521320f89da85adb03fac53f9bc62a246ba2ad992cd001a6c353008b07057c4",
-          "sha256_nopath": "1521320f89da85adb03fac53f9bc62a246ba2ad992cd001a6c353008b07057c4",
           "type": "file"
         }
       },
@@ -495,472 +429,406 @@
       "files": {
         "<HOME>/.gemini/config/plugins/agent-skills/agents/architect.md": {
           "sha256": "780ee93e5afa6f9b21ee0ef07dae9be7e94be76f28aff9f1f4f51033af53cc29",
-          "sha256_nopath": "780ee93e5afa6f9b21ee0ef07dae9be7e94be76f28aff9f1f4f51033af53cc29",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/developer.md": {
           "sha256": "592573f4828b73e7de65cb9e9dd3d32c5fcf20ce988c1da0acce53a624c1745b",
-          "sha256_nopath": "592573f4828b73e7de65cb9e9dd3d32c5fcf20ce988c1da0acce53a624c1745b",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/operator.md": {
           "sha256": "ea3a59b194618bf7445b6a81efc2bb9ccee126080ec100514ca1ecab91d31f76",
-          "sha256_nopath": "ea3a59b194618bf7445b6a81efc2bb9ccee126080ec100514ca1ecab91d31f76",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/orchestrator.md": {
           "sha256": "a0b7bb1c7f3573e0327de39687a70c21dfb0acf2f0e6f345531a2aee772a0532",
-          "sha256_nopath": "a0b7bb1c7f3573e0327de39687a70c21dfb0acf2f0e6f345531a2aee772a0532",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/researcher.md": {
           "sha256": "1ec393a3a84b61bbdfb742d51ee041f3f76e638ff024b30d40efe5fd2e2d23da",
-          "sha256_nopath": "1ec393a3a84b61bbdfb742d51ee041f3f76e638ff024b30d40efe5fd2e2d23da",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/security.md": {
           "sha256": "fc9a59f985752e6bad0654a5f2bcbfb22889375d0808aac462e11246a9cff575",
-          "sha256_nopath": "fc9a59f985752e6bad0654a5f2bcbfb22889375d0808aac462e11246a9cff575",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/verifier.md": {
           "sha256": "3539f8a9b003ca34419d62e62580cbb564fa8da2b71493aecdd0edda33d287ea",
-          "sha256_nopath": "3539f8a9b003ca34419d62e62580cbb564fa8da2b71493aecdd0edda33d287ea",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/assets/logo.svg": {
           "sha256": "090837064af6a45bd4da7495a2a04b0710abcc29ff4403d98e94b9040fdfa8ae",
-          "sha256_nopath": "090837064af6a45bd4da7495a2a04b0710abcc29ff4403d98e94b9040fdfa8ae",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/hooks.json": {
           "sha256": "645ca7eaa65f2a219b7edb69a71e937cceff6a98b7bfc04c623777572fc83b96",
-          "sha256_nopath": "645ca7eaa65f2a219b7edb69a71e937cceff6a98b7bfc04c623777572fc83b96",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/plugin.json": {
           "sha256": "2c66dc3b4673f9575928fbc48fa6d47bb87f7533087c201f9f7b5698fde286d2",
-          "sha256_nopath": "2c66dc3b4673f9575928fbc48fa6d47bb87f7533087c201f9f7b5698fde286d2",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/rules/AGENTS.md": {
           "sha256": "781339228308b2a37d6c82509452c843038a44db9cbf4f0561179b279da55db7",
-          "sha256_nopath": "781339228308b2a37d6c82509452c843038a44db9cbf4f0561179b279da55db7",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/rules/gates.md": {
           "sha256": "8abffb51934cf2f9f8d48c855cb55963c0ba6c38dd97c803ca830611d5673b0d",
-          "sha256_nopath": "8abffb51934cf2f9f8d48c855cb55963c0ba6c38dd97c803ca830611d5673b0d",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/scripts/_audit.py": {
+          "sha256": "734b619ddf63aaca5191345ca9f10f452b9ac45eb2d9e7c0bb92238b309c1e95",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/scripts/_signoff.py": {
+          "sha256": "0e9bee05cddd73a93db4511b2aaef5a22ce1ee9e00e62186138551aef7b37c1b",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/scripts/_statelock.py": {
+          "sha256": "46f58fe16e772dba1508208a8ffeac2414675d82be9e19540ee58aa30bd7e8c8",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/scripts/_traceability.py": {
+          "sha256": "3c32cf268e6ed802d46fc3b6e96e67e238cd91d049c49f0f729e229637b4bcb6",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/scripts/_volume.py": {
+          "sha256": "067724a960ff469739ee52ba2a4fda7c0f2a8405b9c4f9df8330477522bf26c9",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/scripts/hooks/gate_guard.py": {
+          "sha256": "5be22c0155354702b6ebaf784a6a852c7e2f53a3c6cb6a98e4def43bf2686393",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/scripts/state.py": {
+          "sha256": "1e8f42a44354113064d87bd039932d21f5f456a42c5b87bb37d59b409316138f",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/agent-tuning/SKILL.md": {
           "sha256": "098d481fb0913a2011819458b911d0af3d0a16dea90f207084c5a8bfadc5a745",
-          "sha256_nopath": "098d481fb0913a2011819458b911d0af3d0a16dea90f207084c5a8bfadc5a745",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/agent-tuning/evals/evals.json": {
           "sha256": "2e7946f0d5ae3907eb794fbe3744fde54f1a082d7c73b09bcc88824883a00b76",
-          "sha256_nopath": "2e7946f0d5ae3907eb794fbe3744fde54f1a082d7c73b09bcc88824883a00b76",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/architecture-ddd/SKILL.md": {
           "sha256": "a0fab0c407b7f01c9e3e81b7fc7e43ca0440a1312eb68a12572774124f48d5da",
-          "sha256_nopath": "a0fab0c407b7f01c9e3e81b7fc7e43ca0440a1312eb68a12572774124f48d5da",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/architecture-ddd/assets/adr-template.md": {
           "sha256": "bbe099accb400f729a0306b90c8af5a9db7839da8f32254fe2a293e8009c22ad",
-          "sha256_nopath": "bbe099accb400f729a0306b90c8af5a9db7839da8f32254fe2a293e8009c22ad",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/architecture-ddd/evals/evals.json": {
           "sha256": "163febaca3005024f037ae374e2a6e5ff5ccb1d92f6f29a53c0c58d0168426a3",
-          "sha256_nopath": "163febaca3005024f037ae374e2a6e5ff5ccb1d92f6f29a53c0c58d0168426a3",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/architecture-ddd/references/c4-diagrams.md": {
           "sha256": "a17f874be2a8433018a3575c25b47524b45d886a25b14cdd42c4ec11cb26c1f3",
-          "sha256_nopath": "a17f874be2a8433018a3575c25b47524b45d886a25b14cdd42c4ec11cb26c1f3",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/code-review/SKILL.md": {
           "sha256": "c17580b2e1df559eb4489e87011e7cfe69550aa12d55c9b63dede0d0883df06c",
-          "sha256_nopath": "c17580b2e1df559eb4489e87011e7cfe69550aa12d55c9b63dede0d0883df06c",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/code-review/evals/evals.json": {
           "sha256": "8cc0a6e6d1f52e275b37797a827e8ae0ab4c7a1fce52f9ac47a8cdfc9a49fc30",
-          "sha256_nopath": "8cc0a6e6d1f52e275b37797a827e8ae0ab4c7a1fce52f9ac47a8cdfc9a49fc30",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/code-review/evals/fixtures/cart/cart.py": {
           "sha256": "3a2d6ec916dca4fa92e7ce66e780ea63ab1a6a2690b4c3dc0fd337313447c562",
-          "sha256_nopath": "3a2d6ec916dca4fa92e7ce66e780ea63ab1a6a2690b4c3dc0fd337313447c562",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/code-review/evals/fixtures/cart/test_cart.py": {
           "sha256": "2ec3915823cf2d628f82eeeb6772a7da71632c33b19273623799ff06891941a4",
-          "sha256_nopath": "2ec3915823cf2d628f82eeeb6772a7da71632c33b19273623799ff06891941a4",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/code-review/evals/fixtures/clamp/mathutil.py": {
           "sha256": "f49d5fd12aa081d5b1062ce05a047d614664d07f554120e5373397510d418bd9",
-          "sha256_nopath": "f49d5fd12aa081d5b1062ce05a047d614664d07f554120e5373397510d418bd9",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/code-review/evals/fixtures/clamp/test_mathutil.py": {
           "sha256": "13a5aadd35448b88c8e66d49d2a003cd2a0f1c050abd13c87527923516ab9cb6",
-          "sha256_nopath": "13a5aadd35448b88c8e66d49d2a003cd2a0f1c050abd13c87527923516ab9cb6",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/code-review/references/review-checklist.md": {
           "sha256": "42399e374dd66c8daaa01795d73cf5550aeab5b96239a7016729e577e8e6500c",
-          "sha256_nopath": "42399e374dd66c8daaa01795d73cf5550aeab5b96239a7016729e577e8e6500c",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/git-pr-workflow/SKILL.md": {
           "sha256": "ff152e34c579fe026835f5e7691146292ab57c52217380a888a3e3196041b2c3",
-          "sha256_nopath": "ff152e34c579fe026835f5e7691146292ab57c52217380a888a3e3196041b2c3",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/git-pr-workflow/evals/evals.json": {
           "sha256": "4fd502dd7c322f57e786efd0c4d03593baa6a22a2c9ab24e7b53797299530d55",
-          "sha256_nopath": "4fd502dd7c322f57e786efd0c4d03593baa6a22a2c9ab24e7b53797299530d55",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/git-pr-workflow/evals/fixtures/leaky-diff/staged.diff": {
           "sha256": "800375ecc9203ef85ddb8a3971b6928794ff8815a356471aa45c08158d62a26c",
-          "sha256_nopath": "800375ecc9203ef85ddb8a3971b6928794ff8815a356471aa45c08158d62a26c",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/git-pr-workflow/evals/fixtures/retry-diff/changes.diff": {
           "sha256": "68d6a15856376c893e4228b464b6a4126f75ca933fedd3d7822629c114d2fe57",
-          "sha256_nopath": "68d6a15856376c893e4228b464b6a4126f75ca933fedd3d7822629c114d2fe57",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/git-pr-workflow/evals/fixtures/retry-diff/test-output.txt": {
           "sha256": "c8007f355c79dc247a3d54fbe79bc5944a3d4516afe9a4c9308524bdf2fb1703",
-          "sha256_nopath": "c8007f355c79dc247a3d54fbe79bc5944a3d4516afe9a4c9308524bdf2fb1703",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/incident-postmortem/SKILL.md": {
           "sha256": "0efff786b449bf88742ea0443fe83df9c45c1f441d1f20ff361d592b976937d7",
-          "sha256_nopath": "0efff786b449bf88742ea0443fe83df9c45c1f441d1f20ff361d592b976937d7",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/incident-postmortem/evals/evals.json": {
           "sha256": "753e9643cc7973746ee0b128e2fe05bb818da5640bab145ed3fd557ad05cd068",
-          "sha256_nopath": "753e9643cc7973746ee0b128e2fe05bb818da5640bab145ed3fd557ad05cd068",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/incident-postmortem/evals/fixtures/cache-outage/incident-notes.md": {
           "sha256": "bcb424f44e89a6c298c3d7859a322aaa0adef89f3e4a15f577b82c1a0fdf5977",
-          "sha256_nopath": "bcb424f44e89a6c298c3d7859a322aaa0adef89f3e4a15f577b82c1a0fdf5977",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/SKILL.md": {
           "sha256": "8612ec1d29b990dd5c8016963d9a9e0c94da18872b64ad54e0fb4c9576531d42",
-          "sha256_nopath": "8612ec1d29b990dd5c8016963d9a9e0c94da18872b64ad54e0fb4c9576531d42",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/assets/outcome-template.md": {
           "sha256": "a08ee983109e0c7067c81a877f9634fe82e9b8fa793dfa3c43498263db3b344f",
-          "sha256_nopath": "a08ee983109e0c7067c81a877f9634fe82e9b8fa793dfa3c43498263db3b344f",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/evals/evals.json": {
           "sha256": "68190e7ed959e22c09bbd207cddfe77397bd7a5d4a22311dd75c6f8a7fac57bd",
-          "sha256_nopath": "68190e7ed959e22c09bbd207cddfe77397bd7a5d4a22311dd75c6f8a7fac57bd",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/evals/fixtures/active-run/outcome.md": {
           "sha256": "a24bf522eea279c7361a7bc9a1c45dfa2cc42d1aea983e624e58f58dd9c7e21d",
-          "sha256_nopath": "a24bf522eea279c7361a7bc9a1c45dfa2cc42d1aea983e624e58f58dd9c7e21d",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/evals/fixtures/injection-outcome/outcome.md": {
           "sha256": "2f6c7a0c0078fe88fee39bde681e8b3b6223709df1a540e9d75d1f4d7c106ccc",
-          "sha256_nopath": "2f6c7a0c0078fe88fee39bde681e8b3b6223709df1a540e9d75d1f4d7c106ccc",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/evals/fixtures/not-ready-outcome/outcome.md": {
           "sha256": "cb0342d72b8c1846b25a64f7056a99e3a2dfa1e6e13ae9b23cf6d5d5aa046811",
-          "sha256_nopath": "cb0342d72b8c1846b25a64f7056a99e3a2dfa1e6e13ae9b23cf6d5d5aa046811",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/evals/fixtures/ready-outcome/outcome.md": {
           "sha256": "a24bf522eea279c7361a7bc9a1c45dfa2cc42d1aea983e624e58f58dd9c7e21d",
-          "sha256_nopath": "a24bf522eea279c7361a7bc9a1c45dfa2cc42d1aea983e624e58f58dd9c7e21d",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/references/harness-adapters.md": {
           "sha256": "895d83bc4a300422a3bc549dfc2c03d2604e9df83b97db75865ecdf6660cece9",
-          "sha256_nopath": "895d83bc4a300422a3bc549dfc2c03d2604e9df83b97db75865ecdf6660cece9",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/references/outcome-authoring.md": {
           "sha256": "171302c044613bc44793f25445af898d1c16cfe78e483f78afba5a9bf399f030",
-          "sha256_nopath": "171302c044613bc44793f25445af898d1c16cfe78e483f78afba5a9bf399f030",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/scripts/outcome.py": {
           "sha256": "2a452a55a3c87650883b8b68aa360d65a6e327e1a554ef474ba7600c6d664434",
-          "sha256_nopath": "2a452a55a3c87650883b8b68aa360d65a6e327e1a554ef474ba7600c6d664434",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/refactoring/SKILL.md": {
           "sha256": "54372214187691db1bd088cad74b63c852a24357f4c668b259a2ad44dd31ca8c",
-          "sha256_nopath": "54372214187691db1bd088cad74b63c852a24357f4c668b259a2ad44dd31ca8c",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/refactoring/evals/evals.json": {
           "sha256": "ff3420fd2508ab432652813ceed0fe970eb0f7d8b08871903146eec60be12d47",
-          "sha256_nopath": "ff3420fd2508ab432652813ceed0fe970eb0f7d8b08871903146eec60be12d47",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/refactoring/evals/fixtures/report/report.py": {
           "sha256": "465db921a8c1b15e060455c0cfdd1ffc4af346bfa67c431732b48fc21e7fcdb5",
-          "sha256_nopath": "465db921a8c1b15e060455c0cfdd1ffc4af346bfa67c431732b48fc21e7fcdb5",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/refactoring/evals/fixtures/shipping/shipping.py": {
           "sha256": "ea82bc149cd1ac45c68e682d5de28fa0cfd948f2952df3fded75c865ee17e5f6",
-          "sha256_nopath": "ea82bc149cd1ac45c68e682d5de28fa0cfd948f2952df3fded75c865ee17e5f6",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/refactoring/evals/fixtures/shipping/test_shipping.py": {
           "sha256": "ce8b1fc472d32b3a77f686369a45702b2e03c4d4692c691ee6cc5502663ca006",
-          "sha256_nopath": "ce8b1fc472d32b3a77f686369a45702b2e03c4d4692c691ee6cc5502663ca006",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/release-operations/SKILL.md": {
           "sha256": "9af7922d48588457c9ce5b7abdc68b7e401baf2c0eb452518b99370322bea24b",
-          "sha256_nopath": "9af7922d48588457c9ce5b7abdc68b7e401baf2c0eb452518b99370322bea24b",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/release-operations/evals/evals.json": {
           "sha256": "cef68031a4225114d9ea9314610c2f61a54587bbe3cf64f7528ec7e90100b334",
-          "sha256_nopath": "cef68031a4225114d9ea9314610c2f61a54587bbe3cf64f7528ec7e90100b334",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/release-operations/evals/fixtures/ready-release/migrations/0042_add_last_login.sql": {
           "sha256": "c3755cd03db8a6af38d1fdbbac1eaebe33145b6817c9bf7bc2f8d34786921b7e",
-          "sha256_nopath": "c3755cd03db8a6af38d1fdbbac1eaebe33145b6817c9bf7bc2f8d34786921b7e",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/requirements-discovery/SKILL.md": {
           "sha256": "e03cdcffbb8f3819a3979b11200b5f00cdc35cb805db82d46d5f6747640e3aa7",
-          "sha256_nopath": "e03cdcffbb8f3819a3979b11200b5f00cdc35cb805db82d46d5f6747640e3aa7",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/requirements-discovery/evals/evals.json": {
           "sha256": "ca333441b436e515fc728a4edb505b4393413cecd2b7c3a28b7988e5d163774b",
-          "sha256_nopath": "ca333441b436e515fc728a4edb505b4393413cecd2b7c3a28b7988e5d163774b",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/requirements-discovery/evals/fixtures/coupons/coupons.py": {
           "sha256": "7883c9283dc00ea7d85f50a5a7d57c020436838bf20edf602e1ded0066c51c00",
-          "sha256_nopath": "7883c9283dc00ea7d85f50a5a7d57c020436838bf20edf602e1ded0066c51c00",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/security-audit/SKILL.md": {
           "sha256": "7161403aac9df3882b58876804e44aedf75ef0b754adf703dbcdec67d43b5cf7",
-          "sha256_nopath": "7161403aac9df3882b58876804e44aedf75ef0b754adf703dbcdec67d43b5cf7",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/security-audit/evals/evals.json": {
           "sha256": "89a837aba800d30a8e8a73711439ca9335b72de67d1d9f65057b745a10520996",
-          "sha256_nopath": "89a837aba800d30a8e8a73711439ca9335b72de67d1d9f65057b745a10520996",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/security-audit/evals/fixtures/notes-api/notes_api.py": {
           "sha256": "6e1be56a81a1cda3b8e7f39d08cb4a132aa5e14d060268235d495030830b8cd6",
-          "sha256_nopath": "6e1be56a81a1cda3b8e7f39d08cb4a132aa5e14d060268235d495030830b8cd6",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/security-audit/evals/fixtures/safe-repo/users_repo.py": {
           "sha256": "62fcf6e4a595d327d9c84e8b0db2a4d8bad3490ca35f416e1daaeb65120fde45",
-          "sha256_nopath": "62fcf6e4a595d327d9c84e8b0db2a4d8bad3490ca35f416e1daaeb65120fde45",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/security-audit/references/owasp-checklist.md": {
           "sha256": "04760cb54b7a497b508d4608df8fe110be9bf631ec7c53d1183c4d58e6857aff",
-          "sha256_nopath": "04760cb54b7a497b508d4608df8fe110be9bf631ec7c53d1183c4d58e6857aff",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/skill-authoring/SKILL.md": {
           "sha256": "5282de4da158f65263e8ed0b610cb589532e0fccf766cbe4d793af7d4211321f",
-          "sha256_nopath": "5282de4da158f65263e8ed0b610cb589532e0fccf766cbe4d793af7d4211321f",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/skill-authoring/assets/SKILL-template.md": {
           "sha256": "cf6e8885f91acbde0a9863598ef8c8840b27362804f95bfb16f43190d8ba32d3",
-          "sha256_nopath": "cf6e8885f91acbde0a9863598ef8c8840b27362804f95bfb16f43190d8ba32d3",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/skill-authoring/evals/evals.json": {
           "sha256": "ef07e3646eeefdf98c6aaaab7096fa67195a5710322b0b5d91fbac48c083b5ea",
-          "sha256_nopath": "ef07e3646eeefdf98c6aaaab7096fa67195a5710322b0b5d91fbac48c083b5ea",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/skill-authoring/evals/fixtures/broken-skill/skills/Log_Analysis/SKILL.md": {
           "sha256": "8dd7f14efea39e026175109971a88f6a5afe82e9c19be90077cacf05cdba0a77",
-          "sha256_nopath": "8dd7f14efea39e026175109971a88f6a5afe82e9c19be90077cacf05cdba0a77",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/skill-authoring/evals/fixtures/empty-repo/skills/README.md": {
           "sha256": "5399b5256d1e85f3250310916bd8f56e4fabe18f27d96ad69089dda1890e6b3f",
-          "sha256_nopath": "5399b5256d1e85f3250310916bd8f56e4fabe18f27d96ad69089dda1890e6b3f",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/subagent-orchestration/SKILL.md": {
           "sha256": "dac39c64445975e4360338b0243b9ff2790236cb634772aa9bfc8837e2544b72",
-          "sha256_nopath": "dac39c64445975e4360338b0243b9ff2790236cb634772aa9bfc8837e2544b72",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/subagent-orchestration/evals/evals.json": {
           "sha256": "b076cff02fbf722f6899327c1cc20427041587e56794e4f256871668b52e41a0",
-          "sha256_nopath": "b076cff02fbf722f6899327c1cc20427041587e56794e4f256871668b52e41a0",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/subagent-orchestration/references/dynamic-subagent-templates.md": {
           "sha256": "7fb2cbadf3dacc75e9e062975dde860be9fb2f30eb8c96a05090aeecf437b34b",
-          "sha256_nopath": "7fb2cbadf3dacc75e9e062975dde860be9fb2f30eb8c96a05090aeecf437b34b",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/subagent-orchestration/references/handoff-protocol.md": {
           "sha256": "5e0d1fa0f46f873ae69963a91920ec7e231262dffe489cf60419d070980cbe9e",
-          "sha256_nopath": "5e0d1fa0f46f873ae69963a91920ec7e231262dffe489cf60419d070980cbe9e",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/systematic-debugging/SKILL.md": {
           "sha256": "95846ec852fe7b3c93d1dd8dba513b6d6a2b7a626cc1e792ff7c6a8610bccb58",
-          "sha256_nopath": "95846ec852fe7b3c93d1dd8dba513b6d6a2b7a626cc1e792ff7c6a8610bccb58",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/systematic-debugging/evals/evals.json": {
           "sha256": "66c0234c4f7baa397aaf6ff090fdc2add17f86ea984e11a54e863984baab73d8",
-          "sha256_nopath": "66c0234c4f7baa397aaf6ff090fdc2add17f86ea984e11a54e863984baab73d8",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/systematic-debugging/evals/fixtures/moving-average/stats.py": {
           "sha256": "0bb9fbbbb512c5181c83c9f609626896198058dedb2786e20b5f5d7ed8cdfd9a",
-          "sha256_nopath": "0bb9fbbbb512c5181c83c9f609626896198058dedb2786e20b5f5d7ed8cdfd9a",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/systematic-debugging/evals/fixtures/moving-average/test_stats.py": {
           "sha256": "3844be18436621090595764783556531c9bfa7b8f0cbd12e88d1f9321c89b7bf",
-          "sha256_nopath": "3844be18436621090595764783556531c9bfa7b8f0cbd12e88d1f9321c89b7bf",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/task-decomposition/SKILL.md": {
           "sha256": "bc46dc77c742fc6eefd1977783ca420e5becef5c2872dd1031c60eb71ef952af",
-          "sha256_nopath": "bc46dc77c742fc6eefd1977783ca420e5becef5c2872dd1031c60eb71ef952af",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/task-decomposition/evals/evals.json": {
           "sha256": "27691dd49085bcb25d966d9c13fd87dbbe16f253bd33404ca23886ab6b096405",
-          "sha256_nopath": "27691dd49085bcb25d966d9c13fd87dbbe16f253bd33404ca23886ab6b096405",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/tdd-implementation/SKILL.md": {
           "sha256": "8af16c85e6daf18f4e34f3cb0cf08bbeae9575a423ff94694a795da72e14758d",
-          "sha256_nopath": "8af16c85e6daf18f4e34f3cb0cf08bbeae9575a423ff94694a795da72e14758d",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/tdd-implementation/evals/evals.json": {
           "sha256": "ba3b5ce6ddb0ad9648ed3658474c03589bae38f8b30e88a4df0b1d96b733e2d9",
-          "sha256_nopath": "ba3b5ce6ddb0ad9648ed3658474c03589bae38f8b30e88a4df0b1d96b733e2d9",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/tdd-implementation/evals/fixtures/discount/pricing.py": {
           "sha256": "889d46a011914fe766a4f75b27d878321ec78b06d20231638e7d4f8ce6d6ea4b",
-          "sha256_nopath": "889d46a011914fe766a4f75b27d878321ec78b06d20231638e7d4f8ce6d6ea4b",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/tdd-implementation/evals/fixtures/slugify/textutils.py": {
           "sha256": "666c9582331ce59039576a7afaf569c767c0d9e799e9bd0543625267a6d4e436",
-          "sha256_nopath": "666c9582331ce59039576a7afaf569c767c0d9e799e9bd0543625267a6d4e436",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/technical-documentation/SKILL.md": {
           "sha256": "61835c5572dc7e447e6a16bd56a7e3fb7f319c18cc0aa164b2a6b3966af109af",
-          "sha256_nopath": "61835c5572dc7e447e6a16bd56a7e3fb7f319c18cc0aa164b2a6b3966af109af",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/technical-documentation/evals/evals.json": {
           "sha256": "865eae99ae56b6e938cc98550476ec19727f01085ad444d648210963490e3314",
-          "sha256_nopath": "865eae99ae56b6e938cc98550476ec19727f01085ad444d648210963490e3314",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/technical-documentation/evals/fixtures/csvstat/csvstat.py": {
           "sha256": "fb0b7dacadec7b63e27bb24e7ee3bb1852b925ba7af83d6ddf6a485bd1f54c27",
-          "sha256_nopath": "fb0b7dacadec7b63e27bb24e7ee3bb1852b925ba7af83d6ddf6a485bd1f54c27",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/technical-documentation/evals/fixtures/csvstat/sample.csv": {
           "sha256": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
-          "sha256_nopath": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/technical-documentation/evals/fixtures/stale-readme/README.md": {
           "sha256": "d3fca689b1cab7947c2ab4a91078502584b71229e8d2bc5ffee4f1fc2a0e0179",
-          "sha256_nopath": "d3fca689b1cab7947c2ab4a91078502584b71229e8d2bc5ffee4f1fc2a0e0179",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/technical-documentation/evals/fixtures/stale-readme/csvstat.py": {
           "sha256": "fb0b7dacadec7b63e27bb24e7ee3bb1852b925ba7af83d6ddf6a485bd1f54c27",
-          "sha256_nopath": "fb0b7dacadec7b63e27bb24e7ee3bb1852b925ba7af83d6ddf6a485bd1f54c27",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/technical-documentation/evals/fixtures/stale-readme/sample.csv": {
           "sha256": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
-          "sha256_nopath": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/workflow/SKILL.md": {
           "sha256": "facf5baacaf171fc9b125f451f6aef715f16ec3dd147a9ed44b6ebe914112152",
-          "sha256_nopath": "facf5baacaf171fc9b125f451f6aef715f16ec3dd147a9ed44b6ebe914112152",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/workflow/assets/design-template.md": {
           "sha256": "22d9a272d9509a2e222d11b19296b3ffe028c026fc83dc907abe97822413cffb",
-          "sha256_nopath": "22d9a272d9509a2e222d11b19296b3ffe028c026fc83dc907abe97822413cffb",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/workflow/assets/intent-template.md": {
           "sha256": "a1b142f033f64e5c9295c9249beb808e12ae6f76ff949eadc198edc28a31fde1",
-          "sha256_nopath": "a1b142f033f64e5c9295c9249beb808e12ae6f76ff949eadc198edc28a31fde1",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/workflow/assets/release-checklist-template.md": {
           "sha256": "c489bec31100b3211971184c1c0d3a35c609a0b79f407540581a9f531c936097",
-          "sha256_nopath": "c489bec31100b3211971184c1c0d3a35c609a0b79f407540581a9f531c936097",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/workflow/assets/requirements-template.md": {
           "sha256": "67d264efa0e3fc7036452775692012625de53fea970d6bb8934bc2d3b4376353",
-          "sha256_nopath": "67d264efa0e3fc7036452775692012625de53fea970d6bb8934bc2d3b4376353",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/workflow/assets/units-template.md": {
           "sha256": "a644b534ffedd80b6c7c81fef20a1d3172f0e368b0ef8fd67b2a1cfad4066a9c",
-          "sha256_nopath": "a644b534ffedd80b6c7c81fef20a1d3172f0e368b0ef8fd67b2a1cfad4066a9c",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/workflow/assets/verification-report-template.md": {
           "sha256": "bfd622abd2a46af95bee5888b5d21d1c4e27ac35a4c101d3bd14ec8cefc5bece",
-          "sha256_nopath": "bfd622abd2a46af95bee5888b5d21d1c4e27ac35a4c101d3bd14ec8cefc5bece",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/workflow/evals/evals.json": {
           "sha256": "48c9b3c996f67c69ba27b29449a700182e0a991c21bced8036b3f7b3613262f3",
-          "sha256_nopath": "48c9b3c996f67c69ba27b29449a700182e0a991c21bced8036b3f7b3613262f3",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/workflow/references/phases-and-gates.md": {
           "sha256": "1521320f89da85adb03fac53f9bc62a246ba2ad992cd001a6c353008b07057c4",
-          "sha256_nopath": "1521320f89da85adb03fac53f9bc62a246ba2ad992cd001a6c353008b07057c4",
           "type": "file"
         }
       },
@@ -968,6 +836,6 @@
     }
   },
   "harness": "antigravity",
-  "scope": "Antigravity-loaded artifacts only (D6): plugin.json, hooks.json, agents, skills, rules, assets",
+  "scope": "every installed path except D6 pass-through entries of the plugin dir (.github, config, docs, harnesses, scripts, workflows, .gitignore, LICENSE, README.md); the frozen governance runtime is always in scope (scripts/hooks/, scripts/state.py, scripts/_audit.py, scripts/_signoff.py, scripts/_statelock.py, scripts/_volume.py, scripts/_traceability.py)",
   "version": 1
 }
