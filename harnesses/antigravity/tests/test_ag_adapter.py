@@ -219,12 +219,36 @@ class ModuleContractTest(unittest.TestCase):
 class OverlayTest(unittest.TestCase):
     """BR-7, BR-11, FR-8: overlays validate; runtime values equal today's config values."""
 
+    RUNTIME_FIELDS = ("commandExecutionPolicy", "inheritMcp", "inheritCustomizations")
+    # Shallow-clone fallback only: the PHASE1_BASE per-agent values, pinned (asserted below to
+    # equal PHASE1_BASE whenever that commit is present).
+    PINNED_RUNTIME = {"commandExecutionPolicy": "sandbox", "inheritMcp": True, "inheritCustomizations": True}
+
+    @staticmethod
+    def _phase1_cfg(cfg_file: str) -> dict | None:
+        """`config/<cfg_file>` at PHASE1_BASE; None when the commit is absent (shallow clone)."""
+        proc = subprocess.run(["git", "-C", str(REPO), "show", f"{PHASE1_BASE}:config/{cfg_file}"],
+                              capture_output=True, env=_git_env())
+        return json.loads(proc.stdout) if proc.returncode == 0 else None
+
     def _expected(self, cfg_file: str) -> dict:
         # D4: config no longer carries the runtime fields; every configured agent has an overlay
-        # entry with today's (PHASE1_BASE config) values, which keeps the installed output (OC-1).
+        # entry with its PHASE1_BASE config values, which keeps the installed output (OC-1).
         cfg = json.loads((REPO / "config" / cfg_file).read_text(encoding="utf-8"))
-        return {n: {"commandExecutionPolicy": "sandbox", "inheritMcp": True, "inheritCustomizations": True}
-                for n in cfg["agents"]}
+        phase1 = self._phase1_cfg(cfg_file)
+        if phase1 is None:  # explicit shallow-clone fallback: pinned PHASE1_BASE literals
+            return {n: dict(self.PINNED_RUNTIME) for n in cfg["agents"]}
+        self.assertEqual(set(phase1["agents"]), set(cfg["agents"]), msg=cfg_file)
+        return {n: {k: phase1["agents"][n][k] for k in self.RUNTIME_FIELDS} for n in cfg["agents"]}
+
+    def test_pinned_fallback_equals_phase1_config(self) -> None:
+        for cfg_file in ("config.json", "defaults.json"):
+            phase1 = self._phase1_cfg(cfg_file)
+            if phase1 is None:
+                self.skipTest("PHASE1_BASE absent (shallow clone): the pinned literals are the reference")
+            for name, spec in phase1["agents"].items():
+                with self.subTest(cfg=cfg_file, agent=name):
+                    self.assertEqual({k: spec[k] for k in self.RUNTIME_FIELDS}, self.PINNED_RUNTIME)
 
     def test_overlays_valid_and_match_config(self) -> None:
         for defaults, cfg_file in ((False, "config.json"), (True, "defaults.json")):
