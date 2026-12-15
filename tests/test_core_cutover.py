@@ -1001,6 +1001,89 @@ class ClaudeCodeDestinationCliTests(unittest.TestCase):
         self.assertTrue((self.tmp / "repo/.git").is_file())
 
 
+class ClaudeCodeUserBaseD17aCliTests(unittest.TestCase):
+    """D17a: the user-scope `~/.claude` may be a dotfiles git repo or contain the source repo
+    (e.g. `~/.claude/plugins/x/agent-skills`); every write target under it is still checked, so a
+    source repo at `~/.claude/skills/workflow` is refused with nothing written; `--target-dir`
+    keeps the strict D17 rule."""
+
+    MODES = ClaudeCodeDestinationCliTests.MODES
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name).resolve()
+        self.home = self.tmp / "home"
+        self.user = self.home / ".claude"
+        self.user.mkdir(parents=True)
+
+    def make_source(self, path: Path) -> Path:
+        shutil.copytree(ROOT, path, symlinks=True,
+                        ignore=shutil.ignore_patterns(".git", "__pycache__", ".aidlc", "*.pyc", "worktrees"))
+        _git("init", "-q", str(path))
+        _git("add", "-A", cwd=path)
+        _git("commit", "-q", "-m", "source", cwd=path)
+        return path
+
+    def run_install(self, repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        env = {k: v for k, v in H.git_env().items() if not k.startswith("PYTHON")}
+        env["HOME"] = str(self.home)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        return subprocess.run([sys.executable, str(repo / "scripts/install.py"), "claude-code", *args],
+                              capture_output=True, text=True, env=env, check=False, cwd=self.tmp)
+
+    def assert_succeeds_in_every_mode(self, repo: Path) -> None:
+        for mode in self.MODES:
+            with self.subTest(mode=mode):
+                proc = self.run_install(repo, "--scope=user", *mode)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def assert_refused_in_every_mode(self, repo: Path, *args: str, reason: str) -> None:
+        for mode in self.MODES:
+            with self.subTest(args=args, mode=mode):
+                before = _tree_hash(self.tmp)
+                proc = self.run_install(repo, *args, *mode)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(reason, proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual(_tree_hash(self.tmp), before, (args, mode))
+
+    def test_dotfiles_user_dot_claude_installs_and_keeps_its_tracked_files(self) -> None:
+        repo = self.make_source(self.tmp / "src")
+        tracked = {"CLAUDE.md": "mine\n", "agents/mine.md": "my agent\n", "skills/mine/SKILL.md": "my skill\n"}
+        for rel, text in tracked.items():
+            (self.user / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.user / rel).write_text(text, encoding="utf-8")
+        _git("init", "-q", str(self.user))
+        _git("add", "-A", cwd=self.user)
+        _git("commit", "-q", "-m", "dotfiles", cwd=self.user)
+        git_before, source_before = _tree_hash(self.user / ".git"), _tree_hash(repo)
+        self.assert_succeeds_in_every_mode(repo)
+        proc = self.run_install(repo, "--scope=user", "--with-hooks")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((self.user / "agents/developer.md").is_file())
+        for rel, text in tracked.items():
+            self.assertEqual((self.user / rel).read_text(encoding="utf-8"), text, rel)
+        self.assertEqual(_tree_hash(self.user / ".git"), git_before)
+        self.assertEqual(_tree_hash(repo), source_before)
+        # --target-dir at the same directory keeps the strict D17 rule.
+        self.assert_refused_in_every_mode(repo, f"--target-dir={self.user}", reason="contains a .git entry")
+
+    def test_source_repo_under_user_dot_claude_plugins_installs(self) -> None:
+        repo = self.make_source(self.user / "plugins/x/agent-skills")
+        source_before = _tree_hash(repo)
+        self.assert_succeeds_in_every_mode(repo)
+        proc = self.run_install(repo, "--scope=user", "--method=symlink")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((self.user / "skills/workflow").is_symlink())
+        self.assertEqual(_tree_hash(repo), source_before)
+        self.assert_refused_in_every_mode(repo, f"--target-dir={self.user}", reason="git directory")
+
+    def test_source_repo_at_a_user_skill_target_is_refused(self) -> None:
+        repo = self.make_source(self.user / "skills/workflow")
+        self.assert_refused_in_every_mode(repo, "--scope=user", reason="source repository")
+
+
 class LegacyAndSelfInstallCliTests(_RepoCopyCase):
     """MEDIUM-1 (advisory, U6): legacy whole-repo symlink re-install, a plugins dir symlinked into
     `skills/`, and the self-install; `skills/` never gains an entry."""

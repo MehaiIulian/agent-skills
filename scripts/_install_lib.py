@@ -551,6 +551,7 @@ def check_claude_destination(
     repo_root: Path,
     *,
     project: Path | None = None,
+    user_scope: bool = False,
     layout_sources: Iterable[Path] = (),
 ) -> None:
     """D17 (U6 security r1 M1): raise ValueError unless `base` is a safe Claude Code install base.
@@ -563,6 +564,10 @@ def check_claude_destination(
     source repo's git common dir or an ancestor of it, a base that is or lies inside the source
     repo or a layout source (except the self-install `<repo>/.claude` with `project=<repo>`), and,
     outside project scope, a real directory containing a `.git` entry (a repository root).
+
+    D17a: `user_scope=True` (the resolved user `~/.claude`, never `--target-dir`) is exempt like
+    `<project>/.claude`: it may be a git repo itself (dotfiles) or an ancestor of the source repo /
+    git common dir. Its write targets are then checked one by one (`check_claude_targets`).
     """
     real = _resolve(base)
     repo = _resolve(repo_root)
@@ -575,7 +580,7 @@ def check_claude_destination(
     if common is not None:
         if _inside(real, _lstat_id(common)):
             refuse(f"it lies inside the git directory {common}")
-        if _inside(common, real_id):
+        if not user_scope and _inside(common, real_id):
             refuse(f"it is the git directory {common} or one of its ancestors")
     git_dir = _enclosing_git_dir(real)
     if git_dir is not None:
@@ -587,8 +592,51 @@ def check_claude_destination(
         for source in layout_sources:
             if _inside(real, _resolved_id(source)):
                 refuse(f"it lies inside the layout source {source}")
-    if project is None and _is_dir(real) and _lstat_id(real / ".git") is not None:
+    if project is None and not user_scope and _is_dir(real) and _lstat_id(real / ".git") is not None:
         refuse("it contains a .git entry (a repository root, not a Claude Code directory)")
+
+
+def check_claude_targets(
+    targets: Iterable[tuple[Path, bool]],
+    repo_root: Path,
+    *,
+    layout_sources: Iterable[Path] = (),
+    self_install: bool = False,
+) -> None:
+    """D17a: raise ValueError unless every Claude Code write/removal target is safe.
+
+    `targets` are `(path, follow)` pairs: `follow=True` for files that are written through a
+    symlink (resolved fully), `False` for skill entries (a symlink is unlinked, never followed, so
+    only the parent is resolved). A target must not be, contain, or lie inside the source repo
+    (allowed inside it for the self-install), a layout source, the git common dir or any git
+    directory, and must not be a real directory containing a `.git` entry. Writes nothing.
+    """
+    repo = _resolve(repo_root)
+    repo_id = _lstat_id(repo)
+    common = _git_common_dir(repo_root)
+    common_id = None if common is None else _lstat_id(common)
+    sources = [(source, _resolved_id(source)) for source in layout_sources]
+    for path, follow in targets:
+        _present(path)  # an uncheckable target keeps the install's "<path> could not be checked"
+        real = _resolve(path) if follow else _resolve(path.parent) / path.name
+        real_id = _lstat_id(real)
+
+        def refuse(reason: str) -> None:
+            raise ValueError(f"refusing to write or remove {path}: {reason}.")
+
+        if _inside(repo, real_id) or (not self_install and _inside(real, repo_id)):
+            refuse(f"it is, contains or lies inside the source repository {repo}")
+        if common is not None and (_inside(real, common_id) or _inside(common, real_id)):
+            refuse(f"it is, contains or lies inside the git directory {common}")
+        git_dir = _enclosing_git_dir(real)
+        if git_dir is not None:
+            refuse(f"it lies inside the git directory {git_dir}")
+        for source, source_id in sources:
+            if _inside(real, source_id) or _inside(_resolve(source), real_id):
+                refuse(f"it is, contains or lies inside the layout source {source}")
+        if real_id is not None and not os.path.islink(real) and _is_dir(real) \
+                and _lstat_id(real / ".git") is not None:
+            refuse("it contains a .git entry (a repository, not an AI-DLC entry)")
 
 
 def tracked_files(repo_root: Path) -> frozenset[str] | None:
