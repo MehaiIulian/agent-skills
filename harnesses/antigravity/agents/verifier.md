@@ -16,8 +16,8 @@ tools:
 skills:
   - skills/code-review
   - skills/systematic-debugging
-inheritMcp: false
-inheritCustomizations: false
+inheritMcp: true
+inheritCustomizations: true
 ---
 
 # AI-DLC Verifier (`verifier`)
