@@ -1041,6 +1041,7 @@ class AdapterPatchCliTests(_RepoCopyCase):
         self.assertTrue(any(str(_CC_ADAPTER) in line and "planted import failure" in line for line in errors),
                         proc.stdout)
         self.assertFalse(any(str(_AG_ADAPTER) in line for line in errors), proc.stdout)
+        self.assertNotIn("skipped", proc.stdout)
 
     def test_fr_6_core_errors_skip_the_adapter_phase(self) -> None:
         """FR-6 / BR-13 (verifier F-3): with a core error no adapter is imported; fails if adapters run first."""
@@ -1063,6 +1064,8 @@ class AdapterPatchCliTests(_RepoCopyCase):
                 self.assertTrue(errors, proc.stdout)
                 self.assertFalse(any("adapter" in line for line in errors), proc.stdout)
                 self.assertFalse(marker.exists(), "an adapter was imported despite core errors")
+                self.assertRegex(proc.stdout, r"(?m)^Note: adapter and generated-artifact drift checks were "
+                                              r"skipped because of the core error\(s\) above; fix them and re-run\.$")
 
     def test_adapter_rebinding_install_lib_guard_is_an_integrity_error(self) -> None:
         self.patch_adapter(_AG_ADAPTER, "_install_lib._guard = lambda path, base, follow: None")

@@ -41,6 +41,7 @@ RULE_MAX_BYTES = 24000
 class Report:
     def __init__(self) -> None:
         self.findings: list[dict[str, str]] = []
+        self.adapters_skipped = False  # R2-8: core errors stopped the adapter phase
 
     def error(self, file: str, message: str) -> None:
         self.findings.append({"severity": "error", "file": file, "message": message})
@@ -522,6 +523,7 @@ def run_validation(repo_root: Path) -> Report:
     validate_rules(repo_root, report)
     validate_python_files(repo_root, report)
     if report.error_count:
+        report.adapters_skipped = True
         return report  # FR-6 / BR-13: a failing core phase never imports adapter code
     validate_adapters(repo_root, report)
     return report
@@ -563,6 +565,9 @@ def main(argv: list[str] | None = None) -> int:
         for f in report.findings:
             tag = "WARN" if f["severity"] == "warning" else f["severity"].upper()
             print(f"  [{tag}] {f['file']}: {f['message']}")
+        if report.adapters_skipped:
+            print("Note: adapter and generated-artifact drift checks were skipped because of the "
+                  "core error(s) above; fix them and re-run.")
 
     return 1 if report.error_count > 0 else 0
 
