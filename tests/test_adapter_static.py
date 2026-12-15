@@ -11,6 +11,8 @@ Covers: FR-18, BR-13, BR-3
 from __future__ import annotations
 
 import ast
+import json
+import subprocess
 import sys
 import unittest
 from dataclasses import dataclass
@@ -273,13 +275,22 @@ class HarnessTreeStaticScanTest(unittest.TestCase):
                 self.assertEqual([], [str(f) for f in findings])
 
     def test_scan_never_imports_harness_code(self) -> None:
-        scan_repo()
-        harness_root = (REPO_ROOT / "harnesses").resolve()
-        loaded = [
-            name for name, mod in list(sys.modules.items())
-            if getattr(mod, "__file__", None) and Path(mod.__file__).resolve().is_relative_to(harness_root)
-        ]
-        self.assertEqual([], loaded)
+        # In a child process: other core test modules load adapters into this one at import time
+        # (e.g. test_tuning_cli), which made an in-process sys.modules check order-dependent.
+        child = (
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import test_adapter_static as m\n"
+            "m.scan_repo()\n"
+            "root = (m.REPO_ROOT / 'harnesses').resolve()\n"
+            "print(json.dumps(sorted(n for n, mod in list(sys.modules.items()) if getattr(mod, '__file__', None)\n"
+            "                        and Path(mod.__file__).resolve().is_relative_to(root))))\n"
+        )
+        proc = subprocess.run([sys.executable, "-c", child, str(REPO_ROOT / "tests")],
+                              capture_output=True, text=True, timeout=120, check=False)
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertEqual([], json.loads(proc.stdout))
 
 
 class RuleSetASelfTest(unittest.TestCase):
