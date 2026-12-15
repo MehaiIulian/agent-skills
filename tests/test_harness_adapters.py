@@ -6,6 +6,7 @@ repo-local `.claude/agents/` sync."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -46,6 +47,25 @@ def copy_repo(dst: Path) -> Path:
         ignore=shutil.ignore_patterns(".git", "__pycache__", ".aidlc", "*.pyc"),
     )
     return dst
+
+
+def bootstrap_claude_agents(repo: Path) -> Path:
+    """Write `<repo>/.claude/agents/` the way a contributor does (gitignored bootstrap output, D8).
+
+    Runs the documented `install.py claude-code --scope project --project <repo> --only agents` of
+    that repo in a child process with a temp HOME. Any copied local bootstrap is removed first, so
+    the result is the same in a worktree and in a fresh clone.
+    """
+    shutil.rmtree(repo / ".claude" / "agents", ignore_errors=True)
+    home = repo.parent / "home"
+    home.mkdir(exist_ok=True)
+    proc = subprocess.run(
+        [sys.executable, str(repo / "scripts" / "install.py"), "claude-code", "--scope", "project",
+         "--project", str(repo), "--only", "agents"],
+        cwd=str(repo), text=True, capture_output=True, check=False, env={**os.environ, "HOME": str(home)},
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return repo / ".claude" / "agents"
 
 
 def guard(payload: dict) -> dict:
@@ -226,11 +246,22 @@ class TestClaudeComponentsAndHooks(unittest.TestCase):
             body = H.render_claude_agents(REPO_ROOT)[name]
             self.assertIn("As a subagent you cannot spawn", body, msg=name)
 
-    def test_committed_claude_roles_match_agents(self) -> None:
-        claude_agents = REPO_ROOT / ".claude" / "agents"
-        self.assertTrue(claude_agents.is_dir())
-        for name, content in H.render_claude_agents(REPO_ROOT).items():
-            self.assertEqual((claude_agents / name).read_text(encoding="utf-8"), content, msg=name)
+    def test_bootstrapped_claude_roles_match_agents(self) -> None:
+        # `.claude/agents/` is a gitignored bootstrap output: the documented install writes exactly the
+        # rendered roles (no AI-DLC Home section in the repo itself, no extra or missing file).
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp) / "repo")
+            claude_agents = bootstrap_claude_agents(repo)
+            rendered = H.render_claude_agents(repo)
+            self.assertEqual(sorted(p.name for p in claude_agents.iterdir()), sorted(rendered))
+            for name, content in rendered.items():
+                self.assertEqual((claude_agents / name).read_text(encoding="utf-8"), content, msg=name)
+                self.assertNotIn("## AI-DLC Home", content, msg=name)
+        # A local bootstrap in this checkout (absent in a fresh clone) must be in sync too.
+        local = REPO_ROOT / ".claude" / "agents"
+        if local.is_dir():
+            for name, content in H.render_claude_agents(REPO_ROOT).items():
+                self.assertEqual((local / name).read_text(encoding="utf-8"), content, msg=name)
         settings = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
         cmds = [h["command"] for groups in settings["hooks"].values() for g in groups for h in g["hooks"]]
         self.assertTrue(cmds and all("$CLAUDE_PROJECT_DIR" in c for c in cmds))
@@ -342,7 +373,7 @@ class TestRepoLocalClaudeAgentSync(unittest.TestCase):
     def test_tune_regenerates_claude_agents_and_validate_flags_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp) / "repo")
-            claude_agents = repo / ".claude" / "agents"
+            claude_agents = bootstrap_claude_agents(repo)
             custom = claude_agents / "my-own-agent.md"
             custom.write_text("---\nname: my-own-agent\n---\nmine\n", encoding="utf-8")
 

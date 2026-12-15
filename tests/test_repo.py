@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -161,6 +162,23 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
         )
         return copy_root
 
+    def _bootstrap_claude_agents(self, copy_root: Path) -> None:
+        """Write `.claude/agents/` like a contributor (gitignored bootstrap output) so tune syncs it.
+
+        Runs the copy's `install.py claude-code --scope project --project <copy> --only agents` in a
+        child process with a temp HOME, after dropping any copied local bootstrap (fresh-clone parity).
+        """
+        shutil.rmtree(copy_root / ".claude" / "agents", ignore_errors=True)
+        home = copy_root.parent / "home"
+        home.mkdir(exist_ok=True)
+        proc = subprocess.run(
+            [sys.executable, str(copy_root / "scripts" / "install.py"), "claude-code", "--scope", "project",
+             "--project", str(copy_root), "--only", "agents"],
+            cwd=str(copy_root), text=True, capture_output=True, check=False, env={**os.environ, "HOME": str(home)},
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        self.assertTrue((copy_root / ".claude" / "agents" / "developer.md").is_file())
+
     def _create_custom_agent(self, copy_root: Path, name: str) -> None:
         proc = run_script(
             "scripts/tune.py",
@@ -245,6 +263,7 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
     def test_tune_reset_removes_generated_claude_agent_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = self._copy_repo(tmp)
+            self._bootstrap_claude_agents(copy_root)
             self._create_custom_agent(copy_root, "perf-auditor")
             claude_file = copy_root / ".claude" / "agents" / "perf-auditor.md"
             self.assertTrue(claude_file.is_file())
@@ -265,6 +284,7 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
     def test_tune_reset_keep_custom_agents_keeps_claude_agent_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = self._copy_repo(tmp)
+            self._bootstrap_claude_agents(copy_root)
             self._create_custom_agent(copy_root, "perf-auditor")
             claude_file = copy_root / ".claude" / "agents" / "perf-auditor.md"
 
@@ -279,6 +299,7 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
     def test_tune_reset_does_not_follow_symlinked_claude_agent_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = self._copy_repo(tmp)
+            self._bootstrap_claude_agents(copy_root)
             self._create_custom_agent(copy_root, "perf-auditor")
             outside = Path(tmp) / "outside.md"
             outside.write_text("# outside\n", encoding="utf-8")
