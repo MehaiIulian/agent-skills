@@ -672,15 +672,19 @@ class CheckerSelfTest(unittest.TestCase):
                 self.refused(label, lambda r, rel=rel, edit=edit: _edit_json(r / rel, edit), mode)
 
     def test_symlinked_antigravity_agents_dir_is_refused_by_copy_install(self) -> None:
+        # U5 F-9 (BR-12, BR-14): one rule with core check_artifact_path, in both install methods.
         def patch(repo: Path) -> None:
             agents = repo / AG_DIR / "agents"
             agents.rename(agents.with_name("agents-real"))
             agents.symlink_to("agents-real", target_is_directory=True)
-        inst = run_install(_Work.mutant("m-ag-agents-link", patch), "ag-user-copy", _Work.root / "m-ag-agents-link")
-        if inst.returncode == 0:
-            self.skipTest("open finding U5 F-9 (U10): copy install accepts a symlinked "
-                          "harnesses/antigravity/agents dir inside the repo; core check_artifact_path refuses it")
-        self.assertEqual(set(), written(inst))
+        repo = _Work.mutant("m-ag-agents-link", patch)
+        for mode in ("ag-user-copy", "ag-project-symlink"):
+            with self.subTest(mode=mode):
+                inst = run_install(repo, mode, _Work.root / "m-ag-agents-link" / mode)
+                self.assertEqual(1, inst.returncode, inst.output)
+                self.assertIn("Error (antigravity): refusing to install:", inst.output)
+                self.assertIn("is a symlink", inst.output)
+                self.assertEqual(set(), written(inst))
 
     def test_checker_never_loads_harness_code_in_process(self) -> None:
         # In a child: other core test modules load adapters into this process (U6 r3 info).
