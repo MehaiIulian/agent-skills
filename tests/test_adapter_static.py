@@ -17,6 +17,7 @@ import sys
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -49,6 +50,12 @@ ADAPTER_CORE_ONLY_NAMES: frozenset[str] = frozenset({
 MUTATORS: frozenset[str] = frozenset({
     "update", "clear", "pop", "popitem", "setdefault", "add", "discard", "remove", "append",
     "extend", "insert",
+})
+#: Process-spawning `os` attributes (D11 residual): flagged by attribute, `from` import or literal getattr.
+ADAPTER_PROCESS_ATTRS: frozenset[str] = frozenset({
+    "system", "popen", "posix_spawn", "posix_spawnp", "fork", "forkpty", "startfile",
+    "execl", "execle", "execlp", "execlpe", "execv", "execve", "execvp", "execvpe",
+    "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe",
 })
 #: Literals an adapter may not contain (core owns the hook script and overlay loading).
 ADAPTER_FORBIDDEN_LITERALS: tuple[str, ...] = ("gate_guard.py", "overlay.json", "overlay.defaults.json")
@@ -101,6 +108,35 @@ def _store_targets(node: ast.AST) -> list[ast.AST]:
     return flat
 
 
+def _environ_aliases(tree: ast.AST, guarded_root: Callable[[str | None], bool]) -> set[str]:
+    """Local names bound to `os.environ` (U10 security r1 L3): `from <m> import environ [as e]`, and
+    `e = <imported>.environ` / `e = <alias>` by assignment or walrus, to a fixed point (scope-insensitive)."""
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            aliases |= {a.asname or a.name for a in node.names if a.name == "environ"}
+
+    def is_environ(value: ast.AST | None) -> bool:
+        if isinstance(value, ast.Attribute):
+            return value.attr == "environ" and guarded_root(_root_name(value))
+        return isinstance(value, ast.Name) and value.id in aliases
+
+    bindings: list[tuple[ast.AST, ast.AST | None]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            bindings += [(t, node.value) for t in node.targets]
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+            bindings.append((node.target, node.value))
+    changed = True
+    while changed:
+        changed = False
+        for target, value in bindings:
+            if isinstance(target, ast.Name) and target.id not in aliases and is_environ(value):
+                aliases.add(target.id)
+                changed = True
+    return aliases
+
+
 def _docstring_nodes(tree: ast.AST) -> set[int]:
     ids: set[int] = set()
     for node in ast.walk(tree):
@@ -145,6 +181,10 @@ def scan_source(source: str, rel: str, rule_set: str, harness: str | None = None
                     add(node, "A-import", f"from {module} import * hides which names the adapter uses")
                 if rule_set == "A" and alias.name in ADAPTER_CORE_ONLY_NAMES:
                     add(node, "A-name", f"import of {alias.name!r} is core-only")
+                if rule_set == "A" and alias.name == "sys":
+                    add(node, "A-name", f"from {module} import sys reaches sys.path/sys.modules (core-only)")
+                if rule_set == "A" and alias.name in ADAPTER_PROCESS_ATTRS:
+                    add(node, "A-process", f"from {module} import {alias.name} spawns processes")
             if rule_set == "A" and (node.level or (top not in ADAPTER_STDLIB and module not in CORE_LIBS)):
                 add(node, "A-import", f"from {'.' * node.level}{module} import is outside the adapter allow-list")
             if rule_set == "B" and top in OTHER_FORBIDDEN_IMPORTS:
@@ -166,11 +206,15 @@ def scan_source(source: str, rel: str, rule_set: str, harness: str | None = None
     docstrings = _docstring_nodes(tree)
     called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
     other_names = [h for h in _harness.HARNESSES if h != harness]
+    env_aliases = _environ_aliases(tree, guarded_root) if rule_set == "A" else set()
 
     for node in ast.walk(tree):
         # Stores / deletes on imported modules or imported names (both rule sets).
         for target in _store_targets(node):
-            if isinstance(target, (ast.Attribute, ast.Subscript)) and guarded_root(_root_name(target)):
+            if rule_set == "A" and _root_name(target) in env_aliases and (
+                    not isinstance(target, ast.Name) or isinstance(node, ast.AugAssign)):
+                add(node, "A-environ", f"write to {ast.unparse(target)!r} (an os.environ alias)")
+            elif isinstance(target, (ast.Attribute, ast.Subscript)) and guarded_root(_root_name(target)):
                 add(node, f"{rule_set}-store", f"assignment/del on {ast.unparse(target)!r} (an imported name)")
             elif rule_set == "A" and isinstance(target, ast.Name) and (
                     target.id in imported_from or target.id in module_alias):
@@ -187,6 +231,10 @@ def scan_source(source: str, rel: str, rule_set: str, harness: str | None = None
             if rule_set == "A" and isinstance(node.value, ast.Name) and node.value.id == "sys" \
                     and node.attr in ("path", "modules"):
                 add(node, "A-name", f"sys.{node.attr} is core-only")
+            if rule_set == "A" and node.attr == "sys" and guarded_root(_root_name(node)):
+                add(node, "A-name", f"{ast.unparse(node)} reaches sys.path/sys.modules (core-only)")
+            if rule_set == "A" and node.attr in ADAPTER_PROCESS_ATTRS and guarded_root(_root_name(node)):
+                add(node, "A-process", f"{ast.unparse(node)} spawns processes")
             if rule_set == "A" and node.attr in ("putenv", "unsetenv") and _root_name(node) == "os":
                 add(node, "A-environ", f"{ast.unparse(node)} changes the process environment")
 
@@ -205,12 +253,17 @@ def scan_source(source: str, rel: str, rule_set: str, harness: str | None = None
                 literal = isinstance(name, ast.Constant) and isinstance(name.value, str)
                 if rule_set == "A" and not literal:
                     add(node, "A-getattr", "getattr with a non-literal attribute name")
-                if rule_set == "A" and literal and name.value in ADAPTER_CORE_ONLY_NAMES:
+                if rule_set == "A" and literal and name.value in ADAPTER_CORE_ONLY_NAMES | {"sys"}:
                     add(node, "A-name", f"getattr of {name.value!r} is core-only")
+                if rule_set == "A" and literal and name.value in ADAPTER_PROCESS_ATTRS:
+                    add(node, "A-process", f"getattr of {name.value!r} spawns processes")
                 if literal and name.value.startswith("__") and name.value.endswith("__") and (
                         rule_set == "A" or name.value in OTHER_FORBIDDEN_DUNDERS):
                     add(node, f"{rule_set}-dunder", f"getattr of dunder {name.value!r}")
-            if rule_set == "A" and isinstance(func, ast.Attribute) and func.attr in MUTATORS:
+            if rule_set == "A" and isinstance(func, ast.Attribute) and func.attr in MUTATORS \
+                    and _root_name(func.value) in env_aliases:
+                add(node, "A-environ", f"{ast.unparse(func)}() mutates an os.environ alias")
+            elif rule_set == "A" and isinstance(func, ast.Attribute) and func.attr in MUTATORS:
                 root = _root_name(func.value)
                 via_module = root in module_alias and not isinstance(func.value, ast.Name)
                 via_name = root in imported_from
@@ -357,9 +410,49 @@ class RuleSetASelfTest(unittest.TestCase):
                      (f"import _harness\n_harness.{name}()\n", "A-name", 2),
                      (f"import _harness as h\nx = h.{name}\n", "A-name", 2))
     )
+    #: U10 security r1 L3: `sys` reached through `os` (or any imported module), never only as `sys`.
+    OS_SYS_CASES = (
+        ("import os\nos.sys.path.insert(0, 'x')\n", "A-name", 2),
+        ("import os\nh = os.sys.modules['_harness']\n", "A-name", 2),
+        ("import os\ns = os.sys\n", "A-name", 2),
+        ("import os as o\no.sys.path.append('x')\n", "A-name", 2),
+        ("import shutil\nshutil.sys.modules.pop('_harness')\n", "A-name", 2),
+        ("from os import sys\n", "A-name", 1),
+        ("import os\ngetattr(os, 'sys')\n", "A-name", 2),
+    )
+    #: U10 security r1 L3 (FR-18): writes to the process environment through an `os.environ` alias.
+    ENVIRON_ALIAS_CASES = (
+        ("import os\ne = os.environ\ne['HOME'] = '/x'\n", "A-environ", 3),
+        ("import os\ne = os.environ\ne.update(HOME='/x')\n", "A-environ", 3),
+        ("import os\ne = os.environ\ndel e['HOME']\n", "A-environ", 3),
+        ("import os\ne = os.environ\ne |= {'HOME': '/x'}\n", "A-environ", 3),
+        ("import os\ne: dict = os.environ\ne.setdefault('HOME', '/x')\n", "A-environ", 3),
+        ("import os\ne = os.environ\nf = e\nf.pop('HOME')\n", "A-environ", 4),
+        ("import os\nif (e := os.environ):\n    e.clear()\n", "A-environ", 3),
+        ("from os import environ as e\ne['HOME'] = '/x'\n", "A-environ", 2),
+        ("from os import environ as e\ne.update(HOME='/x')\n", "A-environ", 2),
+        ("import shutil\ne = shutil.os.environ\ne['HOME'] = '/x'\n", "A-environ", 3),
+    )
+    #: U10 security r1 L3 (D11 residual): process-spawning `os` attributes, by attribute, import or getattr.
+    PROCESS_CASES = tuple(
+        case for name in sorted(ADAPTER_PROCESS_ATTRS)
+        for case in ((f"import os\nos.{name}('x')\n", "A-process", 2),
+                     (f"import os as o\nf = o.{name}\n", "A-process", 2),
+                     (f"import shutil\nshutil.os.{name}\n", "A-process", 2),
+                     (f"from os import {name}\n", "A-process", 1),
+                     (f"from os import {name} as alias\n", "A-process", 1),
+                     (f"import os\ngetattr(os, '{name}')\n", "A-process", 2))
+    )
+
+    def test_process_spawning_set_covers_the_d11_residual(self) -> None:
+        required = {"system", "popen", "posix_spawn", "posix_spawnp", "execv", "execve", "execl", "execle",
+                    "execlp", "execlpe", "execvp", "execvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe",
+                    "spawnv", "spawnve", "spawnvp", "spawnvpe"}
+        self.assertLessEqual(required, set(ADAPTER_PROCESS_ATTRS))
 
     def test_each_violation_is_reported_on_its_line(self) -> None:
-        for snippet, rule, line in self.CASES + self.CORE_ONLY_CASES:
+        for snippet, rule, line in (self.CASES + self.CORE_ONLY_CASES + self.OS_SYS_CASES
+                                    + self.ENVIRON_ALIAS_CASES + self.PROCESS_CASES):
             with self.subTest(snippet=snippet, rule=rule):
                 findings = _scan(snippet)
                 self.assertIn((rule, line), [(f.rule, f.line) for f in findings], [str(f) for f in findings])
@@ -388,6 +481,11 @@ class RuleSetASelfTest(unittest.TestCase):
             "    eff['tools'] = []\n"
             "    n = getattr(spec, 'name', None)\n"
             "    shutil.ignore_patterns('__pycache__', '*.pyc')\n"
+            "    home = os.environ.get('HOME', '')\n"
+            "    env = dict(os.environ)\n"
+            "    env['X'] = home\n"
+            "    env.update({'Y': '1'})\n"
+            "    os.path.join(home, 'x')\n"
             "    return out\n"
             "class C:\n"
             "    def __init__(self) -> None:\n"

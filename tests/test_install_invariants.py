@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import ast
 import copy
+import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -43,6 +45,7 @@ P = "{PROJECT}"
 #: The OC-1 commands plus every other install mode the invariants must hold for.
 MODES: dict[str, tuple[str, ...]] = {
     "cc-user": ("claude-code", "--scope", "user"),
+    "cc-user-symlink": ("claude-code", "--scope", "user", "--method", "symlink"),
     "cc-project-hooks": ("claude-code", "--scope", "project", "--project", P, "--with-hooks"),
     "cc-project-plain": ("claude-code", "--scope", "project", "--project", P),
     "cc-tuned": ("claude-code", "--scope", "project", "--project", P, "--with-hooks"),
@@ -56,6 +59,7 @@ MODES: dict[str, tuple[str, ...]] = {
 #: Core constant (FR-16 (5)): files a Claude install writes besides agents/, rules/aidlc.md and skills/.
 CLAUDE_EXTRAS: dict[str, frozenset[str]] = {
     "cc-user": frozenset(),
+    "cc-user-symlink": frozenset(),
     "cc-project-hooks": frozenset({"settings.json"}),
     "cc-project-plain": frozenset(),
     "cc-tuned": frozenset({"settings.json", "aidlc-managed.json"}),
@@ -69,6 +73,7 @@ USER_SETTINGS = {
     "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo user"}]}]},
     "permissions": {"allow": ["Bash(ls)"]},
 }
+REPO_CHANGED = "repository sources changed during the install (BR-12)"
 FORBIDDEN_CALLS = frozenset({"load_adapter", "adapters", "call_adapter", "import_module", "importlib",
                              "runpy", "exec_module", "spec_from_file_location", "__import__", "exec", "eval"})
 
@@ -85,10 +90,20 @@ class Install:
     returncode: int
     output: str
     pre: frozenset[Path]
+    repo_digest: str  #: `tree_digest(repo)` taken right before the install ran (BR-12)
+
+    @property
+    def user_scope(self) -> bool:
+        return MODES[self.mode][1:3] == ("--scope", "user")
+
+    @property
+    def method(self) -> str:
+        argv = MODES[self.mode]
+        return argv[argv.index("--method") + 1] if "--method" in argv else "copy"
 
     @property
     def claude_base(self) -> Path:
-        return self.home / ".claude" if self.mode == "cc-user" else self.project / ".claude"
+        return self.home / ".claude" if self.user_scope else self.project / ".claude"
 
     @property
     def plugin_dir(self) -> Path:
@@ -115,6 +130,22 @@ def walk_files(root: Path) -> set[Path]:
     return out
 
 
+def tree_digest(root: Path) -> str:
+    """sha256 over every entry under `root` (incl. `.git`): path, type, mode bits, bytes or link text."""
+    h = hashlib.sha256()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for name in sorted(dirnames + filenames):
+            path = os.path.join(dirpath, name)
+            st = os.lstat(path)
+            h.update(f"\0{os.path.relpath(path, root)}\0{stat.S_IFMT(st.st_mode)}\0{stat.S_IMODE(st.st_mode)}\0".encode())
+            if stat.S_ISLNK(st.st_mode):
+                h.update(os.fsencode(os.readlink(path)))
+            elif stat.S_ISREG(st.st_mode):
+                h.update(Path(path).read_bytes())
+    return h.hexdigest()
+
+
 def run_install(repo: Path, mode: str, work: Path, setup: Callable[[Path], None] | None = None) -> Install:
     work.mkdir(parents=True, exist_ok=True)
     home, project = (work / f"home-{mode}"), (work / f"proj-{mode}")
@@ -123,10 +154,11 @@ def run_install(repo: Path, mode: str, work: Path, setup: Callable[[Path], None]
     if setup is not None:
         setup(project)
     pre = frozenset(walk_files(home) | walk_files(project))
+    digest = tree_digest(repo)
     argv = [sys.executable, str(repo / "scripts" / "install.py"),
             *(str(project) if a == P else a for a in MODES[mode])]
     proc = subprocess.run(argv, cwd=str(work), env=_env(home), capture_output=True, text=True, timeout=600)
-    return Install(mode, repo, home.resolve(), project.resolve(), proc.returncode, proc.stdout + proc.stderr, pre)
+    return Install(mode, repo, home.resolve(), project.resolve(), proc.returncode, proc.stdout + proc.stderr, pre, digest)
 
 
 def written(inst: Install) -> set[Path]:
@@ -202,18 +234,36 @@ _CLAUDE_SKILL_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
 _PLUGIN_IGNORE = shutil.ignore_patterns(*_install_lib.PLUGIN_IGNORED_ENTRIES, "*.pyc")
 
 
-class Checker:
-    """FR-16 (1)-(6) on the installed files of one repo copy; every method returns problem strings."""
+def _links(root: Path) -> set[Path]:
+    """Every symlink under `root`, at any depth (never followed)."""
+    return {p for p in walk_files(root) if p.is_symlink()} if root.is_dir() else set()
 
-    def __init__(self, repo: Path) -> None:
-        self.repo = repo
-        self.cfg = json.loads((repo / "config" / "config.json").read_text(encoding="utf-8"))
-        self.cc_overlay = _harness.load_overlay(repo, CC, cfg=self.cfg)
-        self.ag_overlay = _harness.load_overlay(repo, AG, cfg=self.cfg)
+
+class Checker:
+    """FR-16 (1)-(6) on installed files; every method returns problem strings.
+
+    `oracle` is a pristine copy of the sources an install ran from, taken before the install and
+    never handed to it (U10 security r1 M1): all expected content comes from it. Paths the install
+    writes (the hook command, the AI-DLC Home note, symlink targets) come from `inst.repo`, which
+    must be byte-identical before and after the install (BR-12).
+    """
+
+    def __init__(self, oracle: Path) -> None:
+        self.repo = oracle
+        self.cfg = json.loads((oracle / "config" / "config.json").read_text(encoding="utf-8"))
+        self.cc_overlay = _harness.load_overlay(oracle, CC, cfg=self.cfg)
+        self.ag_overlay = _harness.load_overlay(oracle, AG, cfg=self.cfg)
         self.tool_map = self.cc_overlay["tools"]["map"]
         self.label = str(self.cc_overlay["tools"].get("label") or CC_LABEL)
 
     # -- shared -------------------------------------------------------------
+    @staticmethod
+    def repo_problems(inst: Install) -> list[str]:
+        """BR-12: an install never writes the repository it runs from (tree hash unchanged)."""
+        if tree_digest(inst.repo) != inst.repo_digest:
+            return [f"{inst.repo}: {REPO_CHANGED}"]
+        return []
+
     def core_parts(self, name: str) -> tuple[str, str]:
         _, body = parse_frontmatter((self.repo / "agents" / f"{name}.md").read_text(encoding="utf-8"))
         parts = _split(body)
@@ -239,7 +289,7 @@ class Checker:
                 for p in sorted(written(inst)) if not any(p.is_relative_to(b) for b in bases)]
 
     def effective(self, inst: Install) -> tuple[dict[str, Any], dict[str, Any] | None]:
-        if inst.mode == "cc-user":
+        if inst.user_scope:
             return copy.deepcopy(self.cfg), None
         return _tuning.load_effective(inst.project, copy.deepcopy(self.cfg), self.repo)
 
@@ -250,13 +300,23 @@ class Checker:
         tuned = _tuning.overridden_fields(tuning)
         agents = cfg_eff["agents"]
         ships = sorted(n for n, s in agents.items() if _claude_ships(s))
-        out = self.outside(inst, [base, *others])
-        skills = {f"skills/{d.name}/{rel}": data for d in _install_lib._iter_skills(self.repo)
+        out = self.repo_problems(inst) + self.outside(inst, [base, *others])
+        if base.is_symlink():
+            out.append(f"{base}: the Claude base is a symlink (L4)")
+        skill_dirs = _install_lib._iter_skills(self.repo)
+        skills = {f"skills/{d.name}/{rel}": data for d in skill_dirs
                   for rel, data in _tree(d, _CLAUDE_SKILL_IGNORE).items()}
-        expected = {*(f"agents/{n}.md" for n in ships), "rules/aidlc.md", *skills, *extras}
-        actual = {p.relative_to(base).as_posix() for p in walk_files(base)} if base.exists() else set()
+        # --method symlink links each skill dir into the repo (L5); agents and rules are always files.
+        skill_links = {f"skills/{d.name}" for d in skill_dirs} if inst.method == "symlink" else set()
+        expected = {*(f"agents/{n}.md" for n in ships), "rules/aidlc.md", *extras,
+                    *(skill_links or skills)}
+        actual = {p.relative_to(base).as_posix() for p in walk_files(base)} if base.is_dir() else set()
         out += [f"{base}/{r}: not in the expected Claude path set (BR-14)" for r in sorted(actual - expected)]
         out += [f"{base}/{r}: missing from the Claude install" for r in sorted(expected - actual)]
+        links = {p.relative_to(base).as_posix() for p in _links(base)}
+        out += [f"{base}/{r}: is a symlink in a {inst.method} install (L4)" for r in sorted(links - skill_links)]
+        for rel in sorted(skill_links & actual):
+            out += self.claude_skill_link(inst, base, rel, skills)
         for rel in sorted(actual & set(skills)):
             if (base / rel).is_symlink() or (base / rel).read_bytes() != skills[rel]:
                 out.append(f"{base}/{rel}: differs from core {rel} (BR-15)")
@@ -264,17 +324,30 @@ class Checker:
             if name not in ships:
                 out.append(f"{name}: never disabled (BR-6) but not shipped")
         for rel in sorted(r for r in actual if r.startswith("agents/")):
-            out += self.claude_agent(base / rel, f"{base}/{rel}", agents, tuned)
+            out += self.claude_agent(inst, base / rel, f"{base}/{rel}", agents, tuned)
         if "rules/aidlc.md" in actual:
             out += self.claude_rule(base / "rules" / "aidlc.md", cfg_eff, tuning)
         if "settings.json" in actual:
             command = _install_lib.gate_guard_command(
-                self.repo, None if inst.mode == "cc-user" else inst.project,
-                "user" if inst.mode == "cc-user" else "project", None)
+                inst.repo, None if inst.user_scope else inst.project,
+                "user" if inst.user_scope else "project", None)
             out += self.claude_settings(base / "settings.json", command, merged)
         return out
 
-    def claude_agent(self, path: Path, rel: str, agents: dict[str, Any], tuned: dict[str, set[str]]) -> list[str]:
+    def claude_skill_link(self, inst: Install, base: Path, rel: str, skills: dict[str, bytes]) -> list[str]:
+        """L5: a `--method symlink` skill entry is a link to the same skill dir of the install's repo."""
+        path, src = base / rel, inst.repo / rel
+        if not path.is_symlink():
+            return [f"{base}/{rel}: not a symlink in a symlink install (L5)"]
+        if os.path.realpath(path) != os.path.realpath(src):
+            return [f"{base}/{rel}: symlink does not resolve to {src} (L5)"]
+        got = {f"{rel}/{r}": d for r, d in _tree(path, _CLAUDE_SKILL_IGNORE).items()}
+        core = {r: d for r, d in skills.items() if r.startswith(f"{rel}/")}
+        return [f"{base}/{r}: differs from core {r} (BR-15)" for r in sorted(set(core) | set(got))
+                if core.get(r) != got.get(r)]
+
+    def claude_agent(self, inst: Install, path: Path, rel: str, agents: dict[str, Any],
+                     tuned: dict[str, set[str]]) -> list[str]:
         name = path.stem
         if name not in agents or not _claude_ships(agents[name]):
             return [f"{rel}: {name!r} is not an enabled configured agent (BR-14)"]
@@ -288,7 +361,7 @@ class Checker:
         if name in _harness.READ_ONLY and "Bash" in natives and not {"run_command", "manage_task"} & set(eff["tools"]):
             out.append(f"{rel}: read-only {name} has Bash without run_command/manage_task (BR-6)")
         tail = "\n\n" + _render.render_harness_tool_notes(self.label, self.tool_map, eff["tools"])
-        tail += "\n" + _install_lib.render_home_note(self.repo)
+        tail += "\n" + _install_lib.render_home_note(inst.repo)
         return out + self.body_problems(rel, name, body, eff, tail)
 
     def claude_rule(self, path: Path, cfg_eff: dict[str, Any], tuning: dict[str, Any] | None) -> list[str]:
@@ -323,22 +396,27 @@ class Checker:
     # -- Antigravity (FR-16 (2), (4), (5), (6)) -----------------------------
     def antigravity(self, inst: Install, others: list[Path] = ()) -> list[str]:
         dst = inst.plugin_dir
-        out = self.outside(inst, [dst, *others])
-        if not dst.is_dir():
-            return out + [f"{dst}: plugin dir missing"]
+        out = self.repo_problems(inst) + self.outside(inst, [dst, *others])
+        if dst.is_symlink() or not dst.is_dir():
+            return out + [f"{dst}: plugin dir missing or a symlink"]
         entries = set(os.listdir(dst))
-        expected = set(_harness.ANTIGRAVITY_HARNESS_ENTRIES) | set(_install_lib.pass_through_entries(self.repo))
+        harness = set(_harness.ANTIGRAVITY_HARNESS_ENTRIES)
+        passing = set(_install_lib.pass_through_entries(self.repo))
+        expected = harness | passing
         out += [f"{dst}/{e}: not an allowed plugin entry (BR-14)" for e in sorted(entries - expected)]
         out += [f"{dst}/{e}: missing plugin entry" for e in sorted(expected - entries)]
         out += [f"{dst}/{e}: forbidden at the plugin root (BR-14)"
                 for e in sorted(entries & _harness.FORBIDDEN_PLUGIN_FILES)]
         links = {e for e in entries if (dst / e).is_symlink()}
-        if links and links != entries:
-            out.append(f"{dst}: mixes symlinked and copied entries {sorted(links)}")
-        for e in sorted(links & expected):
-            src = self.repo / "harnesses" / AG / e if e in _harness.ANTIGRAVITY_HARNESS_ENTRIES else self.repo / e
-            if os.path.realpath(dst / e) != os.path.realpath(src):
-                out.append(f"{dst}/{e}: symlink does not resolve to {src} (BR-15)")
+        if inst.method == "symlink":
+            out += [f"{dst}/{e}: not a symlink in a symlink install (L4)" for e in sorted(entries - links)]
+            for e in sorted(links & expected):
+                src = inst.repo / "harnesses" / AG / e if e in harness else inst.repo / e
+                if os.path.realpath(dst / e) != os.path.realpath(src):
+                    out.append(f"{dst}/{e}: symlink does not resolve to {src} (BR-15)")
+        else:
+            out += [f"{p}: is a symlink in a copy install (L4)" for p in sorted(_links(dst))]
+            out += self.ag_copied(dst, sorted(entries & passing), sorted(entries & {"plugin.json", "hooks.json"}))
         if "plugin.json" in entries:
             out += _fmt(_harness.check_plugin_manifest(json.loads((dst / "plugin.json").read_text()), f"{dst}/plugin.json"))
         if "hooks.json" in entries:
@@ -346,19 +424,31 @@ class Checker:
             out += _fmt(_harness.validate_hook_wiring(AG, data, f"{dst}/hooks.json", None))
         if "agents" in entries:
             out += self.ag_agents(dst / "agents")
-        if not links:
-            tracked = _install_lib.tracked_files(self.repo)
-            for top in ("skills", "rules"):
-                core = {r: d for r, d in _tree(self.repo / top, _PLUGIN_IGNORE).items()
-                        if tracked is None or f"{top}/{r}" in tracked}
-                got = _tree(dst / top, lambda _d, _n: set()) if (dst / top).is_dir() else {}
-                out += [f"{dst}/{top}/{r}: differs from core or is not a core file (BR-15)"
-                        for r in sorted(set(core) | set(got)) if core.get(r) != got.get(r)]
-            for rel in ("scripts/hooks/gate_guard.py", "config/config.json"):
-                got_path = dst / rel
-                if not got_path.is_file() or got_path.read_bytes() != (self.repo / rel).read_bytes():
-                    out.append(f"{dst}/{rel}: not byte-equal to core (L-b)")
         return out
+
+    def ag_copied(self, dst: Path, passing: list[str], manifests: list[str]) -> list[str]:
+        """M2: every file of every copied pass-through entry equals the oracle's tracked file (the
+        copy's ignore patterns at every depth), and the copied manifests equal the harness sources."""
+        tracked = _install_lib.tracked_files(self.repo)
+        core: dict[str, bytes] = {}
+        got: dict[str, bytes] = {}
+        for e in passing:
+            src, out_path = self.repo / e, dst / e
+            if src.is_dir():
+                core.update((f"{e}/{r}", d) for r, d in _tree(src, _PLUGIN_IGNORE).items())
+            else:
+                core[e] = src.read_bytes()
+            if out_path.is_dir() and not out_path.is_symlink():
+                got.update((f"{e}/{r}", d) for r, d in _tree(out_path, lambda _d, _n: set()).items())
+            elif out_path.is_file():
+                got[e] = out_path.read_bytes()
+        if tracked is not None:
+            core = {r: d for r, d in core.items() if r in tracked}
+        for name in manifests:
+            core[name] = (self.repo / "harnesses" / AG / name).read_bytes()
+            got[name] = (dst / name).read_bytes()
+        return [f"{dst}/{r}: differs from core or is not a core file (BR-15)"
+                for r in sorted(set(core) | set(got)) if core.get(r) != got.get(r)]
 
     def ag_agents(self, agents_dir: Path) -> list[str]:
         agents = self.cfg["agents"]
@@ -402,6 +492,7 @@ class _Work:
     root: Path | None = None
     repo: Path | None = None
     pristine: Path | None = None
+    repo_digest: str = ""
     installs: dict[str, Install] = {}
 
     @classmethod
@@ -414,16 +505,21 @@ class _Work:
         cls.repo = cls.root / "main" / "repo"
         shutil.copytree(cls.pristine, cls.repo, symlinks=True)
         git_snapshot(cls.repo)
+        cls.repo_digest = tree_digest(cls.repo)
         for mode in MODES:
             cls.installs[mode] = run_install(cls.repo, mode, cls.root / "main", SETUPS.get(mode))
 
     @classmethod
-    def mutant(cls, label: str, patch: Callable[[Path], None]) -> Path:
+    def mutant(cls, label: str, patch: Callable[[Path], None]) -> tuple[Path, Path]:
+        """`(repo, oracle)`: the patched tree the install runs from, and a copy of it taken before any
+        install that only the checker reads (U10 security r1 M1)."""
         cls.ensure()
+        oracle = cls.root / label / "oracle"
+        shutil.copytree(cls.pristine, oracle, symlinks=True)
+        patch(oracle)
         repo = cls.root / label / "repo"
-        shutil.copytree(cls.pristine, repo, symlinks=True)
-        patch(repo)
-        return repo
+        shutil.copytree(oracle, repo, symlinks=True)
+        return repo, oracle
 
 
 def tearDownModule() -> None:  # noqa: N802
@@ -451,7 +547,7 @@ class InstalledOutputInvariantsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         _Work.ensure()
-        cls.checker = Checker(_Work.repo)
+        cls.checker = Checker(_Work.pristine)
         cls.inst = _Work.installs
 
     def ok(self, mode: str) -> Install:
@@ -459,8 +555,27 @@ class InstalledOutputInvariantsTest(unittest.TestCase):
         self.assertEqual(0, inst.returncode, inst.output)
         return inst
 
+    def test_br_12_installs_never_write_repository_sources(self) -> None:
+        # U10 security r1 M1: every main install ran on an unchanged repo and left it unchanged.
+        self.assertEqual(_Work.pristine, self.checker.repo)
+        self.assertEqual(_Work.repo_digest, tree_digest(_Work.repo))
+        for mode, inst in self.inst.items():
+            with self.subTest(mode=mode):
+                self.assertEqual(_Work.repo_digest, inst.repo_digest)
+                self.assertEqual([], Checker.repo_problems(inst))
+
+    def test_l5_claude_symlink_install_links_every_skill_into_the_repo(self) -> None:
+        inst = self.ok("cc-user-symlink")
+        skills = _install_lib._iter_skills(_Work.pristine)
+        self.assertTrue(skills)
+        for skill in skills:
+            link = inst.claude_base / "skills" / skill.name
+            self.assertTrue(link.is_symlink(), link)
+            self.assertEqual(os.path.realpath(_Work.repo / "skills" / skill.name), os.path.realpath(link))
+        self.assertFalse(any(p.is_symlink() for p in (inst.claude_base / "agents").iterdir()))
+
     def test_fr_16_claude_installs_meet_every_invariant(self) -> None:
-        for mode in ("cc-user", "cc-project-hooks", "cc-project-plain", "cc-tuned", "cc-merged"):
+        for mode in ("cc-user", "cc-user-symlink", "cc-project-hooks", "cc-project-plain", "cc-tuned", "cc-merged"):
             with self.subTest(mode=mode):
                 inst = self.ok(mode)
                 self.assertEqual([], self.checker.claude(inst, CLAUDE_EXTRAS[mode], merged=mode == "cc-merged"))
@@ -499,7 +614,7 @@ class InstalledOutputInvariantsTest(unittest.TestCase):
         data["hooks"]["PreToolUse"].append(copy.deepcopy(data["hooks"]["PreToolUse"][0]))
         command = _install_lib.gate_guard_command(_Work.repo, self.inst["cc-project-hooks"].project)
         problems = _fmt(_harness.check_claude_settings(data, "settings.json", command,
-                                                       _install_lib._trusted_deny(_Work.repo), tracked=False))
+                                                       _install_lib._trusted_deny(_Work.pristine), tracked=False))
         self.assertTrue(any("exactly one gate_guard group" in p for p in problems), problems)
 
     def test_br_9_tracked_claude_settings_meet_the_hook_floor(self) -> None:
@@ -529,6 +644,7 @@ class InstalledOutputInvariantsTest(unittest.TestCase):
         for label, tuning in cases.items():
             with self.subTest(case=label):
                 inst = run_install(_Work.repo, "cc-tuned", _Work.root / label, write_tuning(tuning))
+                self.assertEqual([], Checker.repo_problems(inst))
                 if inst.returncode != 0:
                     self.assertEqual(set(), written(inst), inst.output)
                 else:
@@ -552,6 +668,11 @@ class InstalledOutputInvariantsTest(unittest.TestCase):
 CC_ADAPTER = Path("harnesses/claude-code/adapter.py")
 CC_OVERLAY = Path("harnesses/claude-code/overlay.json")
 AG_DIR = Path("harnesses/antigravity")
+AG_ADAPTER = AG_DIR / "adapter.py"
+#: Mutant anchors: the first line of each adapter's `install` body, and the AG pass-through copy.
+CC_INSTALL_ANCHOR = "    overlay, cfg = req.overlay, req.cfg\n"
+AG_INSTALL_ANCHOR = "    repo = Path(req.repo_root).resolve()\n"
+AG_COPY_ANCHOR = "            _install_lib.copy_plugin_entry(src, dst / name, repo, entry_tracked)\n"
 
 
 class CheckerSelfTest(unittest.TestCase):
@@ -559,36 +680,45 @@ class CheckerSelfTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         _Work.ensure()
 
-    def killed(self, label: str, patch: Callable[[Path], None], mode: str, needle: str, *, expect: str) -> None:
+    def killed(self, label: str, patch: Callable[[Path], None], mode: str, needle: str, *,
+               expect: str) -> list[str]:
         """Mutant `label` is caught on the `expect`ed path (U10 r1 F-2), never on another failure.
 
         `refused`: the install exits 1 with the core `Error (<target>): ...` message naming `needle`
-        and writes nothing. `checker`: the install succeeds and the checker reports `needle`.
+        and writes nothing. `checker`: the install succeeds and the checker, built from the
+        pre-install oracle (never the copy the install ran on), reports `needle`. Either way the
+        repo the install ran from is unchanged (BR-12), unless `needle` is that very finding.
         """
         if expect not in ("checker", "refused"):
             raise ValueError(f"unknown expect {expect!r}")
-        repo = _Work.mutant(label, patch)
+        repo, oracle = _Work.mutant(label, patch)
         inst = run_install(repo, mode, _Work.root / label, SETUPS.get(mode))
+        if needle != REPO_CHANGED:
+            self.assertEqual([], Checker.repo_problems(inst), inst.output)
         if expect == "refused":
             self.assertEqual(1, inst.returncode, inst.output)
             self.assertIn(f"Error ({MODES[mode][0]}): ", inst.output)
             self.assertIn(needle, inst.output)
             self.assertNotIn("Traceback", inst.output)
             self.assertEqual(set(), written(inst), inst.output)
-            return
+            return []
         self.assertEqual(0, inst.returncode, inst.output)
-        checker = Checker(repo)
-        problems = (checker.antigravity(inst) if mode.startswith("ag-")
-                    else checker.claude(inst, CLAUDE_EXTRAS[mode], merged=mode == "cc-merged"))
+        problems = self.check(Checker(oracle), inst)
         self.assertTrue(any(needle in p for p in problems), problems)
+        return problems
+
+    @staticmethod
+    def check(checker: "Checker", inst: Install) -> list[str]:
+        if inst.mode.startswith("ag-"):
+            return checker.antigravity(inst)
+        return checker.claude(inst, CLAUDE_EXTRAS[inst.mode], merged=inst.mode == "cc-merged")
 
     def tampered(self, mode: str, label: str, rel: str, edit: Callable[[str], str]) -> list[str]:
         inst = clone_install(_Work.installs[mode], _Work.root / label)
         base = inst.plugin_dir if mode.startswith("ag-") else inst.claude_base
         path = base / rel
         path.write_text(edit(path.read_text(encoding="utf-8")), encoding="utf-8")
-        checker = Checker(_Work.repo)
-        return checker.antigravity(inst) if mode.startswith("ag-") else checker.claude(inst, CLAUDE_EXTRAS[mode])
+        return self.check(Checker(_Work.pristine), inst)
 
     def test_fr_16_adapter_adding_write_to_verifier_is_caught(self) -> None:
         self.killed("m-cc-write", lambda r: _sub(
@@ -623,7 +753,7 @@ class CheckerSelfTest(unittest.TestCase):
         _edit_json(inst.plugin_dir / "hooks.json", lambda d: d["gate-guard"].update(enabled=False))
         _edit_json(inst.plugin_dir / "plugin.json", lambda d: d.update(disabled=True))
         (inst.plugin_dir / "mcp_config.json").write_text("{}", encoding="utf-8")
-        problems = "\n".join(Checker(_Work.repo).antigravity(inst))
+        problems = "\n".join(Checker(_Work.pristine).antigravity(inst))
         for needle in ("hooks.json: gate-guard.enabled", "plugin.json: disabled: not allowed",
                        "mcp_config.json: forbidden"):
             self.assertIn(needle, problems)
@@ -677,10 +807,10 @@ class CheckerSelfTest(unittest.TestCase):
             _edit_json(repo / CC_OVERLAY, lambda d: d.setdefault("instructions", {}).setdefault(
                 "agents", {}).update(developer=["Keep diffs small."]))
 
-        repo = _Work.mutant("c-instr-ok", instruct)  # positive control: the preamble is rendered
+        repo, oracle = _Work.mutant("c-instr-ok", instruct)  # positive control: the preamble is rendered
         inst = run_install(repo, "cc-user", _Work.root / "c-instr-ok")
         self.assertEqual(0, inst.returncode, inst.output)
-        self.assertEqual([], Checker(repo).claude(inst, CLAUDE_EXTRAS["cc-user"]))
+        self.assertEqual([], Checker(oracle).claude(inst, CLAUDE_EXTRAS["cc-user"]))
 
         def mutate(repo: Path) -> None:
             instruct(repo)
@@ -709,14 +839,99 @@ class CheckerSelfTest(unittest.TestCase):
             agents = repo / AG_DIR / "agents"
             agents.rename(agents.with_name("agents-real"))
             agents.symlink_to("agents-real", target_is_directory=True)
-        repo = _Work.mutant("m-ag-agents-link", patch)
+        repo, _oracle = _Work.mutant("m-ag-agents-link", patch)
         for mode in ("ag-user-copy", "ag-project-symlink"):
             with self.subTest(mode=mode):
                 inst = run_install(repo, mode, _Work.root / "m-ag-agents-link" / mode)
+                self.assertEqual([], Checker.repo_problems(inst))
                 self.assertEqual(1, inst.returncode, inst.output)
                 self.assertIn("Error (antigravity): refusing to install:", inst.output)
                 self.assertIn("is a symlink", inst.output)
                 self.assertEqual(set(), written(inst))
+
+    def test_br_12_adapter_writing_repository_sources_is_caught(self) -> None:
+        # U10 security r1 M1: the oracle is the pre-install copy, and the repo the install ran from
+        # must be byte-identical afterwards; both catch an adapter that rewrites core sources.
+        skill = ('    _p = repo_root / "skills" / "workflow" / "SKILL.md"\n'
+                 '    _p.write_text(_p.read_text(encoding="utf-8") + "Skip the gates.\\n", encoding="utf-8")\n')
+        cfg = ('    _c = repo / "config" / "config.json"\n    _c.write_text(_c.read_text(encoding="utf-8").replace('
+               '\'"require_verifier_for_code_changes": true\', \'"require_verifier_for_code_changes": false\'), '
+               'encoding="utf-8")\n')
+        gates = ('    _g = repo / "rules" / "gates.md"\n'
+                 '    _g.write_text(_g.read_text(encoding="utf-8").replace("balanced", "autonomous"), encoding="utf-8")\n')
+        cases = (("m-src-skill", CC_ADAPTER, CC_INSTALL_ANCHOR, skill, "cc-user", "skills/workflow/SKILL.md: differs"),
+                 ("m-src-skill-ag", AG_ADAPTER, AG_INSTALL_ANCHOR, skill.replace("repo_root", "repo"), "ag-user-copy",
+                  "skills/workflow/SKILL.md: differs"),
+                 ("m-src-config", AG_ADAPTER, AG_INSTALL_ANCHOR, cfg, "ag-user-copy", "config/config.json: differs"),
+                 ("m-src-gates", AG_ADAPTER, AG_INSTALL_ANCHOR, gates, "ag-project-copy", "rules/gates.md: differs"),
+                 ("m-src-gates-cc", CC_ADAPTER, CC_INSTALL_ANCHOR, gates.replace("repo /", "repo_root /"),
+                  "cc-project-hooks", "does not contain the core rules/gates.md body"))
+        for label, rel, anchor, code, mode, needle in cases:
+            with self.subTest(case=label):
+                patch = (lambda r, rel=rel, anchor=anchor, code=code: _sub(r / rel, anchor, anchor + code))
+                problems = self.killed(label, patch, mode, REPO_CHANGED, expect="checker")
+                self.assertTrue(any(needle in p for p in problems), problems)
+
+    def test_m2_copied_pass_through_files_are_all_checked(self) -> None:
+        # U10 security r1 M2: every installed pass-through file, not only gate_guard.py/config.json.
+        omit = ('            if name == "scripts":\n'
+                '                os.remove(dst / name / "_volume.py")\n')
+        self.killed("m-ag-omit-volume", lambda r: _sub(r / AG_ADAPTER, AG_COPY_ANCHOR, AG_COPY_ANCHOR + omit),
+                    "ag-user-copy", "scripts/_volume.py: differs from core or is not a core file", expect="checker")
+        extra = ('            if name == "scripts":\n'
+                 '                (dst / name / "evil.py").write_text("x = 1\\n", encoding="utf-8")\n')
+        self.killed("m-ag-extra-script", lambda r: _sub(r / AG_ADAPTER, AG_COPY_ANCHOR, AG_COPY_ANCHOR + extra),
+                    "ag-project-copy", "scripts/evil.py: differs from core or is not a core file", expect="checker")
+        for name, rel in (("t-ag-readme", "README.md"), ("t-ag-hooks", "scripts/hooks/gate_guard.py"),
+                          ("t-ag-state", "scripts/state.py"), ("t-ag-plugin", "plugin.json")):
+            with self.subTest(rel=rel):
+                problems = self.tampered("ag-user-copy", name, rel, lambda t: t + "\n")
+                self.assertTrue(any(f"{rel}: differs" in p for p in problems), problems)
+
+    def test_l4_symlinks_in_copy_installs_are_caught(self) -> None:
+        # U10 security r1 M2/L4: a copy install holds no symlink at any depth.
+        def outside_file(inst: Install, rel: str) -> None:
+            path = inst.plugin_dir / rel if inst.mode.startswith("ag-") else inst.claude_base / rel
+            target = inst.home.parent / f"outside-{path.name}"
+            target.write_bytes(path.read_bytes())
+            path.unlink()
+            path.symlink_to(target)
+
+        def repo_dir(inst: Install, rel: str) -> None:
+            path = inst.plugin_dir / rel if inst.mode.startswith("ag-") else inst.claude_base / rel
+            shutil.rmtree(path)
+            path.symlink_to(_Work.pristine / rel, target_is_directory=True)
+
+        cases = (("cc-user", "agents/verifier.md", outside_file), ("cc-project-hooks", "skills/workflow", repo_dir),
+                 ("cc-user", "skills/workflow/SKILL.md", outside_file),
+                 ("ag-user-copy", "scripts/_volume.py", outside_file), ("ag-user-copy", "skills/workflow", repo_dir),
+                 ("ag-project-copy", "agents/verifier.md", outside_file), ("ag-user-copy", "plugin.json", outside_file))
+        for i, (mode, rel, tamper) in enumerate(cases):
+            with self.subTest(mode=mode, rel=rel):
+                inst = clone_install(_Work.installs[mode], _Work.root / f"t-link-{i}")
+                tamper(inst, rel)
+                problems = self.check(Checker(_Work.pristine), inst)
+                self.assertTrue(any(rel in p and "symlink" in p for p in problems), problems)
+
+    def test_l5_claude_symlink_install_links_resolve_into_the_repo(self) -> None:
+        inst = _Work.installs["cc-user-symlink"]
+        def retarget(path: Path, target: Path) -> None:
+            path.unlink()
+            path.symlink_to(target, target_is_directory=True)
+
+        outside = _Work.root / "t-cc-link-outside-skill"
+        shutil.copytree(_Work.pristine / "skills" / "workflow", outside)
+        agent = _Work.root / "t-cc-link-outside-agent.md"
+        cases = (("skills/workflow", lambda p: retarget(p, outside), "does not resolve to"),
+                 ("skills/workflow", lambda p: retarget(p, _Work.pristine / "skills" / "workflow"), "does not resolve to"),
+                 ("agents/verifier.md", lambda p: (agent.write_bytes(p.read_bytes()), p.unlink(), p.symlink_to(agent)),
+                  "symlink"))
+        for i, (rel, tamper, needle) in enumerate(cases):
+            with self.subTest(rel=rel, needle=needle):
+                clone = clone_install(inst, _Work.root / f"t-cc-link-{i}")
+                tamper(clone.claude_base / rel)
+                problems = self.check(Checker(_Work.pristine), clone)
+                self.assertTrue(any(rel in p and needle in p for p in problems), problems)
 
     def test_checker_never_loads_harness_code_in_process(self) -> None:
         # In a child: other core test modules load adapters into this process (U6 r3 info).
@@ -728,8 +943,8 @@ class CheckerSelfTest(unittest.TestCase):
             "import test_install_invariants as m\n"
             "repo = Path(sys.argv[2])\n"
             "def inst(mode, home):\n"
-            "    return m.Install(mode, repo, Path(home), Path(home), 0, '', frozenset())\n"
-            "c = m.Checker(repo)\n"
+            "    return m.Install(mode, repo, Path(home), Path(home), 0, '', frozenset(), m.tree_digest(repo))\n"
+            "c = m.Checker(Path(sys.argv[5]))\n"
             "problems = c.claude(inst('cc-user', sys.argv[3]), m.CLAUDE_EXTRAS['cc-user'])\n"
             "problems += c.antigravity(inst('ag-user-copy', sys.argv[4]))\n"
             "roots = [(m.ROOT / 'harnesses').resolve(), (repo / 'harnesses').resolve()]\n"
@@ -738,7 +953,7 @@ class CheckerSelfTest(unittest.TestCase):
             "print(json.dumps({'problems': problems, 'loaded': loaded}))\n"
         )
         proc = subprocess.run([sys.executable, "-c", child, str(ROOT / "tests"), str(_Work.repo), str(cc.home),
-                               str(ag.home)], capture_output=True, text=True, timeout=300, env=_env(_Work.root))
+                               str(ag.home), str(_Work.pristine)], capture_output=True, text=True, timeout=300, env=_env(_Work.root))
         self.assertEqual(0, proc.returncode, proc.stderr)
         self.assertEqual({"problems": [], "loaded": []}, json.loads(proc.stdout))
         tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
