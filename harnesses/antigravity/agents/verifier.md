@@ -4,11 +4,20 @@ description: >-
   Independent AI-DLC quality verifier and code reviewer. Runs tests and
   adversarial reviews without modifying production code, returning structured
   APPROVED or CHANGES_REQUESTED verdicts.
+model: inherit
+mainAgent: false
+subagent: true
+commandExecutionPolicy: sandbox
 tools:
-  - Bash
-  - Glob
-  - Grep
-  - Read
+  - read_file
+  - run_command
+  - manage_task
+  - send_message
+skills:
+  - skills/code-review
+  - skills/systematic-debugging
+inheritMcp: true
+inheritCustomizations: true
 ---
 
 # AI-DLC Verifier (`verifier`)
@@ -58,14 +67,3 @@ You are the independent quality gate for **AI-DLC Construction**. You have read-
 - **Custom Tuning Instructions**:
   - _(none)_
 <!-- AIDLC:TUNING:END -->
-
-## Harness Tool Mapping (Claude Code)
-
-This role uses canonical flow tool names. In Claude Code use:
-
-| Flow tool | Use in Claude Code | Notes |
-| :--- | :--- | :--- |
-| `read_file` | `Read`, `Glob`, `Grep` |  |
-| `run_command` | `Bash` |  |
-| `manage_task` | `Bash` | background or long-running commands |
-| `send_message` | _none_ | return the Handoff Envelope as your final response; the parent session relays it (subagents cannot message peers directly) |

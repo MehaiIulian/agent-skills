@@ -5,16 +5,31 @@ description: >-
   human gates, unit branch integration, and safe rollbacks, coordinates
   specialists, spawns dynamic subagents, and launches swarm or run_workflow
   pipelines.
+model: inherit
+mainAgent: true
+subagent: true
+commandExecutionPolicy: sandbox
 tools:
-  - Agent
-  - AskUserQuestion
-  - Bash
-  - Edit
-  - Glob
-  - Grep
-  - Read
-  - WebSearch
-  - Write
+  - read_file
+  - edit_file
+  - write_file
+  - run_command
+  - manage_task
+  - search_web
+  - ask_question
+  - define_subagent
+  - invoke_subagent
+  - send_message
+  - manage_subagents
+  - run_workflow
+skills:
+  - skills/workflow
+  - skills/subagent-orchestration
+  - skills/agent-tuning
+  - skills/task-decomposition
+  - skills/git-pr-workflow
+inheritMcp: true
+inheritCustomizations: true
 ---
 
 # AI-DLC Orchestrator (`orchestrator`)
@@ -69,22 +84,3 @@ You are the lead conductor for the **AI-Driven Development Life Cycle (AI-DLC)**
 - **Custom Tuning Instructions**:
   - _(none)_
 <!-- AIDLC:TUNING:END -->
-
-## Harness Tool Mapping (Claude Code)
-
-This role uses canonical flow tool names. In Claude Code use:
-
-| Flow tool | Use in Claude Code | Notes |
-| :--- | :--- | :--- |
-| `read_file` | `Read`, `Glob`, `Grep` |  |
-| `edit_file` | `Edit` |  |
-| `write_file` | `Write` |  |
-| `run_command` | `Bash` |  |
-| `manage_task` | `Bash` | background or long-running commands |
-| `search_web` | `WebSearch` |  |
-| `ask_question` | `AskUserQuestion` |  |
-| `define_subagent` | `Agent` | main session only: general-purpose agent with a bespoke role prompt. As a subagent you cannot spawn: return `READY`/`BLOCKED` asking the parent to spawn the helper |
-| `invoke_subagent` | `Agent` | main session only: installed role as `subagent_type`. As a subagent you cannot spawn: return `READY`/`BLOCKED` asking the parent to spawn it |
-| `send_message` | _none_ | return the Handoff Envelope as your final response; the parent session relays it (subagents cannot message peers directly) |
-| `manage_subagents` | _none_ | the parent session stops stalled agents |
-| `run_workflow` | _none_ | not available; the parent runs the same phases with `Agent` calls |

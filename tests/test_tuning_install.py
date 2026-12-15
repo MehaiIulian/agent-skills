@@ -25,7 +25,8 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import _tuning  # noqa: E402
-import install  # noqa: E402
+sys.path.insert(0, str(REPO_ROOT / "tests"))
+import _install_helpers as H  # noqa: E402
 from _frontmatter import parse_frontmatter  # noqa: E402
 
 CFG = json.loads((REPO_ROOT / "config" / "config.json").read_text(encoding="utf-8"))
@@ -56,7 +57,7 @@ def baseline_scripts(case: unittest.TestCase, dest: Path, names: tuple[str, ...]
         case.skipTest("git not available")
     probe = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"{PRE_TUNING_BASELINE}^{{commit}}"],
-        capture_output=True, check=False,
+        capture_output=True, check=False, env=H.git_env(),
     )
     if probe.returncode != 0:
         case.skipTest(f"baseline commit {PRE_TUNING_BASELINE} not available (shallow clone?)")
@@ -64,7 +65,7 @@ def baseline_scripts(case: unittest.TestCase, dest: Path, names: tuple[str, ...]
     for name in names:
         shown = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "show", f"{PRE_TUNING_BASELINE}:scripts/{name}"],
-            text=True, capture_output=True, check=False,
+            text=True, capture_output=True, check=False, env=H.git_env(),
         )
         if shown.returncode != 0:
             case.skipTest(f"scripts/{name} not readable at {PRE_TUNING_BASELINE}")
@@ -83,11 +84,11 @@ def install_project(project: Path, **kw):
         method="copy", dry_run=False, uninstall=False, force=True, components=None,
     )
     args.update(kw)
-    return install.install_claude_code(**args)
+    return H.install_claude_code(**args)
 
 
 def run_install(*args: str, home: Path, script: Path | None = None) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "HOME": str(home)}
+    env = {**H.git_env(), "HOME": str(home)}
     return subprocess.run(
         [sys.executable, str(script or SCRIPTS_DIR / "install.py"), *args],
         cwd=str(REPO_ROOT), env=env, text=True, capture_output=True, check=False,
@@ -133,24 +134,27 @@ class TestUntunedInstallUnchanged(_TmpCase):
         baseline_scripts(self, old_scripts, ("install.py", "_frontmatter.py"))
         golden = self.tmp / "golden"
         golden.mkdir()
+        # ADR-007: the baseline installer reads a PHASE1-format copy; its paths are rebased onto REPO_ROOT.
+        legacy_repo = H.phase1_repo_copy(self.tmp / "legacy-repo", REPO_ROOT)
         p_old = run_install("claude-code", "--project", str(golden), "--with-hooks",
-                            "--repo-root", str(REPO_ROOT), home=self.home, script=old_scripts / "install.py")
+                            "--repo-root", str(legacy_repo), home=self.home, script=old_scripts / "install.py")
         self.assertEqual(p_old.returncode, 0, msg=p_old.stderr)
         p_new = run_install("claude-code", "--project", str(self.proj), "--with-hooks", home=self.home)
         self.assertEqual(p_new.returncode, 0, msg=p_new.stderr)
-        self.assertEqual(tree(self.base), tree(golden / ".claude"))
-        self.assertEqual(p_new.stdout.replace(str(self.proj), "P"), p_old.stdout.replace(str(golden), "P"))
+        self.assertEqual(tree(self.base), H.rebase_paths(tree(golden / ".claude"), legacy_repo, REPO_ROOT))
+        self.assertEqual(p_new.stdout.replace(str(self.proj), "P"),
+                         H.rebase_paths(p_old.stdout, legacy_repo, REPO_ROOT).replace(str(golden), "P"))
 
     def test_br_1_untuned_install_renders_repo_agents_and_rule_without_manifest(self) -> None:
         # Covers: BR-1
         install_project(self.proj)
-        rendered = install.render_claude_agents(REPO_ROOT, REPO_ROOT)
+        rendered = H.render_claude_agents(REPO_ROOT, REPO_ROOT)
         for name, content in rendered.items():
             self.assertEqual((self.base / "agents" / name).read_text(encoding="utf-8"), content, msg=name)
         _, gates_body = parse_frontmatter((REPO_ROOT / "rules" / "gates.md").read_text(encoding="utf-8"))
         agents_rule = (REPO_ROOT / "rules" / "AGENTS.md").read_text(encoding="utf-8")
         expected = f"{agents_rule.rstrip()}\n\n---\n\n{gates_body.lstrip()}"
-        expected = f"{expected.rstrip()}\n\n---\n\n{install.render_home_note(REPO_ROOT)}"
+        expected = f"{expected.rstrip()}\n\n---\n\n{H.render_home_note(REPO_ROOT)}"
         self.assertEqual((self.base / "rules" / "aidlc.md").read_text(encoding="utf-8"), expected)
         self.assertEqual(sorted(p.name for p in (self.base / "skills").iterdir()), REPO_SKILLS)
         self.assertFalse((self.base / "aidlc-managed.json").exists())
@@ -177,7 +181,7 @@ class TestUntunedInstallUnchanged(_TmpCase):
         outs = []
         for proj in (self.proj, plain):
             dst = self.tmp / f"antigravity-{proj.name}"
-            install.install_antigravity(repo_root=REPO_ROOT, scope="project", project=proj, target_dir=dst,
+            H.install_antigravity(repo_root=REPO_ROOT, scope="project", project=proj, target_dir=dst,
                                         method="copy", dry_run=False, uninstall=False, force=True)
             outs.append(tree(dst))
         self.assertEqual(outs[0], outs[1])
@@ -268,7 +272,7 @@ class TestTunedInstall(_TmpCase):
         }})
         install_project(self.proj)
         fm, body = parse_frontmatter((self.base / "agents" / "developer.md").read_text(encoding="utf-8"))
-        self.assertEqual(fm.get("tools"), install._translate_claude_tools(tools))
+        self.assertEqual(fm.get("tools"), H.cc().translate_tools(tools, H.overlay()))
         self.assertNotIn("Agent", fm.get("tools"))
         block = body[body.index(TUNED):body.index("<!-- AIDLC:TUNING:END -->")]
         for skill in bound:
@@ -335,7 +339,7 @@ class TestSkillsOption(_TmpCase):
         self.assertEqual(settings_of(self.base)["permissions"]["deny"], ["Skill(skill-authoring)"])
         agent = (self.base / "agents" / "developer.md").read_text(encoding="utf-8")
         self.assertIn(SYNCED, agent)  # no tuning file -> heading unchanged
-        self.assertEqual(agent, install.render_claude_agents(REPO_ROOT, REPO_ROOT)["developer.md"])
+        self.assertEqual(agent, H.render_claude_agents(REPO_ROOT, REPO_ROOT)["developer.md"])
         self.assertEqual(manifest_of(self.base)["skills_source"], "cli")
         plain = self.tmp / "plain"
         plain.mkdir()
@@ -494,7 +498,7 @@ class TestDenyRules(_TmpCase):
 class TestSyncProjectInstall(_TmpCase):
     def test_sync_without_manifest_reports_and_writes_nothing(self) -> None:
         # Covers: FR-8 (U3 contract)
-        ok, lines = install.sync_project_install(REPO_ROOT, self.proj)
+        ok, lines = H.sync_project_install(REPO_ROOT, self.proj)
         self.assertTrue(ok)
         self.assertEqual(len(lines), 1)
         self.assertIn("no AI-DLC project install manifest", lines[0])
@@ -505,33 +509,33 @@ class TestSyncProjectInstall(_TmpCase):
         # Covers: FR-8, FR-9 (U3 contract)
         write_tuning(self.proj, TUNING)
         install_project(self.proj, components=frozenset({"skills", "agents", "rules", "hooks"}))
-        self.assertEqual(install.sync_project_install(REPO_ROOT, self.proj, check=True), (True, []))
+        self.assertEqual(H.sync_project_install(REPO_ROOT, self.proj, check=True), (True, []))
 
         write_tuning(self.proj, {**TUNING, "agents": {"operator": {"enabled": False}, "developer": {"model": "flash"}}})
         snapshot = tree(self.base)
         for kw in ({"check": True}, {"dry_run": True}):
-            ok, changed = install.sync_project_install(REPO_ROOT, self.proj, **kw)
+            ok, changed = H.sync_project_install(REPO_ROOT, self.proj, **kw)
             self.assertFalse(ok, msg=kw)
             self.assertIn(".claude/agents/developer.md", changed)
             self.assertEqual(tree(self.base), snapshot, msg=kw)
 
-        ok, changed = install.sync_project_install(REPO_ROOT, self.proj)
+        ok, changed = H.sync_project_install(REPO_ROOT, self.proj)
         self.assertFalse(ok)
         self.assertIn(".claude/agents/developer.md", changed)
         fm, _ = parse_frontmatter((self.base / "agents" / "developer.md").read_text(encoding="utf-8"))
         self.assertEqual(fm.get("model"), "haiku")
         self.assertIn("gate_guard.py", json.dumps(settings_of(self.base)["hooks"]))
-        self.assertEqual(install.sync_project_install(REPO_ROOT, self.proj, check=True), (True, []))
+        self.assertEqual(H.sync_project_install(REPO_ROOT, self.proj, check=True), (True, []))
 
     def test_sync_reuses_cli_skills_and_reports_pruned_skill(self) -> None:
         # Covers: FR-9 (U3 contract)
         chosen = sorted(set(REPO_SKILLS) - {"skill-authoring"})
         install_project(self.proj, skills=chosen)
         shutil.copytree(REPO_ROOT / "skills" / "skill-authoring", self.base / "skills" / "skill-authoring")
-        ok, changed = install.sync_project_install(REPO_ROOT, self.proj, check=True)
+        ok, changed = H.sync_project_install(REPO_ROOT, self.proj, check=True)
         self.assertFalse(ok)
         self.assertTrue(any("skill-authoring" in c for c in changed), changed)
-        install.sync_project_install(REPO_ROOT, self.proj)
+        H.sync_project_install(REPO_ROOT, self.proj)
         self.assertEqual(sorted(p.name for p in (self.base / "skills").iterdir()), chosen)
 
     def test_sync_rejects_invalid_tuning(self) -> None:
@@ -540,7 +544,7 @@ class TestSyncProjectInstall(_TmpCase):
         install_project(self.proj)
         write_tuning(self.proj, {"agents": {"verifier": {"enabled": False}}})
         with self.assertRaises(ValueError):
-            install.sync_project_install(REPO_ROOT, self.proj, check=True)
+            H.sync_project_install(REPO_ROOT, self.proj, check=True)
 
 
 SELF_NOTE = "note: project tuning is not applied to the AI-DLC home itself; tune it with tune.py (global)"
@@ -589,7 +593,7 @@ class TestSelfInstall(_TmpCase):
 
         for cmd in (["scripts/validate.py"], ["scripts/tune.py", "apply", "--check"]):
             p = subprocess.run([sys.executable, *cmd], cwd=str(copy), text=True, capture_output=True,
-                               env={**os.environ, "HOME": str(self.home)}, check=False)
+                               env={**H.git_env(), "HOME": str(self.home)}, check=False)
             self.assertEqual(p.returncode, 0, msg=(cmd, p.stdout[-2000:], p.stderr[-2000:]))
 
     def test_br_2_self_install_rejects_skills_option(self) -> None:
@@ -609,7 +613,7 @@ class TestSelfInstall(_TmpCase):
             json.dumps({"version": 1, "components": ["agents"], "deny": []}), encoding="utf-8"
         )
         before = tree(copy / ".claude")
-        ok, lines = install.sync_project_install(copy, copy)
+        ok, lines = H.sync_project_install(copy, copy)
         self.assertTrue(ok)
         self.assertTrue(any(SELF_NOTE in line for line in lines), lines)
         self.assertEqual(tree(copy / ".claude"), before)
@@ -645,7 +649,7 @@ class TestContainment(_TmpCase):
                                                  encoding="utf-8")
         snapshot = tree(fake)
         with self.assertRaises(ValueError):
-            install.sync_project_install(REPO_ROOT, self.proj)
+            H.sync_project_install(REPO_ROOT, self.proj)
         self.assertEqual(tree(fake), snapshot)
 
     def test_nfr_2_symlinked_component_dir_outside_base_is_refused_without_prune_targets(self) -> None:
@@ -691,8 +695,9 @@ class TestContainment(_TmpCase):
         # Covers: NFR-2 — security L1 (TOCTOU between plan and apply).
         shutil.copytree(REPO_ROOT / "skills" / UNSELECTED[0], self.base / "skills" / UNSELECTED[0])
         write_tuning(self.proj, TUNING)
-        plan = install._plan_project_install(
-            REPO_ROOT, self.proj, self.base, install.DEFAULT_COMPONENTS, "copy", None, REPO_ROOT, None
+        plan = H.cc()._plan_project_install(
+            REPO_ROOT, self.proj, self.base, H.cc().DEFAULT_COMPONENTS, "copy", None, REPO_ROOT, None,
+            json.loads((REPO_ROOT / "config" / "config.json").read_text(encoding="utf-8")), H.overlay(),
         )
         self.assertIn((self.base / "skills" / UNSELECTED[0]).resolve(), plan.prune)
         outside = self.tmp / "swapped"
@@ -701,7 +706,7 @@ class TestContainment(_TmpCase):
         shutil.rmtree(self.base / "skills")
         os.symlink(outside, self.base / "skills")
         with self.assertRaises(ValueError):
-            install._apply_plan(plan, dry_run=False, force=True)
+            H.cc()._apply_plan(plan, dry_run=False, force=True)
         self.assertEqual(tree(outside), {f"{UNSELECTED[0]}/SKILL.md": b"victim"})
 
 
@@ -737,41 +742,41 @@ class TestSyncDetectsSkillContentDrift(_TmpCase):
         # Covers: FR-8, FR-9 — verifier LOW-1.
         write_tuning(self.proj, TUNING)
         install_project(self.proj)
-        self.assertEqual(install.sync_project_install(REPO_ROOT, self.proj, check=True), (True, []))
+        self.assertEqual(H.sync_project_install(REPO_ROOT, self.proj, check=True), (True, []))
         skill = NEEDED_WITHOUT_OPERATOR[0]
         (self.base / "skills" / skill / "SKILL.md").write_text("edited", encoding="utf-8")
         snapshot = tree(self.base)
         for kw in ({"check": True}, {"dry_run": True}):
-            ok, changed = install.sync_project_install(REPO_ROOT, self.proj, **kw)
+            ok, changed = H.sync_project_install(REPO_ROOT, self.proj, **kw)
             self.assertFalse(ok, msg=kw)
             self.assertTrue(any(f".claude/skills/{skill}" in c for c in changed), changed)
             self.assertEqual(tree(self.base), snapshot, msg=kw)
         (self.base / "skills" / skill / "SKILL.md").unlink()
         (self.base / "skills" / skill / "extra.md").write_text("x", encoding="utf-8")
-        self.assertFalse(install.sync_project_install(REPO_ROOT, self.proj, check=True)[0])
-        install.sync_project_install(REPO_ROOT, self.proj)
+        self.assertFalse(H.sync_project_install(REPO_ROOT, self.proj, check=True)[0])
+        H.sync_project_install(REPO_ROOT, self.proj)
         self.assertEqual(tree(self.base / "skills" / skill), tree(REPO_ROOT / "skills" / skill))
-        self.assertEqual(install.sync_project_install(REPO_ROOT, self.proj, check=True), (True, []))
+        self.assertEqual(H.sync_project_install(REPO_ROOT, self.proj, check=True), (True, []))
 
     def test_low_1_symlink_install_detects_wrong_target(self) -> None:
         # Covers: FR-8, FR-9 — verifier LOW-1.
         write_tuning(self.proj, TUNING)
         install_project(self.proj, method="symlink")
-        self.assertEqual(install.sync_project_install(REPO_ROOT, self.proj, check=True), (True, []))
+        self.assertEqual(H.sync_project_install(REPO_ROOT, self.proj, check=True), (True, []))
         a, b = NEEDED_WITHOUT_OPERATOR[0], NEEDED_WITHOUT_OPERATOR[1]
         link = self.base / "skills" / a
         link.unlink()
         os.symlink(REPO_ROOT / "skills" / b, link)
         for kw in ({"check": True}, {"dry_run": True}):
-            ok, changed = install.sync_project_install(REPO_ROOT, self.proj, **kw)
+            ok, changed = H.sync_project_install(REPO_ROOT, self.proj, **kw)
             self.assertFalse(ok, msg=kw)
             self.assertTrue(any(f".claude/skills/{a}" in c for c in changed), changed)
             self.assertEqual(Path(os.readlink(link)), REPO_ROOT / "skills" / b)
         # A copied directory where a symlink is expected is drift as well.
         link.unlink()
         shutil.copytree(REPO_ROOT / "skills" / a, link)
-        self.assertFalse(install.sync_project_install(REPO_ROOT, self.proj, check=True)[0])
-        install.sync_project_install(REPO_ROOT, self.proj)
+        self.assertFalse(H.sync_project_install(REPO_ROOT, self.proj, check=True)[0])
+        H.sync_project_install(REPO_ROOT, self.proj)
         self.assertTrue(link.is_symlink())
         self.assertEqual(link.resolve(), (REPO_ROOT / "skills" / a).resolve())
 
@@ -829,15 +834,15 @@ class TestUncheckablePathsFailLoudly(_TmpCase):
                 self.assertEqual(tree(self.base), {})
         with self._deny_lstat("aidlc-managed.json"):
             with self.assertRaises(ValueError):
-                install.sync_project_install(REPO_ROOT, self.proj)
+                H.sync_project_install(REPO_ROOT, self.proj)
         self.assertEqual(tree(self.base), {})
 
     # Covers: BR-2
     def test_br_2_self_install_note_when_tuning_uncheckable(self) -> None:
-        with mock.patch.object(install, "is_self_install", return_value=True), \
+        with mock.patch.object(H.adapter(), "is_self_install", return_value=True), \
                 self._deny_lstat("tuning.json"):
             logs = install_project(self.proj, components=frozenset({"rules"}), dry_run=True)
-        self.assertIn(install.SELF_INSTALL_NOTE, logs)
+        self.assertIn(H.cc().SELF_INSTALL_NOTE, logs)
 
 
 if __name__ == "__main__":

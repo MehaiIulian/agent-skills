@@ -31,7 +31,9 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import install  # noqa: E402
+sys.path.insert(0, str(REPO_ROOT / "tests"))
+import _install_helpers as H  # noqa: E402
+import _render  # noqa: E402
 import tune  # noqa: E402
 import validate  # noqa: E402
 from _frontmatter import (  # noqa: E402
@@ -46,6 +48,9 @@ from _frontmatter import (  # noqa: E402
 
 AGENT_NAME = "orchestrator"
 AGENT_FILE = REPO_ROOT / "agents" / f"{AGENT_NAME}.md"
+# ADR-007: Antigravity runtime fields live in the generated harness file + overlay (D4).
+AG_AGENT_FILE = REPO_ROOT / "harnesses" / "antigravity" / "agents" / f"{AGENT_NAME}.md"
+AG_OVERLAY_FILE = REPO_ROOT / "harnesses" / "antigravity" / "overlay.json"
 CONFIG_FILE = REPO_ROOT / "config" / "config.json"
 DEFAULTS_FILE = REPO_ROOT / "config" / "defaults.json"
 SCHEMA_FILE = REPO_ROOT / "config" / "config.schema.json"
@@ -102,6 +107,7 @@ def run_git(cwd: Path, *git_args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *git_args],
         cwd=str(cwd),
+        env=H.git_env(),
         text=True,
         capture_output=True,
         check=False,
@@ -143,6 +149,8 @@ class OrchestratorTestBase(unittest.TestCase):
         cls.cfg = load_json(CONFIG_FILE)
         cls.spec = cls.cfg["agents"][AGENT_NAME]
         cls.fm, cls.body = split_agent_doc()
+        cls.ag_fm, cls.ag_body = split_agent_doc(AG_AGENT_FILE)
+        cls.runtime = load_json(AG_OVERLAY_FILE)["agent_runtime"]["agents"][AGENT_NAME]
         cls.raw = AGENT_FILE.read_text(encoding="utf-8").replace("\r\n", "\n")
 
 
@@ -155,9 +163,14 @@ class TestOrchestratorFrontmatter(OrchestratorTestBase):
 
     def test_frontmatter_values_are_valid_enums(self) -> None:
         self.assertIn(self.fm["model"], VALID_MODELS_SET)
-        self.assertIn(self.fm["commandExecutionPolicy"], VALID_EXEC_POLICIES_SET)
-        for key in ("mainAgent", "subagent", "inheritMcp", "inheritCustomizations"):
+        for key in _render.RUNTIME_AGENT_KEYS:  # ADR-007: the root role file is core-neutral
+            self.assertNotIn(key, self.fm)
+        for key in ("mainAgent", "subagent"):
             self.assertIsInstance(self.fm[key], bool, key)
+        self.assertIn(self.ag_fm["model"], VALID_MODELS_SET)
+        self.assertIn(self.ag_fm["commandExecutionPolicy"], VALID_EXEC_POLICIES_SET)
+        for key in ("mainAgent", "subagent", "inheritMcp", "inheritCustomizations"):
+            self.assertIsInstance(self.ag_fm[key], bool, key)
 
     def test_config_spec_conforms_to_agent_schema(self) -> None:
         schema = load_json(SCHEMA_FILE)
@@ -166,6 +179,8 @@ class TestOrchestratorFrontmatter(OrchestratorTestBase):
         allowed_keys = set(agent_schema["properties"].keys())
         self.assertEqual(set(self.spec.keys()), required_keys)
         self.assertFalse(set(self.spec.keys()) - allowed_keys)
+        runtime_keys = {"commandExecutionPolicy", "inheritMcp", "inheritCustomizations"}
+        self.assertFalse(runtime_keys & (set(self.spec) | allowed_keys), "D4: runtime fields live in the overlay")
         self.assertIn(
             self.spec["phase"],
             agent_schema["properties"]["phase"]["enum"],
@@ -174,11 +189,14 @@ class TestOrchestratorFrontmatter(OrchestratorTestBase):
     def test_frontmatter_mirrors_config(self) -> None:
         self.assertEqual(self.fm["description"], self.spec["description"])
         self.assertEqual(self.fm["model"], self.spec["model"])
-        self.assertEqual(self.fm["commandExecutionPolicy"], self.spec["commandExecutionPolicy"])
+        self.assertEqual(self.ag_fm["commandExecutionPolicy"], self.runtime["commandExecutionPolicy"])
         self.assertEqual(self.fm["mainAgent"], bool(self.spec["mainAgent"]) and self.spec["enabled"])
         self.assertEqual(self.fm["subagent"], bool(self.spec["subagent"]) and self.spec["enabled"])
-        self.assertEqual(self.fm["inheritMcp"], bool(self.spec["inheritMcp"]))
-        self.assertEqual(self.fm["inheritCustomizations"], bool(self.spec["inheritCustomizations"]))
+        self.assertEqual(self.ag_fm["inheritMcp"], bool(self.runtime["inheritMcp"]))
+        self.assertEqual(self.ag_fm["inheritCustomizations"], bool(self.runtime["inheritCustomizations"]))
+        self.assertEqual(list(self.fm), list(_render.CORE_AGENT_KEYS))
+        for key in _render.CORE_AGENT_KEYS:  # the Antigravity file carries the same core fields
+            self.assertEqual(self.ag_fm[key], self.fm[key], key)
         self.assertEqual(self.fm["tools"], self.spec["tools"])
         self.assertEqual(self.fm["skills"], [f"skills/{s}" for s in self.spec["skills"]])
 
@@ -191,7 +209,7 @@ class TestOrchestratorFrontmatter(OrchestratorTestBase):
         self.assertTrue(self.spec["enabled"])
         self.assertEqual(self.spec["phase"], "all")
         self.assertEqual(self.fm["model"], "inherit")
-        self.assertEqual(self.fm["commandExecutionPolicy"], "sandbox")
+        self.assertEqual(self.ag_fm["commandExecutionPolicy"], "sandbox")
         self.assertTrue(self.fm["mainAgent"], "users can select orchestrator directly")
         self.assertTrue(self.fm["subagent"], "pipeline invokes orchestrator as a subagent")
 
@@ -339,6 +357,32 @@ class TestOrchestratorBody(OrchestratorTestBase):
                 self.assertTrue((REPO_ROOT / "agents" / f"{peer}.md").is_file())
 
 
+class GitEnvHygieneTests(unittest.TestCase):
+    """U1 security r2 #4: test git helpers never inherit GIT_* (e.g. a hook's GIT_INDEX_FILE)."""
+
+    def test_git_env_strips_inherited_git_vars_but_keeps_exec_path(self) -> None:
+        from unittest import mock
+        fake = {"GIT_INDEX_FILE": "/nonexistent/index", "GIT_DIR": "/nonexistent/.git",
+                "GIT_EXEC_PATH": "/usr/lib/git-core", "HOME": "/tmp/h"}
+        with mock.patch.dict("os.environ", fake):
+            env = H.git_env()
+        self.assertFalse({"GIT_INDEX_FILE", "GIT_DIR"} & set(env))
+        self.assertEqual(env["GIT_EXEC_PATH"], "/usr/lib/git-core")
+        self.assertEqual(env["HOME"], "/tmp/h")
+
+    def test_run_git_ignores_an_inherited_git_dir(self) -> None:
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            with mock.patch.dict("os.environ", {"GIT_DIR": str(repo / "elsewhere" / ".git"),
+                                                "GIT_INDEX_FILE": str(repo / "bogus-index")}):
+                self.assertEqual(run_git(repo, "init", "-q").returncode, 0)
+                top = run_git(repo, "rev-parse", "--show-toplevel")
+            self.assertEqual(top.returncode, 0, top.stderr)
+            self.assertEqual(Path(top.stdout.strip()), repo)
+            self.assertFalse((repo / "elsewhere").exists())
+
+
 class TestOrchestratorTuningAndCLI(OrchestratorTestBase):
     def test_exactly_one_managed_block(self) -> None:
         self.assertEqual(self.raw.count(TUNING_START_MARKER), 1)
@@ -346,8 +390,13 @@ class TestOrchestratorTuningAndCLI(OrchestratorTestBase):
         self.assertLess(self.raw.index(TUNING_START_MARKER), self.raw.index(TUNING_END_MARKER))
 
     def test_managed_block_in_sync_with_config(self) -> None:
-        expected = tune.render_tuning_block(AGENT_NAME, self.spec, self.cfg).strip()
+        expected = _render.render_tuning_block(AGENT_NAME, self.spec, self.cfg).strip()
         self.assertEqual(managed_block(self.body), expected)
+        ag_expected = _render.render_tuning_block(
+            AGENT_NAME, self.spec, self.cfg,
+            runtime_lines=[_render.execution_policy_line(self.runtime["commandExecutionPolicy"])],
+        ).strip()
+        self.assertEqual(managed_block(self.ag_body), ag_expected)
 
     def test_spawn_and_context_rotation_synced_into_tuning_block(self) -> None:
         orch = self.cfg["orchestration"]
@@ -359,9 +408,9 @@ class TestOrchestratorTuningAndCLI(OrchestratorTestBase):
         self.assertIn(f"`<= {orch['handoff_max_tokens']}`", block)
 
     def test_document_is_idempotent_under_apply(self) -> None:
-        rendered = tune.render_agent_document(AGENT_NAME, self.spec, self.cfg, existing_text=self.raw)
+        rendered = _render.render_core_agent_document(AGENT_NAME, self.spec, self.cfg, existing_text=self.raw)
         self.assertEqual(rendered, self.raw, "run `python3 scripts/tune.py apply`")
-        again = tune.render_agent_document(AGENT_NAME, self.spec, self.cfg, existing_text=rendered)
+        again = _render.render_core_agent_document(AGENT_NAME, self.spec, self.cfg, existing_text=rendered)
         self.assertEqual(again, rendered)
 
     def test_retune_preserves_hand_written_instructions(self) -> None:
@@ -369,7 +418,7 @@ class TestOrchestratorTuningAndCLI(OrchestratorTestBase):
         spec = cfg["agents"][AGENT_NAME]
         spec["model"] = "pro"
         spec["custom_instructions"] = ["Always verify rollback diffs before ack-rollback."]
-        rendered = tune.render_agent_document(AGENT_NAME, spec, cfg, existing_text=self.raw)
+        rendered = _render.render_core_agent_document(AGENT_NAME, spec, cfg, existing_text=self.raw)
         fm, body = parse_frontmatter(rendered)
         assert fm is not None
         self.assertEqual(fm["model"], "pro")
@@ -379,7 +428,7 @@ class TestOrchestratorTuningAndCLI(OrchestratorTestBase):
     def test_disabled_agent_is_hidden(self) -> None:
         cfg = copy.deepcopy(self.cfg)
         cfg["agents"][AGENT_NAME]["enabled"] = False
-        rendered = tune.render_agent_document(AGENT_NAME, cfg["agents"][AGENT_NAME], cfg, existing_text=self.raw)
+        rendered = _render.render_core_agent_document(AGENT_NAME, cfg["agents"][AGENT_NAME], cfg, existing_text=self.raw)
         fm, body = parse_frontmatter(rendered)
         assert fm is not None
         self.assertFalse(fm["mainAgent"])
@@ -1093,7 +1142,7 @@ class TestOrchestratorCrossPlatformInstallAndValidation(unittest.TestCase):
     def test_claude_code_export_translates_orchestrator_tools(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp) / "claude"
-            install.install_claude_code(
+            H.install_claude_code(
                 repo_root=REPO_ROOT,
                 scope="user",
                 project=None,
@@ -1118,7 +1167,7 @@ class TestOrchestratorCrossPlatformInstallAndValidation(unittest.TestCase):
     def test_antigravity_export_includes_orchestrator(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ag_dst = Path(tmp) / "ag"
-            install.install_antigravity(
+            H.install_antigravity(
                 repo_root=REPO_ROOT,
                 scope="user",
                 project=None,
@@ -1136,7 +1185,7 @@ class TestOrchestratorCrossPlatformInstallAndValidation(unittest.TestCase):
             p_dis = run_script("scripts/tune.py", "tune-agent", AGENT_NAME, "--disable", cwd=repo)
             self.assertEqual(p_dis.returncode, 0, p_dis.stderr)
             dst = Path(tmp) / "claude-disabled"
-            install.install_claude_code(
+            H.install_claude_code(
                 repo_root=repo,
                 scope="user",
                 project=None,

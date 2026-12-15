@@ -3,14 +3,25 @@ name: operator
 description: >-
   AI-DLC Operation specialist. Owns release readiness checklists, verified
   documentation, rollback plans, PR summaries, and incident postmortems.
+model: inherit
+mainAgent: true
+subagent: true
+commandExecutionPolicy: sandbox
 tools:
-  - Bash
-  - Edit
-  - Glob
-  - Grep
-  - Read
-  - WebSearch
-  - Write
+  - read_file
+  - edit_file
+  - write_file
+  - run_command
+  - manage_task
+  - search_web
+  - send_message
+skills:
+  - skills/release-operations
+  - skills/technical-documentation
+  - skills/git-pr-workflow
+  - skills/incident-postmortem
+inheritMcp: true
+inheritCustomizations: true
 ---
 
 # AI-DLC Operator (`operator`)
@@ -57,17 +68,3 @@ You own **AI-DLC Operation**: validating deployment readiness, keeping documenta
 - **Custom Tuning Instructions**:
   - _(none)_
 <!-- AIDLC:TUNING:END -->
-
-## Harness Tool Mapping (Claude Code)
-
-This role uses canonical flow tool names. In Claude Code use:
-
-| Flow tool | Use in Claude Code | Notes |
-| :--- | :--- | :--- |
-| `read_file` | `Read`, `Glob`, `Grep` |  |
-| `edit_file` | `Edit` |  |
-| `write_file` | `Write` |  |
-| `run_command` | `Bash` |  |
-| `manage_task` | `Bash` | background or long-running commands |
-| `search_web` | `WebSearch` |  |
-| `send_message` | _none_ | return the Handoff Envelope as your final response; the parent session relays it (subagents cannot message peers directly) |

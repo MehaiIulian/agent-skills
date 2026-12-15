@@ -7,7 +7,6 @@ description: >-
 model: pro
 mainAgent: false
 subagent: true
-commandExecutionPolicy: sandbox
 tools:
   - read_file
   - run_command
@@ -17,8 +16,6 @@ tools:
 skills:
   - skills/security-audit
   - skills/code-review
-inheritMcp: true
-inheritCustomizations: true
 ---
 
 # AI-DLC Security Specialist (`security`)
@@ -60,7 +57,6 @@ You own **AI-DLC security assurance** across Inception designs, Construction dif
 - **Governance Mode**: `balanced` (default depth: `auto`)
 - **Orchestration Protocol**: `hybrid`
 - **Model Tier**: `pro`
-- **Execution Policy**: `sandbox`
 - **Dynamic Subagent Spawning**: Disabled (delegate upward or pass findings via `send_message`)
 - **Context Rotation Policy**: Rotate to a fresh subagent at `50%` context (or `>= 25` tool steps); fresh subagent per unit=`yes`; distill handoffs to `<= 1500` tokens of context pointers (recommend `/compact` on the primary chat thread).
 - **Bound Skills** (read `<repo>/skills/<skill>/SKILL.md` before executing):

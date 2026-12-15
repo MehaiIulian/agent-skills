@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/MehaiIulian/agent-skills/config/overlay.schema.json",
+  "title": "AI-DLC harness overlay",
+  "description": "Documentation of harnesses/<harness>/overlay.json and overlay.defaults.json. Enforcement is core code: scripts/_harness.py validate_overlay (deny by default at every depth, re.fullmatch tokens, capability table, role floor, hook floor, D10 exec-policy bounds). Governance, verification, volume and orchestration settings stay in config/config.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "harness", "models"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "harness": { "enum": ["antigravity", "claude-code"], "description": "Must equal the harness directory name." },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tier_map"],
+      "properties": {
+        "tier_map": {
+          "type": "object",
+          "description": "Core model tier -> native model. Must map every tier.",
+          "additionalProperties": false,
+          "required": ["inherit", "flash_lite", "flash", "pro"],
+          "properties": {
+            "inherit": { "$ref": "#/$defs/token" },
+            "flash_lite": { "$ref": "#/$defs/token" },
+            "flash": { "$ref": "#/$defs/token" },
+            "pro": { "$ref": "#/$defs/token" }
+          }
+        },
+        "agents": {
+          "type": "object",
+          "description": "Per core agent native model override (keys: agents in config/config.json).",
+          "additionalProperties": { "$ref": "#/$defs/token" }
+        }
+      }
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "label": { "$ref": "#/$defs/line", "description": "Claude Code overlay only." },
+        "map": {
+          "type": "object",
+          "description": "Claude Code overlay only. Keys: exactly the 13 core canonical tools. Natives must belong to the class of the canonical tool (core capability table); coordination tools have no natives; every role-floor tool must include its pinned core natives (FLOOR_NATIVES in scripts/_harness.py: read_file -> Read, run_command -> Bash, invoke_subagent -> Agent, ask_question -> AskUserQuestion), which apply whatever this map says.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["native", "note"],
+            "properties": {
+              "native": { "type": "array", "items": { "$ref": "#/$defs/token" } },
+              "note": { "$ref": "#/$defs/line", "description": "May be empty; '|' is rejected." }
+            }
+          }
+        },
+        "agents": {
+          "type": "object",
+          "description": "Per core agent tool removals (remove-only; never a role-floor tool).",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "remove": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "hooks": {
+      "type": "object",
+      "description": "Claude Code: required gate_guard wiring within the core hook floor (events exactly SessionStart + PreToolUse, PreToolUse matcher a literal '|' list containing Edit, Write, MultiEdit, NotebookEdit, timeout 10..60; the command is core-owned). Antigravity: absent or {} (wiring lives in harnesses/antigravity/hooks.json).",
+      "additionalProperties": false,
+      "properties": {
+        "timeout": { "type": "integer", "minimum": 10, "maximum": 60 },
+        "events": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["event"],
+            "properties": {
+              "event": { "enum": ["SessionStart", "PreToolUse"] },
+              "matcher": { "type": "string", "pattern": "^[A-Za-z]+(\\|[A-Za-z]+)*$" }
+            }
+          }
+        }
+      }
+    },
+    "instructions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "type": "object",
+          "description": "Per core agent instructions, rendered under the fixed core preamble (FR-19). Governance words produce a validate.py warning.",
+          "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/line", "minLength": 1 } }
+        }
+      }
+    },
+    "agent_runtime": {
+      "type": "object",
+      "description": "Antigravity overlay only (D4). Required for every core agent.",
+      "additionalProperties": false,
+      "required": ["agents"],
+      "properties": {
+        "agents": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["commandExecutionPolicy", "inheritMcp", "inheritCustomizations"],
+            "properties": {
+              "commandExecutionPolicy": {
+                "enum": ["off", "auto", "eager", "sandbox"],
+                "description": "D10: researcher, verifier, security only sandbox or off (error); auto/eager on other roles is a warning."
+              },
+              "inheritMcp": { "type": "boolean" },
+              "inheritCustomizations": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "description": "Antigravity frontmatter accepts only core model tiers, so its overlay model values are core tiers.",
+      "if": { "properties": { "harness": { "const": "antigravity" } }, "required": ["harness"] },
+      "then": {
+        "properties": {
+          "models": {
+            "properties": {
+              "tier_map": { "additionalProperties": { "$ref": "#/$defs/coreTier" } },
+              "agents": { "additionalProperties": { "$ref": "#/$defs/coreTier" } }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "token": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,64}$" },
+    "coreTier": { "enum": ["inherit", "flash_lite", "flash", "pro"] },
+    "line": {
+      "type": "string",
+      "maxLength": 500,
+      "pattern": "^[\\x20-\\x7E]*$",
+      "description": "Single-line ASCII-printable text without HTML comment markers."
+    }
+  }
+}

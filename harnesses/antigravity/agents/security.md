@@ -4,13 +4,21 @@ description: >-
   AI-DLC threat modeling and security audit specialist. Reviews architecture
   designs, code diffs, and configs for vulnerabilities and sends prioritized
   findings to authors.
+model: pro
+mainAgent: false
+subagent: true
+commandExecutionPolicy: sandbox
 tools:
-  - Bash
-  - Glob
-  - Grep
-  - Read
-  - WebSearch
-model: opus
+  - read_file
+  - run_command
+  - manage_task
+  - search_web
+  - send_message
+skills:
+  - skills/security-audit
+  - skills/code-review
+inheritMcp: true
+inheritCustomizations: true
 ---
 
 # AI-DLC Security Specialist (`security`)
@@ -61,15 +69,3 @@ You own **AI-DLC security assurance** across Inception designs, Construction dif
 - **Custom Tuning Instructions**:
   - _(none)_
 <!-- AIDLC:TUNING:END -->
-
-## Harness Tool Mapping (Claude Code)
-
-This role uses canonical flow tool names. In Claude Code use:
-
-| Flow tool | Use in Claude Code | Notes |
-| :--- | :--- | :--- |
-| `read_file` | `Read`, `Glob`, `Grep` |  |
-| `run_command` | `Bash` |  |
-| `manage_task` | `Bash` | background or long-running commands |
-| `search_web` | `WebSearch` |  |
-| `send_message` | _none_ | return the Handoff Envelope as your final response; the parent session relays it (subagents cannot message peers directly) |

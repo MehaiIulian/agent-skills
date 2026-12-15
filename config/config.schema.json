@@ -168,9 +168,6 @@
         "model",
         "mainAgent",
         "subagent",
-        "commandExecutionPolicy",
-        "inheritMcp",
-        "inheritCustomizations",
         "tools",
         "skills",
         "can_spawn_subagents",
@@ -185,9 +182,6 @@
         "model": { "type": "string", "enum": ["inherit", "flash_lite", "flash", "pro"] },
         "mainAgent": { "type": "boolean" },
         "subagent": { "type": "boolean" },
-        "commandExecutionPolicy": { "type": "string", "enum": ["off", "auto", "eager", "sandbox"] },
-        "inheritMcp": { "type": "boolean" },
-        "inheritCustomizations": { "type": "boolean" },
         "tools": {
           "type": "array",
           "items": {

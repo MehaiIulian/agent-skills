@@ -1,0 +1,107 @@
+{
+  "$schema": "../../config/overlay.schema.json",
+  "version": 1,
+  "harness": "claude-code",
+  "models": {
+    "tier_map": {
+      "inherit": "inherit",
+      "flash_lite": "haiku",
+      "flash": "haiku",
+      "pro": "opus"
+    },
+    "agents": {}
+  },
+  "tools": {
+    "label": "Claude Code",
+    "map": {
+      "read_file": {
+        "native": [
+          "Read",
+          "Glob",
+          "Grep"
+        ],
+        "note": ""
+      },
+      "edit_file": {
+        "native": [
+          "Edit"
+        ],
+        "note": ""
+      },
+      "write_file": {
+        "native": [
+          "Write"
+        ],
+        "note": ""
+      },
+      "run_command": {
+        "native": [
+          "Bash"
+        ],
+        "note": ""
+      },
+      "manage_task": {
+        "native": [
+          "Bash"
+        ],
+        "note": "background or long-running commands"
+      },
+      "search_web": {
+        "native": [
+          "WebSearch"
+        ],
+        "note": ""
+      },
+      "ask_question": {
+        "native": [
+          "AskUserQuestion"
+        ],
+        "note": ""
+      },
+      "define_subagent": {
+        "native": [
+          "Agent"
+        ],
+        "note": "main session only: general-purpose agent with a bespoke role prompt. As a subagent you cannot spawn: return `READY`/`BLOCKED` asking the parent to spawn the helper"
+      },
+      "invoke_subagent": {
+        "native": [
+          "Agent"
+        ],
+        "note": "main session only: installed role as `subagent_type`. As a subagent you cannot spawn: return `READY`/`BLOCKED` asking the parent to spawn it"
+      },
+      "send_message": {
+        "native": [],
+        "note": "return the Handoff Envelope as your final response; the parent session relays it (subagents cannot message peers directly)"
+      },
+      "manage_subagents": {
+        "native": [],
+        "note": "the parent session stops stalled agents"
+      },
+      "run_workflow": {
+        "native": [],
+        "note": "not available; the parent runs the same phases with `Agent` calls"
+      },
+      "schedule": {
+        "native": [],
+        "note": "not available inside a subagent"
+      }
+    },
+    "agents": {}
+  },
+  "hooks": {
+    "timeout": 10,
+    "events": [
+      {
+        "event": "SessionStart"
+      },
+      {
+        "event": "PreToolUse",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit"
+      }
+    ]
+  },
+  "instructions": {
+    "agents": {}
+  }
+}

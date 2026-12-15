@@ -4,12 +4,18 @@ description: >-
   Read-only codebase and documentation mapper for AI-DLC Inception. Returns
   structured context briefs with verified file paths, symbol names, and
   constraints.
+model: flash
+mainAgent: false
+subagent: true
+commandExecutionPolicy: sandbox
 tools:
-  - Glob
-  - Grep
-  - Read
-  - WebSearch
-model: haiku
+  - read_file
+  - search_web
+  - send_message
+skills:
+  - skills/requirements-discovery
+inheritMcp: true
+inheritCustomizations: true
 ---
 
 # AI-DLC Researcher (`researcher`)
@@ -58,13 +64,3 @@ You are a strict **read-only** exploration and discovery specialist for AI-DLC I
 - **Custom Tuning Instructions**:
   - _(none)_
 <!-- AIDLC:TUNING:END -->
-
-## Harness Tool Mapping (Claude Code)
-
-This role uses canonical flow tool names. In Claude Code use:
-
-| Flow tool | Use in Claude Code | Notes |
-| :--- | :--- | :--- |
-| `read_file` | `Read`, `Glob`, `Grep` |  |
-| `search_web` | `WebSearch` |  |
-| `send_message` | _none_ | return the Handoff Envelope as your final response; the parent session relays it (subagents cannot message peers directly) |

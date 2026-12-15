@@ -6,6 +6,7 @@ repo-local `.claude/agents/` sync."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,13 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import install  # noqa: E402
+sys.path.insert(0, str(REPO_ROOT / "tests"))
+import _install_helpers as H  # noqa: E402
+
+# The PreToolUse matcher of the Claude Code overlay (was install.CLAUDE_HOOK_FILE_MATCHER).
+CLAUDE_HOOK_FILE_MATCHER = next(
+    e["matcher"] for e in H.overlay("claude-code")["hooks"]["events"] if e["event"] == "PreToolUse"
+)
 from _frontmatter import parse_frontmatter  # noqa: E402
 
 
@@ -42,6 +49,25 @@ def copy_repo(dst: Path) -> Path:
     return dst
 
 
+def bootstrap_claude_agents(repo: Path) -> Path:
+    """Write `<repo>/.claude/agents/` the way a contributor does (gitignored bootstrap output, D8).
+
+    Runs the documented `install.py claude-code --scope project --project <repo> --only agents` of
+    that repo in a child process with a temp HOME. Any copied local bootstrap is removed first, so
+    the result is the same in a worktree and in a fresh clone.
+    """
+    shutil.rmtree(repo / ".claude" / "agents", ignore_errors=True)
+    home = repo.parent / "home"
+    home.mkdir(exist_ok=True)
+    proc = subprocess.run(
+        [sys.executable, str(repo / "scripts" / "install.py"), "claude-code", "--scope", "project",
+         "--project", str(repo), "--only", "agents"],
+        cwd=str(repo), text=True, capture_output=True, check=False, env={**os.environ, "HOME": str(home)},
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return repo / ".claude" / "agents"
+
+
 def guard(payload: dict) -> dict:
     return guard_env(payload)  # never inherit the caller's CLAUDE_PROJECT_DIR
 
@@ -50,16 +76,18 @@ class TestHarnessToolMapping(unittest.TestCase):
     def test_every_antigravity_tool_is_mapped_for_every_harness(self) -> None:
         from _frontmatter import VALID_ANTIGRAVITY_TOOLS
 
-        for harness, tool_map in install.HARNESS_TOOL_MAPS.items():
+        # U6: the per-harness tool maps moved from install.HARNESS_TOOL_MAPS to the overlays.
+        for harness in ("claude-code",):
+            tool_map = H.overlay(harness)["tools"]["map"]
             for tool in VALID_ANTIGRAVITY_TOOLS:
                 self.assertIn(tool, tool_map, msg=f"{harness} missing mapping for {tool}")
-                names, note = tool_map[tool]
+                names, note = tool_map[tool]["native"], tool_map[tool]["note"]
                 self.assertTrue(names or note, msg=f"{harness}.{tool} needs a target or a note")
 
     def test_claude_export_maps_models_and_appends_tool_notes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp) / "claude"
-            install.install_claude_code(
+            H.install_claude_code(
                 repo_root=REPO_ROOT, scope="user", project=None, target_dir=dst,
                 method="copy", dry_run=False, uninstall=False, force=True,
             )
@@ -77,7 +105,7 @@ class TestHarnessToolMapping(unittest.TestCase):
             (repo / ".claude" / "agents").mkdir(parents=True, exist_ok=True)
             (repo / "CLAUDE.md").write_text("# local\n", encoding="utf-8")
             dst = Path(tmp) / "agy"
-            install.install_antigravity(
+            H.install_antigravity(
                 repo_root=repo, scope="user", project=None, target_dir=dst,
                 method="copy", dry_run=False, uninstall=False, force=True,
             )
@@ -108,7 +136,7 @@ class TestClaudeComponentsAndHooks(unittest.TestCase):
             self.assertEqual(data["permissions"], {"allow": ["Bash(ls)"]})
             pre = data["hooks"]["PreToolUse"]
             self.assertIn({"matcher": "Bash", "hooks": [user_hook]}, pre)
-            ours = [g for g in pre if g.get("matcher") == install.CLAUDE_HOOK_FILE_MATCHER]
+            ours = [g for g in pre if g.get("matcher") == CLAUDE_HOOK_FILE_MATCHER]
             self.assertEqual(len(ours), 1)
             self.assertIn("gate_guard.py", ours[0]["hooks"][0]["command"])
             self.assertIn("SessionStart", data["hooks"])
@@ -132,21 +160,21 @@ class TestClaudeComponentsAndHooks(unittest.TestCase):
         self.assertEqual(p2.returncode, 1)
 
     def test_hook_command_is_project_relative_only_for_self_install(self) -> None:
-        self.assertIn("$CLAUDE_PROJECT_DIR", install.claude_hook_command(REPO_ROOT, REPO_ROOT, "project", None))
+        self.assertIn("$CLAUDE_PROJECT_DIR", H.claude_hook_command(REPO_ROOT, REPO_ROOT, "project", None))
         absolute = str(REPO_ROOT / "scripts" / "hooks" / "gate_guard.py")
         for args in (
             (Path("/some/other/project"), "project", None),
             (REPO_ROOT, "user", None),  # user scope must never get a project-relative path
             (REPO_ROOT, "project", Path("/tmp/x")),  # explicit target dir
         ):
-            cmd = install.claude_hook_command(REPO_ROOT, *args)
+            cmd = H.claude_hook_command(REPO_ROOT, *args)
             self.assertNotIn("$CLAUDE_PROJECT_DIR", cmd, msg=args)
             self.assertIn(absolute, cmd, msg=args)
 
     def test_user_scope_with_project_flag_writes_absolute_hook(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "claude"
-            logs = install.install_claude_code(
+            logs = H.install_claude_code(
                 repo_root=REPO_ROOT, scope="user", project=REPO_ROOT, target_dir=base,
                 method="copy", dry_run=False, uninstall=False, force=True,
                 components=frozenset({"hooks"}),
@@ -204,32 +232,43 @@ class TestClaudeComponentsAndHooks(unittest.TestCase):
             {"matcher": "Bash", "hooks": None},
             {"matcher": "Read", "hooks": []},
         ], "SessionStart": None}}
-        merged = install.merge_claude_hooks(settings, "python3 /x/scripts/hooks/gate_guard.py")
+        merged = H.merge_claude_hooks(settings, "python3 /x/scripts/hooks/gate_guard.py")
         self.assertIn({"matcher": "Bash", "hooks": None}, merged["hooks"]["PreToolUse"])
         self.assertIn({"matcher": "Read", "hooks": []}, merged["hooks"]["PreToolUse"])
         self.assertEqual(len(merged["hooks"]["SessionStart"]), 1)
-        removed = install.merge_claude_hooks(merged, None)
+        removed = H.merge_claude_hooks(merged, None)
         # User groups survive intact; a null event we filled and then emptied is dropped (same meaning).
         self.assertEqual(removed["hooks"]["PreToolUse"], settings["hooks"]["PreToolUse"])
         self.assertNotIn("gate_guard", json.dumps(removed))
 
     def test_spawning_roles_are_told_they_cannot_nest(self) -> None:
         for name in ("developer.md", "architect.md", "orchestrator.md"):
-            body = install.render_claude_agents(REPO_ROOT)[name]
+            body = H.render_claude_agents(REPO_ROOT)[name]
             self.assertIn("As a subagent you cannot spawn", body, msg=name)
 
-    def test_committed_claude_roles_match_agents(self) -> None:
-        claude_agents = REPO_ROOT / ".claude" / "agents"
-        self.assertTrue(claude_agents.is_dir())
-        for name, content in install.render_claude_agents(REPO_ROOT).items():
-            self.assertEqual((claude_agents / name).read_text(encoding="utf-8"), content, msg=name)
+    def test_bootstrapped_claude_roles_match_agents(self) -> None:
+        # `.claude/agents/` is a gitignored bootstrap output: the documented install writes exactly the
+        # rendered roles (no AI-DLC Home section in the repo itself, no extra or missing file).
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = copy_repo(Path(tmp) / "repo")
+            claude_agents = bootstrap_claude_agents(repo)
+            rendered = H.render_claude_agents(repo)
+            self.assertEqual(sorted(p.name for p in claude_agents.iterdir()), sorted(rendered))
+            for name, content in rendered.items():
+                self.assertEqual((claude_agents / name).read_text(encoding="utf-8"), content, msg=name)
+                self.assertNotIn("## AI-DLC Home", content, msg=name)
+        # A local bootstrap in this checkout (absent in a fresh clone) must be in sync too.
+        local = REPO_ROOT / ".claude" / "agents"
+        if local.is_dir():
+            for name, content in H.render_claude_agents(REPO_ROOT).items():
+                self.assertEqual((local / name).read_text(encoding="utf-8"), content, msg=name)
         settings = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
         cmds = [h["command"] for groups in settings["hooks"].values() for g in groups for h in g["hooks"]]
         self.assertTrue(cmds and all("$CLAUDE_PROJECT_DIR" in c for c in cmds))
 
     def test_antigravity_hooks_json_is_enabled_with_plugin_relative_commands(self) -> None:
         # Antigravity runs plugin hook commands with cwd = plugin root, so the path stays relative.
-        hook = json.loads((REPO_ROOT / "hooks.json").read_text(encoding="utf-8"))["gate-guard"]
+        hook = json.loads((REPO_ROOT / "harnesses" / "antigravity" / "hooks.json").read_text(encoding="utf-8"))["gate-guard"]
         self.assertIs(hook["enabled"], True)
         self.assertEqual(set(hook) - {"enabled"}, {"SessionStart", "PreInvocation", "PreToolUse"})
         cmds = [h["command"] for h in hook["SessionStart"] + hook["PreInvocation"]]
@@ -334,7 +373,7 @@ class TestRepoLocalClaudeAgentSync(unittest.TestCase):
     def test_tune_regenerates_claude_agents_and_validate_flags_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = copy_repo(Path(tmp) / "repo")
-            claude_agents = repo / ".claude" / "agents"
+            claude_agents = bootstrap_claude_agents(repo)
             custom = claude_agents / "my-own-agent.md"
             custom.write_text("---\nname: my-own-agent\n---\nmine\n", encoding="utf-8")
 
@@ -828,7 +867,7 @@ class TestWorkspaceWideInstall(unittest.TestCase):
     def test_user_scope_claude_install_points_at_ai_dlc_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "claude"
-            install.install_claude_code(
+            H.install_claude_code(
                 repo_root=REPO_ROOT, scope="user", project=None, target_dir=base,
                 method="copy", dry_run=False, uninstall=False, force=True,
                 components=frozenset({"agents", "rules", "hooks"}),
@@ -843,9 +882,9 @@ class TestWorkspaceWideInstall(unittest.TestCase):
             self.assertTrue(all(c.endswith("--user-scope") and home in c for c in cmds), cmds)
 
     def test_self_install_and_repo_agents_have_no_home_note(self) -> None:
-        for content in install.render_claude_agents(REPO_ROOT).values():
+        for content in H.render_claude_agents(REPO_ROOT).values():
             self.assertNotIn("## AI-DLC Home", content)
-        self.assertNotIn("--user-scope", install.claude_hook_command(REPO_ROOT, REPO_ROOT, "project", None))
+        self.assertNotIn("--user-scope", H.claude_hook_command(REPO_ROOT, REPO_ROOT, "project", None))
 
     def test_user_scope_hook_defers_to_project_hook(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

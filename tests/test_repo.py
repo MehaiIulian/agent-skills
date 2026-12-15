@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -161,6 +162,23 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
         )
         return copy_root
 
+    def _bootstrap_claude_agents(self, copy_root: Path) -> None:
+        """Write `.claude/agents/` like a contributor (gitignored bootstrap output) so tune syncs it.
+
+        Runs the copy's `install.py claude-code --scope project --project <copy> --only agents` in a
+        child process with a temp HOME, after dropping any copied local bootstrap (fresh-clone parity).
+        """
+        shutil.rmtree(copy_root / ".claude" / "agents", ignore_errors=True)
+        home = copy_root.parent / "home"
+        home.mkdir(exist_ok=True)
+        proc = subprocess.run(
+            [sys.executable, str(copy_root / "scripts" / "install.py"), "claude-code", "--scope", "project",
+             "--project", str(copy_root), "--only", "agents"],
+            cwd=str(copy_root), text=True, capture_output=True, check=False, env={**os.environ, "HOME": str(home)},
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        self.assertTrue((copy_root / ".claude" / "agents" / "developer.md").is_file())
+
     def _create_custom_agent(self, copy_root: Path, name: str) -> None:
         proc = run_script(
             "scripts/tune.py",
@@ -245,6 +263,7 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
     def test_tune_reset_removes_generated_claude_agent_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = self._copy_repo(tmp)
+            self._bootstrap_claude_agents(copy_root)
             self._create_custom_agent(copy_root, "perf-auditor")
             claude_file = copy_root / ".claude" / "agents" / "perf-auditor.md"
             self.assertTrue(claude_file.is_file())
@@ -265,6 +284,7 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
     def test_tune_reset_keep_custom_agents_keeps_claude_agent_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = self._copy_repo(tmp)
+            self._bootstrap_claude_agents(copy_root)
             self._create_custom_agent(copy_root, "perf-auditor")
             claude_file = copy_root / ".claude" / "agents" / "perf-auditor.md"
 
@@ -279,6 +299,7 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
     def test_tune_reset_does_not_follow_symlinked_claude_agent_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             copy_root = self._copy_repo(tmp)
+            self._bootstrap_claude_agents(copy_root)
             self._create_custom_agent(copy_root, "perf-auditor")
             outside = Path(tmp) / "outside.md"
             outside.write_text("# outside\n", encoding="utf-8")
@@ -286,11 +307,17 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             claude_file.unlink()
             claude_file.symlink_to(outside)
 
+            cfg_before = (copy_root / "config" / "config.json").read_bytes()
             p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
-            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            # FR-7 / security M2: a refused custom-agent path refuses the whole reset (exit 1).
+            self.assertEqual(p_reset.returncode, 1, msg=p_reset.stdout + p_reset.stderr)
             self.assertTrue(outside.is_file())
             self.assertTrue(claude_file.is_symlink())
             self.assertIn("refused to remove .claude/agents/perf-auditor.md", p_reset.stderr)
+            self.assertIn("nothing changed", p_reset.stderr)
+            self.assertNotIn("Traceback", p_reset.stderr)
+            self.assertEqual((copy_root / "config" / "config.json").read_bytes(), cfg_before)
+            self.assertTrue((copy_root / "agents" / "perf-auditor.md").is_file())
 
     def test_tune_reset_rejects_project_with_keep_custom_agents(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -345,19 +372,19 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             except (OSError, NotImplementedError) as exc:  # pragma: no cover - platform dependent
                 self.skipTest(f"symlinks unsupported: {exc}")
 
+            config_before = (copy_root / "config" / "config.json").read_bytes()
             p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
-            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            # Security N2 (supersedes the U6 r1 warning): refused before any write, nothing changed.
+            self.assertEqual(p_reset.returncode, 1, msg=p_reset.stdout + p_reset.stderr)
             # The target outside the repo is never touched or deleted.
             self.assertTrue(outside.is_file())
             self.assertEqual(outside.read_text(encoding="utf-8"), "precious content\n")
-            # The symlink is refused (left as-is, not followed) with a warning.
+            # The symlink is refused (left as-is, not followed).
             self.assertTrue(agent_file.is_symlink())
             self.assertNotIn("Removed custom agent file agents/schema-migrator.md", p_reset.stdout)
-            self.assertIn("agents/schema-migrator.md", p_reset.stderr)
-            self.assertEqual(
-                (copy_root / "config" / "config.json").read_text(encoding="utf-8"),
-                (copy_root / "config" / "defaults.json").read_text(encoding="utf-8"),
-            )
+            self.assertIn("refused to remove agents/schema-migrator.md", p_reset.stderr)
+            self.assertIn("nothing changed", p_reset.stderr)
+            self.assertEqual((copy_root / "config" / "config.json").read_bytes(), config_before)
 
     def _add_unsafe_custom_agents(self, copy_root: Path, tmp: str) -> list[str]:
         """Register custom agents whose names must never become file paths."""
@@ -455,12 +482,14 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             target = outside_dir / "schema-migrator.md"
             original = target.read_text(encoding="utf-8")
 
+            config_before = (copy_root / "config" / "config.json").read_bytes()
             p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
-            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            # Security N2: writes never go through a symlinked agents/; refused, nothing changed.
+            self.assertEqual(p_reset.returncode, 1, msg=p_reset.stdout + p_reset.stderr)
             self.assertTrue(target.is_file())
             self.assertEqual(target.read_text(encoding="utf-8"), original)
-            # Only the regular generated .claude/agents/ copy may go; the symlinked source stays.
-            self.assertNotIn("Removed custom agent file agents/", p_reset.stdout)
+            self.assertEqual((copy_root / "config" / "config.json").read_bytes(), config_before)
+            self.assertNotIn("Removed custom agent file", p_reset.stdout)
             self.assertIn("agents/schema-migrator.md", p_reset.stderr)
             self.assertIn("agents directory is a symlink", p_reset.stderr)
 
@@ -747,7 +776,12 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
                 "symlink",
             )
             self.assertEqual(p_agy_p.returncode, 0, msg=p_agy_p.stderr)
-            self.assertTrue((agy_proj / ".agents" / "plugins" / "agent-skills").is_symlink())
+            # U5/U6: the symlink method composes a real plugin dir (top-level plugin.json from
+            # harnesses/antigravity/) whose shipped entries are live symlinks into the repo.
+            agy_plugin = agy_proj / ".agents" / "plugins" / "agent-skills"
+            self.assertTrue(agy_plugin.is_dir() and not agy_plugin.is_symlink())
+            self.assertTrue((agy_plugin / "skills").is_symlink())
+            self.assertEqual((agy_plugin / "skills").resolve(), (REPO_ROOT / "skills").resolve())
             run_script(
                 "scripts/install.py",
                 "antigravity",
