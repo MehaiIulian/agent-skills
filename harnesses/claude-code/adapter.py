@@ -46,6 +46,7 @@ from _install_lib import (
     gate_guard_command,
     is_self_install,
     render_home_note,
+    skill_copy_ignore,
 )
 
 NAME = "claude-code"
@@ -353,7 +354,7 @@ def _copy_ignore(src: Path) -> Any:
     """The ignore filter `_install_dir_entry` uses when it copies `src`."""
     if (src / "plugin.json").is_file():
         return shutil.ignore_patterns(*PLUGIN_IGNORED_ENTRIES, "*.pyc")
-    return shutil.ignore_patterns("__pycache__", "*.pyc")
+    return skill_copy_ignore  # F-1 / F-4: a source `.git` entry or git directory is no drift
 
 
 def _tree_hashes(root: Path, ignore: Any) -> dict[str, str]:
@@ -517,6 +518,13 @@ def _plan_project_install(
         "deny": sorted(set(kept) | set(added)),
     }
     _check_plan_destinations(plan)
+    # D17a: no write/removal target may be, contain or lie inside the source repo or a git dir.
+    _install_lib.check_claude_targets(
+        [(base / "skills" / src.name, False) for src in plan.skill_dirs]
+        + [(path, False) for path in plan.prune] + [(path, True) for path in plan.files]
+        + [(plan.settings_path, True), (base / MANIFEST_FILE, True)],
+        repo_root, layout_sources=_iter_skills(repo_root),
+    )
     return plan
 
 
@@ -693,6 +701,9 @@ def sync_project(
     if is_self_install(repo_root, project, "project", None):
         return True, [SELF_INSTALL_NOTE]
     _check_project_base(project, base)
+    _install_lib.check_claude_destination(  # D17
+        base, repo_root, project=project, layout_sources=_iter_skills(repo_root),
+    )
     manifest = _load_manifest(base)
     if manifest is None:
         return True, [
@@ -733,6 +744,17 @@ def install(req: "_harness.InstallRequest") -> list[str]:
         if project is None:
             raise ValueError("--project is required for project scope.")
         base = project / ".claude"
+    # D17: refuse a base at a repository, a git directory or the source repo before any write
+    # (a symlinked/outside `<project>/.claude` keeps its own message: that check runs first).
+    project_base = project if target_dir is None and scope != "user" else None
+    if project_base is not None:
+        _check_project_base(project_base, base)
+    skills_dirs = _iter_skills(repo_root)
+    # D17a: the user `~/.claude` (never --target-dir) may be a dotfiles repo or contain the source.
+    _install_lib.check_claude_destination(
+        base, repo_root, project=project_base, user_scope=scope == "user" and target_dir is None,
+        layout_sources=skills_dirs,
+    )
 
     comps = DEFAULT_COMPONENTS if req.components is None else frozenset(req.components)
     project_aware = scope == "project" and project is not None
@@ -765,10 +787,20 @@ def install(req: "_harness.InstallRequest") -> list[str]:
             return _apply_plan(plan, dry_run, force)
 
     settings_path = base / "settings.json"
-    skills_dirs = _iter_skills(repo_root)
     home = None if self_install else repo_root
     agent_files = render_agents(repo_root, cfg, overlay, home)
     rule_dst = base / "rules" / "aidlc.md"
+    # D17a: every write/removal target is checked before anything is written (all modes).
+    targets = [(settings_path, True), (base / MANIFEST_FILE, True)]
+    if "skills" in comps:
+        targets += [(base / "skills" / s.name, False) for s in skills_dirs]
+    if "agents" in comps:
+        targets += [(base / "agents" / name, True) for name in agent_files]
+    if "rules" in comps:
+        targets.append((rule_dst, True))
+    _install_lib.check_claude_targets(
+        targets, repo_root, layout_sources=skills_dirs, self_install=self_install,
+    )
     if project_aware:
         # Containment first (install and uninstall): a static escape is refused before any write.
         _check_plain_destinations(

@@ -878,6 +878,212 @@ class GitDirDestinationCliTests(unittest.TestCase):
                                     reason="is a symlink or resolves outside")
 
 
+class ClaudeCodeDestinationCliTests(unittest.TestCase):
+    """D17 (U6 security r1 M1, U11): through the CLI, a Claude Code install base at the git common
+    dir (user scope via a symlinked `~/.claude`, `--target-dir`, `--project`), an ancestor of it,
+    the source repo root or a foreign repository root exits 1 in every mode (install, symlink,
+    hooks, dry-run, uninstall) and changes nothing: one tree hash covers the destination and the
+    source repo. Normal project (a git repo) and user installs still succeed.
+
+    Layout: `<tmp>/repo` (main worktree, separate git dir `<tmp>/gitdirs/common`), the CLI runs
+    from the linked worktree `<tmp>/wt`; `<tmp>/foreign` is a repo with tracked
+    `agents/developer.md` and `skills/workflow/SKILL.md`.
+    """
+
+    MODES = ((), ("--method=symlink",), ("--with-hooks",), ("--dry-run",), ("--uninstall",),
+             ("--uninstall", "--dry-run"), ("--uninstall", "--with-hooks"))
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.tmp = Path(cls._tmp.name).resolve()
+        repo = cls.tmp / "repo"
+        shutil.copytree(ROOT, repo, symlinks=True,
+                        ignore=shutil.ignore_patterns(".git", "__pycache__", ".aidlc", "*.pyc", "worktrees"))
+        (cls.tmp / "gitdirs").mkdir()
+        cls.common = cls.tmp / "gitdirs" / "common"
+        _git("init", "-q", f"--separate-git-dir={cls.common}", str(repo))
+        _git("add", "-A", cwd=repo)
+        _git("commit", "-q", "-m", "fixture", cwd=repo)
+        cls.wt = cls.tmp / "wt"
+        _git("worktree", "add", "-q", str(cls.wt), cwd=repo)
+        cls.foreign = cls.tmp / "foreign"
+        for rel in ("agents/developer.md", "skills/workflow/SKILL.md", "rules/aidlc.md"):
+            path = cls.foreign / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"foreign {rel}\n", encoding="utf-8")
+        _git("init", "-q", str(cls.foreign))
+        _git("add", "-A", cwd=cls.foreign)
+        _git("commit", "-q", "-m", "foreign", cwd=cls.foreign)
+        (cls.tmp / "home").mkdir()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def run_cli(self, script: str, *args: str) -> subprocess.CompletedProcess[str]:
+        env = {k: v for k, v in H.git_env().items() if not k.startswith("PYTHON")}
+        env["HOME"] = str(self.tmp / "home")
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        return subprocess.run([sys.executable, str(self.wt / "scripts" / script), *args],
+                              capture_output=True, text=True, env=env, check=False, cwd=self.tmp)
+
+    def assert_refused(self, *args: str, reason: str, script: str = "install.py") -> None:
+        before = _tree_hash(self.tmp)
+        proc = self.run_cli(script, *args)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn(reason, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(_tree_hash(self.tmp), before, args)
+
+    def assert_refused_in_every_mode(self, *args: str, reason: str) -> None:
+        for mode in self.MODES:
+            with self.subTest(args=args, mode=mode):
+                self.assert_refused("claude-code", *args, *mode, reason=reason)
+
+    def test_target_dir_git_common_dir_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--target-dir={self.common}", reason="git directory")
+
+    def test_target_dir_ancestor_of_git_common_dir_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--target-dir={self.common.parent}", reason="git directory")
+
+    def test_target_dir_source_repo_root_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--target-dir={self.wt}", reason="source repository")
+
+    def test_target_dir_main_worktree_root_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--target-dir={self.tmp / 'repo'}", reason="contains a .git entry")
+
+    def test_target_dir_foreign_repo_root_with_tracked_files_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--target-dir={self.foreign}", reason="contains a .git entry")
+        self.assertEqual((self.foreign / "agents/developer.md").read_text(encoding="utf-8"),
+                         "foreign agents/developer.md\n")
+
+    def test_target_dir_foreign_git_dir_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--target-dir={self.foreign / '.git'}", reason="git directory")
+
+    def test_project_git_common_dir_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--project={self.common}", reason="git directory")
+
+    def test_user_scope_dot_claude_symlinked_to_git_common_dir_is_refused(self) -> None:
+        link = self.tmp / "home/.claude"
+        os.symlink(self.common, link)
+        self.addCleanup(link.unlink)
+        self.assert_refused_in_every_mode("--scope=user", reason="git directory")
+
+    def test_tune_apply_project_sync_at_git_dir_is_refused(self) -> None:
+        dot = self.common / ".claude"
+        dot.mkdir()
+        self.addCleanup(shutil.rmtree, dot)
+        (dot / "aidlc-managed.json").write_text(
+            json.dumps({"components": ["agents"], "method": "copy"}) + "\n", encoding="utf-8")
+        for mode in ((), ("--check",), ("--dry-run",)):
+            with self.subTest(mode=mode):
+                self.assert_refused("--repo-root", str(self.wt), "apply", f"--project={self.common}", *mode,
+                                    reason="git directory", script="tune.py")
+
+    def test_normal_project_and_user_installs_still_succeed(self) -> None:
+        project = self.tmp / "normal-project"
+        project.mkdir()
+        _git("init", "-q", str(project))
+        self.addCleanup(shutil.rmtree, project)
+        user = self.tmp / "home/.claude"
+        self.addCleanup(lambda: shutil.rmtree(user, ignore_errors=True))
+        source_before = _tree_hash(self.wt)
+        for args in ((f"--project={project}",), (f"--project={project}", "--with-hooks"),
+                     (f"--project={project}", "--uninstall", "--with-hooks"),
+                     ("--scope=user", "--with-hooks"), ("--scope=user", "--uninstall", "--with-hooks"),
+                     (f"--target-dir={self.tmp / 'custom'}",)):
+            with self.subTest(args=args):
+                proc = self.run_cli("install.py", "claude-code", *args)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((self.tmp / "custom/agents/developer.md").is_file())
+        self.assertEqual(_tree_hash(self.wt), source_before)
+        self.assertTrue((self.tmp / "repo/.git").is_file())
+
+
+class ClaudeCodeUserBaseD17aCliTests(unittest.TestCase):
+    """D17a: the user-scope `~/.claude` may be a dotfiles git repo or contain the source repo
+    (e.g. `~/.claude/plugins/x/agent-skills`); every write target under it is still checked, so a
+    source repo at `~/.claude/skills/workflow` is refused with nothing written; `--target-dir`
+    keeps the strict D17 rule."""
+
+    MODES = ClaudeCodeDestinationCliTests.MODES
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name).resolve()
+        self.home = self.tmp / "home"
+        self.user = self.home / ".claude"
+        self.user.mkdir(parents=True)
+
+    def make_source(self, path: Path) -> Path:
+        shutil.copytree(ROOT, path, symlinks=True,
+                        ignore=shutil.ignore_patterns(".git", "__pycache__", ".aidlc", "*.pyc", "worktrees"))
+        _git("init", "-q", str(path))
+        _git("add", "-A", cwd=path)
+        _git("commit", "-q", "-m", "source", cwd=path)
+        return path
+
+    def run_install(self, repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        env = {k: v for k, v in H.git_env().items() if not k.startswith("PYTHON")}
+        env["HOME"] = str(self.home)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        return subprocess.run([sys.executable, str(repo / "scripts/install.py"), "claude-code", *args],
+                              capture_output=True, text=True, env=env, check=False, cwd=self.tmp)
+
+    def assert_succeeds_in_every_mode(self, repo: Path) -> None:
+        for mode in self.MODES:
+            with self.subTest(mode=mode):
+                proc = self.run_install(repo, "--scope=user", *mode)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def assert_refused_in_every_mode(self, repo: Path, *args: str, reason: str) -> None:
+        for mode in self.MODES:
+            with self.subTest(args=args, mode=mode):
+                before = _tree_hash(self.tmp)
+                proc = self.run_install(repo, *args, *mode)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(reason, proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual(_tree_hash(self.tmp), before, (args, mode))
+
+    def test_dotfiles_user_dot_claude_installs_and_keeps_its_tracked_files(self) -> None:
+        repo = self.make_source(self.tmp / "src")
+        tracked = {"CLAUDE.md": "mine\n", "agents/mine.md": "my agent\n", "skills/mine/SKILL.md": "my skill\n"}
+        for rel, text in tracked.items():
+            (self.user / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.user / rel).write_text(text, encoding="utf-8")
+        _git("init", "-q", str(self.user))
+        _git("add", "-A", cwd=self.user)
+        _git("commit", "-q", "-m", "dotfiles", cwd=self.user)
+        git_before, source_before = _tree_hash(self.user / ".git"), _tree_hash(repo)
+        self.assert_succeeds_in_every_mode(repo)
+        proc = self.run_install(repo, "--scope=user", "--with-hooks")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((self.user / "agents/developer.md").is_file())
+        for rel, text in tracked.items():
+            self.assertEqual((self.user / rel).read_text(encoding="utf-8"), text, rel)
+        self.assertEqual(_tree_hash(self.user / ".git"), git_before)
+        self.assertEqual(_tree_hash(repo), source_before)
+        # --target-dir at the same directory keeps the strict D17 rule.
+        self.assert_refused_in_every_mode(repo, f"--target-dir={self.user}", reason="contains a .git entry")
+
+    def test_source_repo_under_user_dot_claude_plugins_installs(self) -> None:
+        repo = self.make_source(self.user / "plugins/x/agent-skills")
+        source_before = _tree_hash(repo)
+        self.assert_succeeds_in_every_mode(repo)
+        proc = self.run_install(repo, "--scope=user", "--method=symlink")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((self.user / "skills/workflow").is_symlink())
+        self.assertEqual(_tree_hash(repo), source_before)
+        self.assert_refused_in_every_mode(repo, f"--target-dir={self.user}", reason="git directory")
+
+    def test_source_repo_at_a_user_skill_target_is_refused(self) -> None:
+        repo = self.make_source(self.user / "skills/workflow")
+        self.assert_refused_in_every_mode(repo, "--scope=user", reason="source repository")
+
+
 class LegacyAndSelfInstallCliTests(_RepoCopyCase):
     """MEDIUM-1 (advisory, U6): legacy whole-repo symlink re-install, a plugins dir symlinked into
     `skills/`, and the self-install; `skills/` never gains an entry."""
@@ -1152,6 +1358,255 @@ class TuneDoesNotImportInstallTests(unittest.TestCase):
         self.assertNotRegex(text, r"(?m)^\s*(import install\b|from install\b)")
         self.assertNotIn("import install", text)
         self.assertNotIn("from install", text)
+
+
+class ClaudeCodeTargetContentsCliTests(unittest.TestCase):
+    """U11 security r1 through the CLI, one tree hash over the whole temp root: a nested repository
+    inside an existing skill dir (M-1) and a directory at an agent file target (L-1) refuse user
+    install/uninstall, project install and `tune.py apply --project` sync; a `--target-dir` base
+    that contains the (nested worktree) source repo is refused while `--project <main>` still runs
+    (L-2); `tune.py apply --project` refuses a project inside a layout source (L-4).
+
+    Layout: `<tmp>/src` (a git repo copy of this repo), `<tmp>/src/.claude/worktrees/x` (a linked
+    worktree nested in it); each test works in `<tmp>/<test>/{home,proj}`.
+    """
+
+    MODES = ClaudeCodeDestinationCliTests.MODES
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.tmp = Path(cls._tmp.name).resolve()
+        cls.src = cls.tmp / "src"
+        shutil.copytree(ROOT, cls.src, symlinks=True,
+                        ignore=shutil.ignore_patterns(".git", "__pycache__", ".aidlc", "*.pyc", "worktrees"))
+        _git("init", "-q", str(cls.src))
+        _git("add", "-A", cwd=cls.src)
+        _git("commit", "-q", "-m", "source", cwd=cls.src)
+        cls.nested_wt = cls.src / ".claude" / "worktrees" / "x"
+        _git("worktree", "add", "-q", str(cls.nested_wt), cwd=cls.src)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def setUp(self) -> None:
+        self.case = self.tmp / self._testMethodName
+        self.home = self.case / "home"
+        self.user = self.home / ".claude"
+        self.proj = self.case / "proj"
+        self.user.mkdir(parents=True)
+        self.proj.mkdir()
+        self.addCleanup(shutil.rmtree, self.case)
+
+    def run_cli(self, script: str, *args: str, repo: Path | None = None) -> subprocess.CompletedProcess[str]:
+        env = {k: v for k, v in H.git_env().items() if not k.startswith("PYTHON")}
+        env["HOME"] = str(self.home)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        return subprocess.run([sys.executable, str((repo or self.src) / "scripts" / script), *args],
+                              capture_output=True, text=True, env=env, check=False, cwd=self.case)
+
+    def assert_refused(self, script: str, *args: str, reason: str, repo: Path | None = None) -> None:
+        before = _tree_hash(self.tmp)
+        proc = self.run_cli(script, *args, repo=repo)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn(reason, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(_tree_hash(self.tmp), before, args)
+
+    def assert_install_refused_in_every_mode(self, *args: str, reason: str, repo: Path | None = None) -> None:
+        for mode in self.MODES:
+            with self.subTest(args=args, mode=mode):
+                self.assert_refused("install.py", "claude-code", *args, *mode, reason=reason, repo=repo)
+
+    def assert_sync_refused(self, project: Path, reason: str) -> None:
+        for mode in ((), ("--check",), ("--dry-run",)):
+            with self.subTest(sync=str(project), mode=mode):
+                self.assert_refused("tune.py", "--repo-root", str(self.src), "apply", f"--project={project}",
+                                    *mode, reason=reason)
+
+    def plant_nested_repo(self, skill_dir: Path) -> Path:
+        lib = skill_dir / "vendor" / "lib"
+        lib.mkdir(parents=True)
+        (lib / "a.txt").write_text("mine\n", encoding="utf-8")
+        _git("init", "-q", str(lib))
+        _git("add", "-A", cwd=lib)
+        _git("commit", "-q", "-m", "nested", cwd=lib)
+        return lib
+
+    def test_m_1_nested_repo_in_a_user_skill_dir_refuses_install_and_uninstall(self) -> None:
+        lib = self.plant_nested_repo(self.user / "skills" / "workflow")
+        self.assert_install_refused_in_every_mode("--scope=user", reason=f"a .git entry at {lib / '.git'}")
+        self.assertTrue((lib / ".git").is_dir())
+
+    def test_m_1_nested_repo_in_a_project_skill_dir_refuses_install_and_sync(self) -> None:
+        names = sorted(d.name for d in (self.src / "skills").iterdir() if (d / "SKILL.md").is_file())
+        proc = self.run_cli("install.py", "claude-code", f"--project={self.proj}", f"--skills={','.join(names)}")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        lib = self.plant_nested_repo(self.proj / ".claude" / "skills" / "workflow")
+        reason = f"a .git entry at {lib / '.git'}"
+        self.assert_install_refused_in_every_mode(f"--project={self.proj}", reason=reason)  # manifest plan
+        self.assert_sync_refused(self.proj, reason)
+        plain = self.case / "plain"  # no manifest: the plain project install path
+        lib = self.plant_nested_repo(plain / ".claude" / "skills" / "workflow")
+        self.assert_install_refused_in_every_mode(f"--project={plain}", reason=f"a .git entry at {lib / '.git'}")
+
+    def test_l_1_directory_at_an_agent_file_target_refuses_install_and_uninstall(self) -> None:
+        agent = self.user / "agents" / "developer.md"
+        agent.mkdir(parents=True)
+        (agent / "keep.txt").write_text("keep\n", encoding="utf-8")
+        self.assert_install_refused_in_every_mode("--scope=user", reason="not a regular file")
+        self.assertEqual((agent / "keep.txt").read_text(encoding="utf-8"), "keep\n")
+        self.assertFalse((self.user / "skills").exists())
+
+    def test_l_2_target_dir_containing_the_nested_worktree_source_is_refused(self) -> None:
+        self.assert_install_refused_in_every_mode(
+            f"--target-dir={self.src / '.claude'}", reason="contains the source repository", repo=self.nested_wt)
+        proc = self.run_cli("install.py", "claude-code", f"--project={self.src}", "--dry-run", repo=self.nested_wt)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)  # project scope unchanged
+
+    def test_l_4_tune_sync_refuses_a_project_inside_a_layout_source(self) -> None:
+        shared = self.case / "shared" / "ext"
+        (shared / "proj").mkdir(parents=True)
+        (shared / "SKILL.md").write_text("---\nname: ext\n---\n", encoding="utf-8")
+        link = self.src / "skills" / "ext"
+        os.symlink(shared, link)
+        self.addCleanup(link.unlink)
+        self.assert_sync_refused(shared / "proj", "refusing to install into or remove")
+        proc = self.run_cli("tune.py", "--repo-root", str(self.src), "apply", f"--project={shared / 'proj'}")
+        self.assertIn("lies inside the layout source", proc.stderr)
+
+    def assert_runs(self, script: str, *args: str) -> str:
+        proc = self.run_cli(script, *args)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return proc.stdout
+
+    def assert_no_git_entry(self, root: Path) -> None:
+        found = [Path(d, n) for d, ds, fs in os.walk(root) for n in ds + fs if n == ".git"]
+        self.assertEqual(found, [], root)
+
+    def test_f_1_git_entries_in_skill_sources_are_never_copied(self) -> None:
+        clone = self.case / "ext"  # a skill source that is a git clone, symlinked into skills/ext
+        clone.mkdir()
+        (clone / "SKILL.md").write_text("---\nname: ext\ndescription: x\n---\n", encoding="utf-8")
+        _git("init", "-q", str(clone))
+        _git("add", "-A", cwd=clone)
+        _git("commit", "-q", "-m", "ext", cwd=clone)
+        link = self.src / "skills" / "ext"
+        os.symlink(clone, link)
+        self.addCleanup(link.unlink)
+        vendor = self.src / "skills" / "workflow" / "vendor"
+        self.addCleanup(shutil.rmtree, vendor)
+        self.plant_nested_repo(self.src / "skills" / "workflow")  # untracked nested clone vendor/lib
+        (vendor / "sub").mkdir()
+        (vendor / "sub" / ".git").write_text("gitdir: ../lib/.git\n", encoding="utf-8")  # a .git file
+        os.symlink(clone / ".git", vendor / ".git")  # a .git symlink
+        before = (_tree_hash(self.src), _tree_hash(clone))
+        names = sorted(d.name for d in (self.src / "skills").iterdir() if (d / "SKILL.md").is_file())
+        self.assertIn("ext", names)
+        plain = self.case / "plain"  # no manifest: the plain project install path
+        plain.mkdir()
+        runs = {"user": ("--scope=user",), "plain": (f"--project={plain}",),
+                "manifest": (f"--project={self.proj}", f"--skills={','.join(names)}")}
+        bases = {"user": self.user, "plain": plain / ".claude", "manifest": self.proj / ".claude"}
+        for name in ("user", "user", "plain", "plain", "manifest", "manifest"):
+            with self.subTest(install=name):
+                self.assert_runs("install.py", "claude-code", *runs[name])
+                for base in bases.values():
+                    self.assert_no_git_entry(base)
+        for base in bases.values():
+            self.assertEqual((base / "skills/workflow/vendor/lib/a.txt").read_text(encoding="utf-8"), "mine\n")
+            self.assertTrue((base / "skills/ext/SKILL.md").is_file())
+        self.assertTrue((self.proj / ".claude/aidlc-managed.json").is_file())
+        for mode in ((), ("--check",)):  # a source `.git` is no drift (F-1 in `_tree_hashes`)
+            with self.subTest(sync=mode):
+                out = self.assert_runs("tune.py", "--repo-root", str(self.src), "apply", f"--project={self.proj}", *mode)
+                self.assertIn("is in sync", out)
+                for base in bases.values():
+                    self.assert_no_git_entry(base)
+        for name in ("manifest", "plain", "user"):
+            with self.subTest(uninstall=name):
+                self.assert_runs("install.py", "claude-code", runs[name][0], "--uninstall")
+                self.assertFalse((bases[name] / "skills/workflow").exists())
+        self.assertEqual((_tree_hash(self.src), _tree_hash(clone)), before)
+
+    def test_f_3_symlink_to_a_repo_inside_a_target_skill_dir_is_not_followed(self) -> None:
+        outside = self.case / "outside"
+        outside.mkdir()
+        (outside / "keep.txt").write_text("keep\n", encoding="utf-8")
+        _git("init", "-q", str(outside))
+        _git("add", "-A", cwd=outside)
+        _git("commit", "-q", "-m", "outside", cwd=outside)
+        before = _tree_hash(outside)
+        for args in (("--scope=user",), (f"--project={self.proj}",)):
+            with self.subTest(args=args):
+                base = self.user if args[0] == "--scope=user" else self.proj / ".claude"
+                self.assert_runs("install.py", "claude-code", *args)
+                os.symlink(outside, base / "skills" / "workflow" / "linked")
+                self.assert_runs("install.py", "claude-code", *args)  # walk does not follow the link
+                self.assertFalse((base / "skills/workflow/linked").exists())
+                os.symlink(outside, base / "skills" / "workflow" / "linked")
+                self.assert_runs("install.py", "claude-code", *args, "--uninstall")
+                self.assertEqual(_tree_hash(outside), before)
+        self.assertEqual((outside / "keep.txt").read_text(encoding="utf-8"), "keep\n")
+
+    def assert_no_git_dir(self, root: Path) -> None:
+        def is_git_dir(node: Path) -> bool:  # git's own test, independent of `_install_lib`
+            return (node / "HEAD").is_file() and (node / "objects").is_dir() and (node / "refs").is_dir()
+
+        found = [Path(d) for d, _, _ in os.walk(root) if is_git_dir(Path(d))]
+        self.assertEqual(found, [], root)
+
+    def test_f_4_bare_git_dir_in_a_skill_source_is_never_copied(self) -> None:
+        # Covers: U11 verifier r2 F-4 (copy, drift hash and the next install/uninstall)
+        vendor = self.src / "skills" / "workflow" / "vendor"
+        self.addCleanup(shutil.rmtree, vendor)
+        store = vendor / "store"
+        _git("init", "-q", "--bare", str(store))
+        (vendor / "keep.txt").write_text("keep\n", encoding="utf-8")
+        before = _tree_hash(self.src)
+        plain = self.case / "plain"  # no manifest: the plain project install path
+        plain.mkdir()
+        names = sorted(d.name for d in (self.src / "skills").iterdir() if (d / "SKILL.md").is_file())
+        runs = {"user": ("--scope=user",), "plain": (f"--project={plain}",),
+                "manifest": (f"--project={self.proj}", f"--skills={','.join(names)}")}
+        bases = {"user": self.user, "plain": plain / ".claude", "manifest": self.proj / ".claude"}
+        for name in ("user", "user", "plain", "plain", "manifest", "manifest"):
+            with self.subTest(install=name):
+                self.assert_runs("install.py", "claude-code", *runs[name])
+                for base in bases.values():
+                    self.assert_no_git_dir(base)
+                    self.assert_no_git_entry(base)
+        for base in bases.values():
+            self.assertEqual((base / "skills/workflow/vendor/keep.txt").read_text(encoding="utf-8"), "keep\n")
+            self.assertFalse((base / "skills/workflow/vendor/store").exists())
+        self.assertTrue((self.proj / ".claude/aidlc-managed.json").is_file())
+        for mode in ((), ("--check",)):  # a source bare git dir is no drift (`_copy_ignore`)
+            with self.subTest(sync=mode):
+                out = self.assert_runs("tune.py", "--repo-root", str(self.src), "apply", f"--project={self.proj}", *mode)
+                self.assertIn("is in sync", out)
+                for base in bases.values():
+                    self.assert_no_git_dir(base)
+        for name in ("manifest", "plain", "user"):
+            with self.subTest(uninstall=name):
+                self.assert_runs("install.py", "claude-code", runs[name][0], "--uninstall")
+                self.assertFalse((bases[name] / "skills/workflow").exists())
+        self.assertEqual(_tree_hash(self.src), before)
+        for name in ("user", "manifest"):  # a target that already holds a bare git dir stays refused
+            with self.subTest(refused=name):
+                self.assert_runs("install.py", "claude-code", *runs[name])
+                planted = bases[name] / "skills" / "workflow" / "vendor" / "planted"
+                _git("init", "-q", "--bare", str(planted))
+                self.assert_install_refused_in_every_mode(
+                    runs[name][0], reason=f"it contains the git directory {planted}")
+                self.assertTrue((planted / "HEAD").is_file())
+
+    def test_f_3_nested_bare_git_dir_inside_a_target_skill_dir_is_refused(self) -> None:
+        bare = self.user / "skills" / "workflow" / "vendor" / "store"
+        bare.parent.mkdir(parents=True)
+        _git("init", "-q", "--bare", str(bare))
+        self.assert_install_refused_in_every_mode("--scope=user", reason=f"it contains the git directory {bare}")
+        self.assertTrue((bare / "HEAD").is_file())
 
 
 if __name__ == "__main__":

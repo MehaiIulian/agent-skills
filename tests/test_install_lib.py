@@ -143,11 +143,26 @@ class VerbatimGuardTests(unittest.TestCase):
         "_trusted_deny": "9c55b278f3252bce7820a34d553cca1bdefc7565220b8de63ca155f47cf55a6b",
         "_check_plain_destinations": "97c78421dcd537c015e10bb53b9c18e2b532b79c096b2cb655fdc352886aa1d3",
     }
+    # The only intended deviations from the originals, as (current, original) text: undone before
+    # hashing, so any other edit still breaks the pin. U11 verifier r1 F-1 / r2 F-4: skill copies
+    # skip `.git` entries and git directories (`skill_copy_ignore`).
+    DEVIATIONS = {
+        "_install_dir_entry": (
+            "            shutil.copytree(src, dst, ignore=skill_copy_ignore)\n",
+            "            shutil.copytree(\n"
+            '                src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")\n'
+            "            )\n",
+        ),
+    }
 
     def test_br_12_guard_sources_are_verbatim(self) -> None:
         for name, digest in self.VERBATIM.items():
             with self.subTest(function=name):
                 source = inspect.getsource(getattr(lib, name))
+                if name in self.DEVIATIONS:
+                    current, original = self.DEVIATIONS[name]
+                    self.assertEqual(source.count(current), 1)
+                    source = source.replace(current, original)
                 self.assertEqual(hashlib.sha256(source.encode("utf-8")).hexdigest(), digest)
 
     def test_br_5_constants_equal_install(self) -> None:
@@ -834,6 +849,382 @@ class PassThroughAndCopyTests(unittest.TestCase):
         lib.copy_plugin_entry(self.repo / "skills", out / "skills", self.repo, lib.tracked_files(self.repo))
         self.assertFalse((out / "skills" / "alias.md").is_symlink())
         self.assertEqual((out / "skills" / "alias.md").read_text(encoding="utf-8"), "readme\n")
+
+
+@unittest.skipUnless(HAS_GIT, "git is required")
+class ClaudeDestinationTests(unittest.TestCase):
+    """D17 (U6 security r1 M1): `check_claude_destination` refuses a Claude Code install base at
+    the source repo, a layout source, the git common dir (or an ancestor), any git directory, or a
+    repository root, before anything is written; normal bases and the self-install pass."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        self.main = make_repo(self.root)  # <tmp>/agent-skills with <tmp>/agent-skills/.git
+        self.wt = self.root / "wt"
+        git(self.main, "worktree", "add", "-q", str(self.wt))
+        self.foreign = make_repo(self.root / "foreign", name="other")
+        self.home = self.root / "home"
+        self.home.mkdir()
+
+    def refused(self, base: Path, reason: str, **kwargs: object) -> None:
+        before = tree_hash(self.root)
+        with self.subTest(base=str(base), **{k: str(v) for k, v in kwargs.items()}):
+            with self.assertRaises(ValueError) as ctx:
+                lib.check_claude_destination(base, self.wt, **kwargs)
+            self.assertIn(reason, str(ctx.exception))
+            self.assertEqual(tree_hash(self.root), before)
+
+    def test_d17_source_repo_root_and_inside_refused(self) -> None:
+        self.refused(self.wt, "source repository")
+        self.refused(self.wt / "skills", "source repository")
+        self.refused(self.wt / ".claude", "source repository")  # explicit --target-dir
+
+    def test_d17_self_install_project_base_allowed(self) -> None:
+        lib.check_claude_destination(self.wt / ".claude", self.wt, project=self.wt)
+
+    def test_d17_project_inside_source_repo_refused(self) -> None:
+        self.refused(self.wt / "skills" / ".claude", "source repository", project=self.wt / "skills")
+
+    def test_d17_git_common_dir_inside_and_ancestor_refused(self) -> None:
+        common = self.main / ".git"
+        self.refused(common, "git directory")
+        self.refused(common / "worktrees", "git directory")
+        self.refused(self.root, "git directory")  # ancestor of the git common dir
+        self.refused(common / ".claude", "git directory", project=common)  # --project <gitdir>
+
+    def test_d17_symlink_to_git_common_dir_refused(self) -> None:
+        link = self.home / ".claude"
+        os.symlink(self.main / ".git", link)
+        self.refused(link, "git directory")
+
+    def test_d17_foreign_git_dir_and_bare_repo_refused(self) -> None:
+        self.refused(self.foreign / ".git", "git directory")
+        self.refused(self.foreign / ".git" / "refs", "git directory")
+        bare = self.root / "bare.git"
+        git(self.root, "clone", "-q", "--bare", str(self.foreign), str(bare))
+        self.refused(bare, "git directory")
+        self.refused(self.foreign / ".git" / ".claude", "git directory", project=self.foreign / ".git")
+
+    def test_d17_repository_roots_refused(self) -> None:
+        self.refused(self.foreign, "contains a .git entry")
+        self.refused(self.main, "git directory")  # main clone: an ancestor of the common dir
+        pointer = self.root / "pointer"
+        pointer.mkdir()
+        (pointer / ".git").write_text("gitdir: /nowhere\n", encoding="utf-8")
+        self.refused(pointer, "contains a .git entry")
+
+    def test_d17_project_that_is_a_repository_allowed(self) -> None:
+        lib.check_claude_destination(self.foreign / ".claude", self.wt, project=self.foreign)
+        (self.foreign / ".claude").mkdir()
+        lib.check_claude_destination(self.foreign / ".claude", self.wt, project=self.foreign)
+
+    def test_d17_layout_source_outside_repo_refused(self) -> None:
+        outside = self.root / "shared-skills"
+        outside.mkdir()
+        self.refused(outside / "nested", "layout source", layout_sources=[outside])
+
+    def test_d17_normal_bases_allowed(self) -> None:
+        lib.check_claude_destination(self.home / ".claude", self.wt)
+        (self.home / ".claude").mkdir()
+        lib.check_claude_destination(self.home / ".claude", self.wt)
+        lib.check_claude_destination(self.root / "custom", self.wt)
+        project = self.root / "project"
+        project.mkdir()
+        lib.check_claude_destination(project / ".claude", self.wt, project=project)
+
+    def test_d17_repo_without_git_still_refuses_inside(self) -> None:
+        plain = make_repo(self.root / "plain", with_git=False)
+        with self.assertRaises(ValueError):
+            lib.check_claude_destination(plain / "skills", plain)
+        lib.check_claude_destination(plain / ".claude", plain, project=plain)
+
+
+@unittest.skipUnless(HAS_GIT, "git is required")
+class ClaudeUserBaseD17aTests(unittest.TestCase):
+    """D17a: the user-scope `~/.claude` base is exempt like `<project>/.claude` (a dotfiles repo, or
+    an ancestor of the source repo / git common dir) but never when it is or resolves into a git
+    dir or the source repo; every write target under a base is checked on its own."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        self.user = self.root / "home" / ".claude"
+        self.user.mkdir(parents=True)
+
+    def test_d17a_dotfiles_user_base_allowed_only_for_user_scope(self) -> None:
+        repo = make_repo(self.root / "src")
+        git(self.user, "init", "-q")
+        lib.check_claude_destination(self.user, repo, user_scope=True)
+        with self.assertRaises(ValueError):
+            lib.check_claude_destination(self.user, repo)  # --target-dir keeps D17
+
+    def test_d17a_user_base_ancestor_of_source_repo_allowed_only_for_user_scope(self) -> None:
+        repo = make_repo(self.user / "plugins" / "x")
+        lib.check_claude_destination(self.user, repo, user_scope=True)
+        with self.assertRaises(ValueError):
+            lib.check_claude_destination(self.user, repo)
+
+    def test_d17a_user_base_into_git_dir_or_source_repo_still_refused(self) -> None:
+        repo = make_repo(self.root / "src")
+        for target, reason in ((repo / ".git", "git directory"), (repo, "source repository"),
+                               (repo / "skills", "source repository")):
+            link = self.root / "home2" / ".claude"
+            link.parent.mkdir(exist_ok=True)
+            os.symlink(target, link)
+            with self.subTest(target=str(target)):
+                with self.assertRaises(ValueError) as ctx:
+                    lib.check_claude_destination(link, repo, user_scope=True)
+                self.assertIn(reason, str(ctx.exception))
+            link.unlink()
+
+    def targets_refused(self, repo: Path, targets: list[tuple[Path, bool]], reason: str) -> None:
+        before = tree_hash(self.root)
+        with self.assertRaises(ValueError) as ctx:
+            lib.check_claude_targets(targets, repo)
+        self.assertIn(reason, str(ctx.exception))
+        self.assertEqual(tree_hash(self.root), before)
+
+    def test_d17a_write_target_at_or_around_the_source_repo_refused(self) -> None:
+        repo = make_repo(self.user / "skills", name="workflow")
+        self.targets_refused(repo, [(self.user / "skills" / "workflow", False)], "source repository")
+        self.targets_refused(repo, [(self.user / "skills", False)], "source repository")  # contains it
+        self.targets_refused(repo, [(repo / "agents" / "a.md", True)], "source repository")
+
+    def test_d17a_write_target_in_or_with_a_git_dir_refused(self) -> None:
+        repo = make_repo(self.root / "src")
+        clone = self.user / "skills" / "mine"
+        git(self.root, "clone", "-q", str(repo), str(clone))
+        self.targets_refused(repo, [(clone, False)], ".git")
+        self.targets_refused(repo, [(clone / ".git" / "x.md", True)], "git directory")
+        link = self.user / "agents"
+        os.symlink(clone / ".git", link)  # a foreign git dir (not the source repo)
+        self.targets_refused(repo, [(link / "developer.md", True)], "git directory")
+
+    def test_d17a_layout_source_target_refused(self) -> None:
+        repo = make_repo(self.root / "src")
+        outside = self.root / "shared" / "skill"
+        outside.mkdir(parents=True)
+        os.symlink(outside, self.user / "agents")
+        with self.assertRaises(ValueError) as ctx:
+            lib.check_claude_targets([(self.user / "agents" / "x.md", True)], repo, layout_sources=[outside])
+        self.assertIn("layout source", str(ctx.exception))
+
+    def test_d17a_normal_targets_and_symlink_reinstall_allowed(self) -> None:
+        repo = make_repo(self.root / "src")
+        (self.user / "skills").mkdir()
+        os.symlink(repo / "skills" / "s", self.user / "skills" / "s")  # symlink-method install
+        lib.check_claude_targets(
+            [(self.user / "skills" / "s", False), (self.user / "agents" / "developer.md", True),
+             (self.user / "rules" / "aidlc.md", True), (self.user / "settings.json", True)], repo)
+
+    def test_d17a_self_install_targets_inside_the_repo_allowed(self) -> None:
+        repo = make_repo(self.root / "src")
+        lib.check_claude_targets([(repo / ".claude" / "skills" / "s", False)], repo, self_install=True)
+        with self.assertRaises(ValueError):
+            lib.check_claude_targets([(repo / ".claude" / "skills" / "s", False)], repo)
+        with self.assertRaises(ValueError):  # self-install never writes into a git dir
+            lib.check_claude_targets([(repo / ".git" / "x", True)], repo, self_install=True)
+
+
+@unittest.skipUnless(HAS_GIT, "git is required")
+class ClaudeTargetContentsU11Tests(unittest.TestCase):
+    """U11 security r1: a real directory target is walked (symlinks never followed) and refused
+    when it holds any `.git` entry or git directory (M-1); an existing file target that is not a
+    regular file is refused (L-1); a `--target-dir` base containing the source repo is refused
+    (L-2); git-dir refusals name the resolved git dir and the link (L-4). Nothing is written."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        self.repo = make_repo(self.root / "src")
+        self.user = self.root / "home" / ".claude"
+        self.skill = self.user / "skills" / "workflow"
+        (self.skill / "vendor").mkdir(parents=True)
+        (self.skill / "SKILL.md").write_text("skill\n", encoding="utf-8")
+
+    def refused(self, targets: list[tuple[Path, bool]], *reasons: str) -> None:
+        before = tree_hash(self.root)
+        with self.assertRaises(ValueError) as ctx:
+            lib.check_claude_targets(targets, self.repo)
+        for reason in reasons:
+            self.assertIn(reason, str(ctx.exception))
+        self.assertEqual(tree_hash(self.root), before)
+
+    def test_m_1_nested_repository_inside_a_skill_dir_refused(self) -> None:
+        lib_dir = self.skill / "vendor" / "lib"
+        lib_dir.mkdir()
+        git(lib_dir, "init", "-q")
+        self.refused([(self.skill, False)], "contains a .git entry", str(lib_dir / ".git"))
+
+    def test_m_1_nested_git_file_and_dot_git_symlink_refused(self) -> None:
+        sub = self.skill / "vendor" / "sub"
+        sub.mkdir()
+        (sub / ".git").write_text("gitdir: /nowhere\n", encoding="utf-8")
+        self.refused([(self.skill, False)], str(sub / ".git"))
+        (sub / ".git").unlink()
+        os.symlink(self.root / "nowhere", sub / ".git")
+        self.refused([(self.skill, False)], str(sub / ".git"))
+
+    def test_m_1_nested_bare_git_dir_refused(self) -> None:
+        bare = self.skill / "vendor" / "lib.git"
+        git(self.root, "init", "-q", "--bare", str(bare))
+        self.refused([(self.skill, False)], "git directory", str(bare))
+
+    def test_m_1_symlinked_dir_inside_a_target_is_not_followed(self) -> None:
+        foreign = make_repo(self.root / "foreign", name="other")
+        os.symlink(foreign, self.skill / "vendor" / "link")
+        os.symlink(foreign / ".git", self.skill / "vendor" / "gitlink")
+        (self.skill / "vendor" / "deep" / "er").mkdir(parents=True)
+        (self.skill / "vendor" / "deep" / "er" / "f.txt").write_text("f\n", encoding="utf-8")
+        lib.check_claude_targets([(self.skill, False)], self.repo)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads any directory")
+    def test_m_1_unreadable_dir_inside_a_target_fails_closed(self) -> None:
+        locked = self.skill / "vendor" / "locked"
+        locked.mkdir()
+        locked.chmod(0o100)  # searchable (its entries can be stat-ed) but not listable
+        self.addCleanup(locked.chmod, 0o755)
+        with self.assertRaises(ValueError) as ctx:
+            lib.check_claude_targets([(self.skill, False)], self.repo)
+        self.assertIn("could not be checked", str(ctx.exception))
+
+    def test_l_1_existing_file_target_that_is_not_a_regular_file_refused(self) -> None:
+        agents = self.user / "agents"
+        (agents / "developer.md").mkdir(parents=True)
+        (agents / "developer.md" / "keep.txt").write_text("k\n", encoding="utf-8")
+        self.refused([(agents / "developer.md", True)], "not a regular file")
+        os.mkfifo(agents / "verifier.md")
+        self.refused([(agents / "verifier.md", True)], "not a regular file")
+        os.symlink(agents / "developer.md", agents / "security.md")
+        self.refused([(agents / "security.md", True)], "not a regular file")
+
+    def test_l_1_regular_missing_and_dangling_file_targets_allowed(self) -> None:
+        agents = self.user / "agents"
+        agents.mkdir()
+        (agents / "developer.md").write_text("old\n", encoding="utf-8")
+        os.symlink(self.root / "missing.md", agents / "verifier.md")
+        lib.check_claude_targets(
+            [(agents / "developer.md", True), (agents / "verifier.md", True),
+             (agents / "architect.md", True), (self.user / "settings.json", True)], self.repo)
+
+    def test_l_2_target_dir_containing_the_source_repo_refused(self) -> None:
+        main = make_repo(self.root / "main", name="repo")
+        wt = main / ".claude" / "worktrees" / "x"
+        git(main, "worktree", "add", "-q", str(wt))
+        before = tree_hash(self.root)
+        with self.assertRaises(ValueError) as ctx:
+            lib.check_claude_destination(main / ".claude", wt)  # --target-dir
+        self.assertIn("contains the source repository", str(ctx.exception))
+        self.assertEqual(tree_hash(self.root), before)
+        lib.check_claude_destination(main / ".claude", wt, project=main)  # project scope unchanged
+        lib.check_claude_destination(main / ".claude", wt, user_scope=True)  # D17a user base
+
+    def test_l_4_git_dir_refusal_names_the_resolved_dir_and_the_link(self) -> None:
+        foreign = make_repo(self.root / "foreign", name="other")
+        shutil.rmtree(self.skill)
+        os.symlink(foreign / ".git", self.skill)
+        with self.assertRaises(ValueError) as ctx:
+            lib.check_claude_targets([(self.skill, False)], self.repo)
+        self.assertIn(f"git directory {foreign / '.git'} (via {self.skill})", str(ctx.exception))
+        with self.assertRaises(ValueError) as ctx:
+            lib.check_claude_destination(self.skill, self.repo, user_scope=True)
+        self.assertIn(f"git directory {foreign / '.git'}", str(ctx.exception))
+        self.assertNotIn("(via", str(ctx.exception))  # the base is resolved first
+
+
+@unittest.skipUnless(HAS_GIT, "git is required")
+class SkillCopyIgnoresGitTests(unittest.TestCase):
+    """U11 verifier r1 F-1 / security r2 L-5: a copy install never takes a `.git` entry (directory,
+    file or symlink) from a skill source, so the M-1 target check never refuses its own output."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        self.clone = self.root / "clone"
+        (self.clone / "vendor" / "sub").mkdir(parents=True)
+        (self.clone / "SKILL.md").write_text("---\nname: clone\n---\n", encoding="utf-8")
+        (self.clone / "vendor" / "a.txt").write_text("a\n", encoding="utf-8")
+        git(self.clone, "init", "-q")
+        (self.clone / "vendor" / "sub" / ".git").write_text("gitdir: /nonexistent\n", encoding="utf-8")
+        os.symlink(self.clone / ".git", self.clone / "vendor" / ".git")
+        self.link = self.root / "skills" / "clone"
+        self.link.parent.mkdir()
+        os.symlink(self.clone, self.link)  # a git clone symlinked into skills/<name>
+
+    def test_f_1_copy_install_skips_every_git_entry_and_installs_twice(self) -> None:
+        before = tree_hash(self.clone)
+        dst = self.root / "out" / "skills" / "clone"
+        for _ in range(2):
+            lib.check_claude_targets([(dst, False)], self.root / "nowhere")
+            lib._install_dir_entry(self.link, dst, "copy", dry_run=False, force=False)
+            found = [Path(d, n) for d, ds, fs in os.walk(dst) for n in ds + fs if n == ".git"]
+            self.assertEqual(found, [])
+        self.assertEqual((dst / "vendor" / "a.txt").read_text(encoding="utf-8"), "a\n")
+        self.assertTrue((dst / "vendor" / "sub").is_dir())
+        self.assertEqual(tree_hash(self.clone), before)
+
+    def test_f_1_skill_copy_filter_names_git(self) -> None:
+        ignore = shutil.ignore_patterns(*lib.SKILL_COPY_IGNORED)
+        self.assertEqual(ignore(".", [".git", "__pycache__", "x.pyc", "SKILL.md"]), {".git", "__pycache__", "x.pyc"})
+        names = [".git", "__pycache__", "x.pyc", "SKILL.md", "vendor"]
+        self.assertEqual(lib.skill_copy_ignore(str(self.clone), names), {".git", "__pycache__", "x.pyc"})
+
+    def assert_no_git_dir(self, root: Path) -> None:
+        found = [Path(d) for d, _, _ in os.walk(root) if lib._is_git_dir(Path(d))]
+        found += [Path(d, n) for d, ds, fs in os.walk(root) for n in ds + fs if n == ".git"]
+        self.assertEqual(found, [], root)
+
+    def test_f_4_copy_install_skips_bare_git_dirs_and_installs_twice(self) -> None:
+        # Covers: U11 verifier r2 F-4 (a bare repo in a skill source is never copied)
+        git(self.root, "init", "-q", "--bare", str(self.clone / "vendor" / "store"))
+        outside = self.root / "outside.git"
+        git(self.root, "init", "-q", "--bare", str(outside))
+        os.symlink(outside, self.clone / "vendor" / "linked")  # copytree follows it: skipped too
+        look = self.clone / "vendor" / "lookalike"  # HEAD is a directory: not a git dir, copied
+        for name in ("HEAD", "objects", "refs"):
+            (look / name).mkdir(parents=True)
+            (look / name / "keep.txt").write_text(f"{name}\n", encoding="utf-8")
+        self.assertEqual(lib.skill_copy_ignore(str(self.clone / "vendor"), ["store", "linked", "lookalike", "a.txt"]),
+                         {"store", "linked"})
+        before = (tree_hash(self.clone), tree_hash(outside))
+        dst = self.root / "out" / "skills" / "clone"
+        for _ in range(2):
+            lib.check_claude_targets([(dst, False)], self.root / "nowhere")
+            lib._install_dir_entry(self.link, dst, "copy", dry_run=False, force=False)
+            self.assert_no_git_dir(dst)
+        self.assertFalse((dst / "vendor" / "store").exists())
+        self.assertFalse((dst / "vendor" / "linked").exists())
+        self.assertEqual((dst / "vendor" / "lookalike" / "HEAD" / "keep.txt").read_text(encoding="utf-8"), "HEAD\n")
+        self.assertEqual((dst / "vendor" / "a.txt").read_text(encoding="utf-8"), "a\n")
+        self.assertEqual((tree_hash(self.clone), tree_hash(outside)), before)
+
+    def test_f_4_skill_root_that_is_a_git_dir_is_not_copied_as_one(self) -> None:
+        bare = self.root / "bare"
+        git(self.root, "init", "-q", "--bare", str(bare))
+        (bare / "SKILL.md").write_text("---\nname: bare\n---\n", encoding="utf-8")
+        self.assertIn("HEAD", lib.skill_copy_ignore(str(bare), ["HEAD", "SKILL.md", "objects", "refs"]))
+        before = tree_hash(bare)
+        dst = self.root / "out" / "skills" / "bare"
+        for _ in range(2):
+            lib.check_claude_targets([(dst, False)], self.root / "nowhere")
+            lib._install_dir_entry(bare, dst, "copy", dry_run=False, force=False)
+            self.assert_no_git_dir(dst)
+        self.assertTrue((dst / "SKILL.md").is_file())
+        self.assertFalse((dst / "HEAD").exists())
+        self.assertEqual(tree_hash(bare), before)
+
+    def test_f_4_a_target_that_holds_a_bare_git_dir_stays_refused(self) -> None:
+        dst = self.root / "out" / "skills" / "clone"
+        lib._install_dir_entry(self.link, dst, "copy", dry_run=False, force=False)
+        git(self.root, "init", "-q", "--bare", str(dst / "vendor" / "store"))
+        with self.assertRaises(ValueError) as ctx:
+            lib.check_claude_targets([(dst, False)], self.root / "nowhere")
+        self.assertIn(f"it contains the git directory {dst / 'vendor' / 'store'}", str(ctx.exception))
 
 
 if __name__ == "__main__":

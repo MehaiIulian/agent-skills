@@ -16,7 +16,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -25,6 +25,8 @@ if str(SCRIPT_DIR) not in sys.path:
 PLUGIN_NAME = "agent-skills"
 # Claude Code-only files (".claude", "CLAUDE.md") never ship inside the Antigravity plugin copy.
 PLUGIN_IGNORED_ENTRIES = {".git", "__pycache__", ".aidlc", "tests", ".pytest_cache", ".claude", "CLAUDE.md"}
+# Name patterns a skill copy skips; `skill_copy_ignore` adds git directories (see there).
+SKILL_COPY_IGNORED = (".git", "__pycache__", "*.pyc")
 COMPONENT_DIRS = ("skills", "agents", "rules")
 # Marks the AI-DLC gate_guard hook (same string as install.CLAUDE_HOOK_MARKER).
 GATE_GUARD_MARKER = "scripts/hooks/gate_guard.py"
@@ -97,9 +99,7 @@ def _install_dir_entry(
         if (src / "plugin.json").is_file():
             _copy_filtered_tree(src, dst)
         else:
-            shutil.copytree(
-                src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
-            )
+            shutil.copytree(src, dst, ignore=skill_copy_ignore)
     return f"{method}: {dst}"
 
 
@@ -522,6 +522,181 @@ def remove_plugin_dir(
     """Uninstall: step 0, then today's `_remove_path` (unlinks a symlink, rmtrees a real dir)."""
     check_plugin_destination(dst, repo_root, layout_sources)
     return _remove_path(dst, dry_run)
+
+
+def _is_regular_file(path: Path) -> bool:
+    """`Path.is_file()` (symlinks followed) that fails closed like `_is_dir`."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        raise ValueError(f"refusing to use {path}: it could not be checked ({exc}).") from exc
+
+
+def _is_git_dir(node: Path) -> bool:
+    """git's own test for a git directory: a `HEAD` file plus `objects/` and `refs/` directories."""
+    return _is_regular_file(node / "HEAD") and _is_dir(node / "objects") and _is_dir(node / "refs")
+
+
+def skill_copy_ignore(directory: str, names: list[str]) -> set[str]:
+    """`shutil.copytree` ignore callable for a skill copy (and the claude-code drift hash).
+
+    U11 verifier r1 F-1, r2 F-4 / security r2 L-5. Skips the `SKILL_COPY_IGNORED` names (any
+    `.git` file, directory or symlink), every entry that is a git directory by `_is_git_dir`
+    (symlinks followed, as copytree follows them: a bare repository, a symlink to one) and, when
+    the listed directory is itself a git directory (only the skill root can be, every other one is
+    skipped by its parent), its `HEAD` file. Guarantee: no `.git` entry and no directory that
+    `_is_git_dir` accepts, the root included, is ever produced in the copy, so the M-1 / git-dir
+    target checks never refuse the next install, uninstall or sync because of the install's own
+    output. A target that already holds one stays refused. Fails closed (ValueError) when an
+    entry cannot be checked.
+    """
+    ignored = set(shutil.ignore_patterns(*SKILL_COPY_IGNORED)(directory, names))
+    ignored.update(name for name in names if _is_git_dir(Path(directory, name)))
+    if "HEAD" in names and _is_git_dir(Path(directory)):
+        ignored.add("HEAD")
+    return ignored
+
+
+def _enclosing_git_dir(real: Path) -> Path | None:
+    """The first of `real` and its existing ancestors that looks like a git directory, else None.
+    Catches any repository's `.git`, a bare repository or a linked worktree's git dir under the
+    common dir."""
+    for node in (real, *real.parents):
+        if _lstat_id(node) is None or not _is_dir(node):
+            continue
+        if _is_git_dir(node):
+            return node
+    return None
+
+
+def _git_dir_label(git_dir: Path) -> str:
+    """L-4: the resolved git dir, plus the path it was reached through when that differs."""
+    resolved = _resolve(git_dir)
+    return str(resolved) if resolved == git_dir else f"{resolved} (via {git_dir})"
+
+
+def _nested_git_entry(real: Path) -> str | None:
+    """M-1: walk the real directory `real` (symlinks never followed) and describe the first `.git`
+    entry (file, directory or symlink) or git directory found below it, else None. A directory
+    that cannot be listed fails closed with ValueError."""
+
+    def fail(exc: OSError) -> None:
+        raise ValueError(f"refusing to use {real}: {exc.filename} could not be checked ({exc}).") from exc
+
+    for dirpath, dirnames, filenames in os.walk(real, onerror=fail, followlinks=False):
+        if ".git" in dirnames or ".git" in filenames:
+            return f"it contains a .git entry at {Path(dirpath, '.git')} (a repository, not an AI-DLC entry)"
+        for name in dirnames:
+            node = Path(dirpath, name)
+            if not os.path.islink(node) and _is_git_dir(node):
+                return f"it contains the git directory {node}"
+    return None
+
+
+def check_claude_destination(
+    base: Path,
+    repo_root: Path,
+    *,
+    project: Path | None = None,
+    user_scope: bool = False,
+    layout_sources: Iterable[Path] = (),
+) -> None:
+    """D17 (U6 security r1 M1): raise ValueError unless `base` is a safe Claude Code install base.
+
+    Called by the claude-code adapter before any write (install, dry-run, uninstall, sync) with
+    the user base (`~/.claude`), an explicit `--target-dir`, or, for project scope, the base
+    `<project>/.claude` together with `project=<project>`. `base` is resolved (a symlinked
+    `~/.claude` is judged by its target) and "is/inside" is decided by `(st_dev, st_ino)` identity
+    over the existing ancestors (D12 helpers). Refused: a base inside any git directory, the
+    source repo's git common dir or an ancestor of it, a base that is or lies inside the source
+    repo or a layout source (except the self-install `<repo>/.claude` with `project=<repo>`), and,
+    outside project scope, a real directory containing a `.git` entry (a repository root). An
+    explicit `--target-dir` base (neither `project` nor `user_scope`) must also not contain the
+    source repo (L-2, e.g. `<main>/.claude` above a nested linked worktree).
+
+    D17a: `user_scope=True` (the resolved user `~/.claude`, never `--target-dir`) is exempt like
+    `<project>/.claude`: it may be a git repo itself (dotfiles) or an ancestor of the source repo /
+    git common dir. Its write targets are then checked one by one (`check_claude_targets`).
+    """
+    real = _resolve(base)
+    repo = _resolve(repo_root)
+    real_id = _lstat_id(real)
+
+    def refuse(reason: str) -> None:
+        raise ValueError(f"refusing to install into or remove {base}: {reason}.")
+
+    common = _git_common_dir(repo_root)
+    if common is not None:
+        if _inside(real, _lstat_id(common)):
+            refuse(f"it lies inside the git directory {common}")
+        if not user_scope and _inside(common, real_id):
+            refuse(f"it is the git directory {common} or one of its ancestors")
+    git_dir = _enclosing_git_dir(real)
+    if git_dir is not None:
+        refuse(f"it lies inside the git directory {_git_dir_label(git_dir)}")
+    self_install = project is not None and _resolve(project) == repo and real == repo / ".claude"
+    if not self_install:
+        if _inside(real, _lstat_id(repo)):
+            refuse(f"it is or lies inside the source repository {repo}")
+        if project is None and not user_scope and _inside(repo, real_id):
+            # L-2: an explicit --target-dir base never contains the source repo.
+            refuse(f"it contains the source repository {repo}")
+        for source in layout_sources:
+            if _inside(real, _resolved_id(source)):
+                refuse(f"it lies inside the layout source {source}")
+    if project is None and not user_scope and _is_dir(real) and _lstat_id(real / ".git") is not None:
+        refuse("it contains a .git entry (a repository root, not a Claude Code directory)")
+
+
+def check_claude_targets(
+    targets: Iterable[tuple[Path, bool]],
+    repo_root: Path,
+    *,
+    layout_sources: Iterable[Path] = (),
+    self_install: bool = False,
+) -> None:
+    """D17a: raise ValueError unless every Claude Code write/removal target is safe.
+
+    `targets` are `(path, follow)` pairs: `follow=True` for files that are written through a
+    symlink (resolved fully), `False` for skill entries (a symlink is unlinked, never followed, so
+    only the parent is resolved). A target must not be, contain, or lie inside the source repo
+    (allowed inside it for the self-install), a layout source, the git common dir or any git
+    directory; an existing `follow=True` target must be a regular file (L-1), and a real directory
+    target must hold no `.git` entry or git directory at any depth (M-1). Writes nothing.
+    """
+    repo = _resolve(repo_root)
+    repo_id = _lstat_id(repo)
+    common = _git_common_dir(repo_root)
+    common_id = None if common is None else _lstat_id(common)
+    sources = [(source, _resolved_id(source)) for source in layout_sources]
+    for path, follow in targets:
+        _present(path)  # an uncheckable target keeps the install's "<path> could not be checked"
+        real = _resolve(path) if follow else _resolve(path.parent) / path.name
+        real_id = _lstat_id(real)
+
+        def refuse(reason: str) -> None:
+            raise ValueError(f"refusing to write or remove {path}: {reason}.")
+
+        if _inside(repo, real_id) or (not self_install and _inside(real, repo_id)):
+            refuse(f"it is, contains or lies inside the source repository {repo}")
+        if common is not None and (_inside(real, common_id) or _inside(common, real_id)):
+            refuse(f"it is, contains or lies inside the git directory {common}")
+        git_dir = _enclosing_git_dir(real)
+        if git_dir is not None:
+            refuse(f"it lies inside the git directory {_git_dir_label(git_dir)}")
+        for source, source_id in sources:
+            if _inside(real, source_id) or _inside(_resolve(source), real_id):
+                refuse(f"it is, contains or lies inside the layout source {source}")
+        if real_id is None:
+            continue
+        if follow and not _is_regular_file(real):
+            refuse("it exists and is not a regular file")  # L-1: a directory, FIFO, socket...
+        if not os.path.islink(real) and _is_dir(real):
+            nested = _nested_git_entry(real)  # M-1: any depth, symlinks never followed
+            if nested is not None:
+                refuse(nested)
 
 
 def tracked_files(repo_root: Path) -> frozenset[str] | None:
