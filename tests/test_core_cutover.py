@@ -255,8 +255,6 @@ class ConfigRuntimeFieldsMovedD4Tests(_RepoCopyCase):
         self.assertFalse(set(RUNTIME_KEYS) & (set(agent_schema["required"]) | set(agent_schema["properties"])))
 
     def test_d4_runtime_field_in_global_config_is_exactly_one_error_pointing_to_the_overlay(self) -> None:
-        import validate
-
         cfg_path = self.repo / "config/config.json"
         for keys in (("commandExecutionPolicy",), RUNTIME_KEYS):
             with self.subTest(keys=keys):
@@ -264,7 +262,8 @@ class ConfigRuntimeFieldsMovedD4Tests(_RepoCopyCase):
                 saved = copy.deepcopy(cfg)
                 cfg["agents"]["developer"].update({k: ("sandbox" if k == "commandExecutionPolicy" else True) for k in keys})
                 cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
-                errors = [f for f in validate.run_validation(self.repo).findings if f["severity"] == "error"]
+                proc = self.run_cli("validate.py", "--repo-root", str(self.repo), "--json")  # R2-1: child
+                errors = [f for f in json.loads(proc.stdout)["findings"] if f["severity"] == "error"]
                 cfg_path.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
                 self.assertEqual(len(errors), 1, errors)
                 self.assertEqual(errors[0]["file"], "config/config.json")
