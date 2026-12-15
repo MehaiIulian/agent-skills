@@ -75,6 +75,7 @@ def install(req: Any) -> list[str]:
     """Install, uninstall or dry-run the composed plugin; returns today's log lines."""
     repo = Path(req.repo_root).resolve()
     dst = _plugin_base(req) / _install_lib.PLUGIN_NAME
+    _check_agents_dir(repo)
     layout = plugin_layout(repo)
     sources = [src for _, src in layout]
     if req.uninstall:
@@ -110,6 +111,22 @@ def install(req: Any) -> list[str]:
             _install_lib.copy_plugin_entry(src, dst / name, repo, entry_tracked)
     notes = [f"skipped {path}: not a configured agent file (not shipped)" for path in skipped]
     return [f"{req.method}: {dst}", link, *notes]
+
+
+def _check_agents_dir(repo: Path) -> None:
+    """ValueError (before any write, in every method, dry-run and uninstall) when a component of
+    `harnesses/antigravity/agents` is a symlink, or the agents entry exists but is not a directory.
+
+    The same rule as core `check_artifact_path` applies to the generated agent files (U5 F-9).
+    A missing agents dir is left to the install-time "source is missing" check.
+    """
+    current = repo
+    for part in _AGENTS_REL.parts:
+        current = current / part
+        if os.path.islink(current):
+            raise ValueError(f"refusing to install: {current} is a symlink (harness dirs must be real directories).")
+    if os.path.lexists(current) and not os.path.isdir(current):
+        raise ValueError(f"refusing to install: {current} is not a directory.")
 
 
 def _select_agent_files(repo: Path, agents_dir: Path, cfg: Mapping[str, Any]) -> tuple[list[Path], list[Path]]:

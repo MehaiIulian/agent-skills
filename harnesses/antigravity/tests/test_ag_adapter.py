@@ -489,7 +489,8 @@ class CopyInstallTest(_Base):
         os.replace(agents, moved)
         os.symlink(outside, agents)
         try:
-            with self.assertRaisesRegex(ValueError, "inside"):
+            # U5 F-9: any symlinked agents dir is refused first (see SymlinkedAgentsDirTest).
+            with self.assertRaisesRegex(ValueError, "is a symlink"):
                 self.install(method="copy")
             self.assertFalse(os.path.lexists(self.target))
         finally:
@@ -651,6 +652,53 @@ class DryRunAndUninstallTest(_Base):
         self.assertTrue(self.dst.is_dir())
         self.assertEqual(self.install(uninstall=True), [f"removed: {self.dst}"])
         self.assertFalse(self.dst.exists())
+
+
+class SymlinkedAgentsDirTest(_Base):
+    """U5 F-9, BR-12, BR-14: one rule with core `check_artifact_path`. A symlinked (or
+    non-directory) `harnesses/antigravity/agents`, or a symlinked ancestor of it, is refused
+    before any write in copy and symlink installs, dry-run and uninstall."""
+
+    def _swap(self, rel: Path, make) -> None:
+        """Replace `ROOT/rel` with `make(path, moved_to)` for the rest of the test."""
+        path = ROOT / rel
+        moved = path.with_name(path.name + "-real")
+        os.replace(path, moved)
+        make(path, moved)
+
+        def restore() -> None:
+            if os.path.islink(path) or os.path.isfile(path):
+                os.unlink(path)
+            os.replace(moved, path)
+        self.addCleanup(restore)
+
+    def _assert_refused_everywhere(self, pattern: str) -> None:
+        for method in ("copy", "symlink"):
+            fresh = self.work / f"fresh-{method}"
+            for kw in ({}, {"dry_run": True}):
+                with self.subTest(method=method, **kw), self.assertRaisesRegex(ValueError, pattern):
+                    self.install(method=method, target_dir=fresh, **kw)
+                self.assertFalse(os.path.lexists(fresh))
+            before = tree_hash(self.dst)
+            for kw in ({}, {"dry_run": True}, {"uninstall": True}, {"uninstall": True, "dry_run": True}):
+                with self.subTest(method=method, existing=True, **kw), self.assertRaisesRegex(ValueError, pattern):
+                    self.install(method=method, **kw)
+                self.assertEqual(tree_hash(self.dst), before)
+
+    def test_symlinked_agents_dir_refused_before_any_write(self) -> None:
+        self.install(method="copy")
+        self._swap(HDIR_REL / "agents", lambda p, real: os.symlink(real.name, p, target_is_directory=True))
+        self._assert_refused_everywhere("is a symlink")
+
+    def test_symlinked_harness_dir_refused_before_any_write(self) -> None:
+        self.install(method="copy")
+        self._swap(HDIR_REL, lambda p, real: os.symlink(real.name, p, target_is_directory=True))
+        self._assert_refused_everywhere("is a symlink")
+
+    def test_non_directory_agents_entry_refused_before_any_write(self) -> None:
+        self.install(method="copy")
+        self._swap(HDIR_REL / "agents", lambda p, real: p.write_bytes(b"x\n"))
+        self._assert_refused_everywhere("not a directory")
 
 
 class DestinationSafetyTest(_Base):
