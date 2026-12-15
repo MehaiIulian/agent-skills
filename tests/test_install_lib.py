@@ -144,10 +144,11 @@ class VerbatimGuardTests(unittest.TestCase):
         "_check_plain_destinations": "97c78421dcd537c015e10bb53b9c18e2b532b79c096b2cb655fdc352886aa1d3",
     }
     # The only intended deviations from the originals, as (current, original) text: undone before
-    # hashing, so any other edit still breaks the pin. U11 verifier r1 F-1: skill copies skip `.git`.
+    # hashing, so any other edit still breaks the pin. U11 verifier r1 F-1 / r2 F-4: skill copies
+    # skip `.git` entries and git directories (`skill_copy_ignore`).
     DEVIATIONS = {
         "_install_dir_entry": (
-            "            shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*SKILL_COPY_IGNORED))\n",
+            "            shutil.copytree(src, dst, ignore=skill_copy_ignore)\n",
             "            shutil.copytree(\n"
             '                src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")\n'
             "            )\n",
@@ -1170,6 +1171,60 @@ class SkillCopyIgnoresGitTests(unittest.TestCase):
     def test_f_1_skill_copy_filter_names_git(self) -> None:
         ignore = shutil.ignore_patterns(*lib.SKILL_COPY_IGNORED)
         self.assertEqual(ignore(".", [".git", "__pycache__", "x.pyc", "SKILL.md"]), {".git", "__pycache__", "x.pyc"})
+        names = [".git", "__pycache__", "x.pyc", "SKILL.md", "vendor"]
+        self.assertEqual(lib.skill_copy_ignore(str(self.clone), names), {".git", "__pycache__", "x.pyc"})
+
+    def assert_no_git_dir(self, root: Path) -> None:
+        found = [Path(d) for d, _, _ in os.walk(root) if lib._is_git_dir(Path(d))]
+        found += [Path(d, n) for d, ds, fs in os.walk(root) for n in ds + fs if n == ".git"]
+        self.assertEqual(found, [], root)
+
+    def test_f_4_copy_install_skips_bare_git_dirs_and_installs_twice(self) -> None:
+        # Covers: U11 verifier r2 F-4 (a bare repo in a skill source is never copied)
+        git(self.root, "init", "-q", "--bare", str(self.clone / "vendor" / "store"))
+        outside = self.root / "outside.git"
+        git(self.root, "init", "-q", "--bare", str(outside))
+        os.symlink(outside, self.clone / "vendor" / "linked")  # copytree follows it: skipped too
+        look = self.clone / "vendor" / "lookalike"  # HEAD is a directory: not a git dir, copied
+        for name in ("HEAD", "objects", "refs"):
+            (look / name).mkdir(parents=True)
+            (look / name / "keep.txt").write_text(f"{name}\n", encoding="utf-8")
+        self.assertEqual(lib.skill_copy_ignore(str(self.clone / "vendor"), ["store", "linked", "lookalike", "a.txt"]),
+                         {"store", "linked"})
+        before = (tree_hash(self.clone), tree_hash(outside))
+        dst = self.root / "out" / "skills" / "clone"
+        for _ in range(2):
+            lib.check_claude_targets([(dst, False)], self.root / "nowhere")
+            lib._install_dir_entry(self.link, dst, "copy", dry_run=False, force=False)
+            self.assert_no_git_dir(dst)
+        self.assertFalse((dst / "vendor" / "store").exists())
+        self.assertFalse((dst / "vendor" / "linked").exists())
+        self.assertEqual((dst / "vendor" / "lookalike" / "HEAD" / "keep.txt").read_text(encoding="utf-8"), "HEAD\n")
+        self.assertEqual((dst / "vendor" / "a.txt").read_text(encoding="utf-8"), "a\n")
+        self.assertEqual((tree_hash(self.clone), tree_hash(outside)), before)
+
+    def test_f_4_skill_root_that_is_a_git_dir_is_not_copied_as_one(self) -> None:
+        bare = self.root / "bare"
+        git(self.root, "init", "-q", "--bare", str(bare))
+        (bare / "SKILL.md").write_text("---\nname: bare\n---\n", encoding="utf-8")
+        self.assertIn("HEAD", lib.skill_copy_ignore(str(bare), ["HEAD", "SKILL.md", "objects", "refs"]))
+        before = tree_hash(bare)
+        dst = self.root / "out" / "skills" / "bare"
+        for _ in range(2):
+            lib.check_claude_targets([(dst, False)], self.root / "nowhere")
+            lib._install_dir_entry(bare, dst, "copy", dry_run=False, force=False)
+            self.assert_no_git_dir(dst)
+        self.assertTrue((dst / "SKILL.md").is_file())
+        self.assertFalse((dst / "HEAD").exists())
+        self.assertEqual(tree_hash(bare), before)
+
+    def test_f_4_a_target_that_holds_a_bare_git_dir_stays_refused(self) -> None:
+        dst = self.root / "out" / "skills" / "clone"
+        lib._install_dir_entry(self.link, dst, "copy", dry_run=False, force=False)
+        git(self.root, "init", "-q", "--bare", str(dst / "vendor" / "store"))
+        with self.assertRaises(ValueError) as ctx:
+            lib.check_claude_targets([(dst, False)], self.root / "nowhere")
+        self.assertIn(f"it contains the git directory {dst / 'vendor' / 'store'}", str(ctx.exception))
 
 
 if __name__ == "__main__":

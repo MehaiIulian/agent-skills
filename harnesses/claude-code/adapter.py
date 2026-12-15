@@ -34,7 +34,6 @@ from _frontmatter import (
 from _install_lib import (
     GATE_GUARD_MARKER,
     PLUGIN_IGNORED_ENTRIES,
-    SKILL_COPY_IGNORED,
     _check_component_dirs,
     _check_plain_destinations,
     _check_project_base,
@@ -47,6 +46,7 @@ from _install_lib import (
     gate_guard_command,
     is_self_install,
     render_home_note,
+    skill_copy_ignore,
 )
 
 NAME = "claude-code"
@@ -354,7 +354,7 @@ def _copy_ignore(src: Path) -> Any:
     """The ignore filter `_install_dir_entry` uses when it copies `src`."""
     if (src / "plugin.json").is_file():
         return shutil.ignore_patterns(*PLUGIN_IGNORED_ENTRIES, "*.pyc")
-    return shutil.ignore_patterns(*SKILL_COPY_IGNORED)  # F-1: a source `.git` is no drift
+    return skill_copy_ignore  # F-1 / F-4: a source `.git` entry or git directory is no drift
 
 
 def _tree_hashes(root: Path, ignore: Any) -> dict[str, str]:

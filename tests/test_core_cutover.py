@@ -1550,6 +1550,57 @@ class ClaudeCodeTargetContentsCliTests(unittest.TestCase):
                 self.assertEqual(_tree_hash(outside), before)
         self.assertEqual((outside / "keep.txt").read_text(encoding="utf-8"), "keep\n")
 
+    def assert_no_git_dir(self, root: Path) -> None:
+        def is_git_dir(node: Path) -> bool:  # git's own test, independent of `_install_lib`
+            return (node / "HEAD").is_file() and (node / "objects").is_dir() and (node / "refs").is_dir()
+
+        found = [Path(d) for d, _, _ in os.walk(root) if is_git_dir(Path(d))]
+        self.assertEqual(found, [], root)
+
+    def test_f_4_bare_git_dir_in_a_skill_source_is_never_copied(self) -> None:
+        # Covers: U11 verifier r2 F-4 (copy, drift hash and the next install/uninstall)
+        vendor = self.src / "skills" / "workflow" / "vendor"
+        self.addCleanup(shutil.rmtree, vendor)
+        store = vendor / "store"
+        _git("init", "-q", "--bare", str(store))
+        (vendor / "keep.txt").write_text("keep\n", encoding="utf-8")
+        before = _tree_hash(self.src)
+        plain = self.case / "plain"  # no manifest: the plain project install path
+        plain.mkdir()
+        names = sorted(d.name for d in (self.src / "skills").iterdir() if (d / "SKILL.md").is_file())
+        runs = {"user": ("--scope=user",), "plain": (f"--project={plain}",),
+                "manifest": (f"--project={self.proj}", f"--skills={','.join(names)}")}
+        bases = {"user": self.user, "plain": plain / ".claude", "manifest": self.proj / ".claude"}
+        for name in ("user", "user", "plain", "plain", "manifest", "manifest"):
+            with self.subTest(install=name):
+                self.assert_runs("install.py", "claude-code", *runs[name])
+                for base in bases.values():
+                    self.assert_no_git_dir(base)
+                    self.assert_no_git_entry(base)
+        for base in bases.values():
+            self.assertEqual((base / "skills/workflow/vendor/keep.txt").read_text(encoding="utf-8"), "keep\n")
+            self.assertFalse((base / "skills/workflow/vendor/store").exists())
+        self.assertTrue((self.proj / ".claude/aidlc-managed.json").is_file())
+        for mode in ((), ("--check",)):  # a source bare git dir is no drift (`_copy_ignore`)
+            with self.subTest(sync=mode):
+                out = self.assert_runs("tune.py", "--repo-root", str(self.src), "apply", f"--project={self.proj}", *mode)
+                self.assertIn("is in sync", out)
+                for base in bases.values():
+                    self.assert_no_git_dir(base)
+        for name in ("manifest", "plain", "user"):
+            with self.subTest(uninstall=name):
+                self.assert_runs("install.py", "claude-code", runs[name][0], "--uninstall")
+                self.assertFalse((bases[name] / "skills/workflow").exists())
+        self.assertEqual(_tree_hash(self.src), before)
+        for name in ("user", "manifest"):  # a target that already holds a bare git dir stays refused
+            with self.subTest(refused=name):
+                self.assert_runs("install.py", "claude-code", *runs[name])
+                planted = bases[name] / "skills" / "workflow" / "vendor" / "planted"
+                _git("init", "-q", "--bare", str(planted))
+                self.assert_install_refused_in_every_mode(
+                    runs[name][0], reason=f"it contains the git directory {planted}")
+                self.assertTrue((planted / "HEAD").is_file())
+
     def test_f_3_nested_bare_git_dir_inside_a_target_skill_dir_is_refused(self) -> None:
         bare = self.user / "skills" / "workflow" / "vendor" / "store"
         bare.parent.mkdir(parents=True)

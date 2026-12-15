@@ -25,8 +25,7 @@ if str(SCRIPT_DIR) not in sys.path:
 PLUGIN_NAME = "agent-skills"
 # Claude Code-only files (".claude", "CLAUDE.md") never ship inside the Antigravity plugin copy.
 PLUGIN_IGNORED_ENTRIES = {".git", "__pycache__", ".aidlc", "tests", ".pytest_cache", ".claude", "CLAUDE.md"}
-# U11 verifier r1 F-1 / security r2 L-5: a skill copy never takes a `.git` entry (file, directory
-# or symlink) from its source, so the M-1 target check never refuses an install's own output.
+# Name patterns a skill copy skips; `skill_copy_ignore` adds git directories (see there).
 SKILL_COPY_IGNORED = (".git", "__pycache__", "*.pyc")
 COMPONENT_DIRS = ("skills", "agents", "rules")
 # Marks the AI-DLC gate_guard hook (same string as install.CLAUDE_HOOK_MARKER).
@@ -100,7 +99,7 @@ def _install_dir_entry(
         if (src / "plugin.json").is_file():
             _copy_filtered_tree(src, dst)
         else:
-            shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*SKILL_COPY_IGNORED))
+            shutil.copytree(src, dst, ignore=skill_copy_ignore)
     return f"{method}: {dst}"
 
 
@@ -538,6 +537,26 @@ def _is_regular_file(path: Path) -> bool:
 def _is_git_dir(node: Path) -> bool:
     """git's own test for a git directory: a `HEAD` file plus `objects/` and `refs/` directories."""
     return _is_regular_file(node / "HEAD") and _is_dir(node / "objects") and _is_dir(node / "refs")
+
+
+def skill_copy_ignore(directory: str, names: list[str]) -> set[str]:
+    """`shutil.copytree` ignore callable for a skill copy (and the claude-code drift hash).
+
+    U11 verifier r1 F-1, r2 F-4 / security r2 L-5. Skips the `SKILL_COPY_IGNORED` names (any
+    `.git` file, directory or symlink), every entry that is a git directory by `_is_git_dir`
+    (symlinks followed, as copytree follows them: a bare repository, a symlink to one) and, when
+    the listed directory is itself a git directory (only the skill root can be, every other one is
+    skipped by its parent), its `HEAD` file. Guarantee: no `.git` entry and no directory that
+    `_is_git_dir` accepts, the root included, is ever produced in the copy, so the M-1 / git-dir
+    target checks never refuse the next install, uninstall or sync because of the install's own
+    output. A target that already holds one stays refused. Fails closed (ValueError) when an
+    entry cannot be checked.
+    """
+    ignored = set(shutil.ignore_patterns(*SKILL_COPY_IGNORED)(directory, names))
+    ignored.update(name for name in names if _is_git_dir(Path(directory, name)))
+    if "HEAD" in names and _is_git_dir(Path(directory)):
+        ignored.add("HEAD")
+    return ignored
 
 
 def _enclosing_git_dir(real: Path) -> Path | None:
