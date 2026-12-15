@@ -16,7 +16,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -522,6 +522,73 @@ def remove_plugin_dir(
     """Uninstall: step 0, then today's `_remove_path` (unlinks a symlink, rmtrees a real dir)."""
     check_plugin_destination(dst, repo_root, layout_sources)
     return _remove_path(dst, dry_run)
+
+
+def _is_regular_file(path: Path) -> bool:
+    """`Path.is_file()` (symlinks followed) that fails closed like `_is_dir`."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        raise ValueError(f"refusing to use {path}: it could not be checked ({exc}).") from exc
+
+
+def _enclosing_git_dir(real: Path) -> Path | None:
+    """The first of `real` and its existing ancestors that looks like a git directory (git's own
+    test: a `HEAD` file plus `objects/` and `refs/` directories), else None. Catches any
+    repository's `.git`, a bare repository or a linked worktree's git dir under the common dir."""
+    for node in (real, *real.parents):
+        if _lstat_id(node) is None or not _is_dir(node):
+            continue
+        if _is_regular_file(node / "HEAD") and _is_dir(node / "objects") and _is_dir(node / "refs"):
+            return node
+    return None
+
+
+def check_claude_destination(
+    base: Path,
+    repo_root: Path,
+    *,
+    project: Path | None = None,
+    layout_sources: Iterable[Path] = (),
+) -> None:
+    """D17 (U6 security r1 M1): raise ValueError unless `base` is a safe Claude Code install base.
+
+    Called by the claude-code adapter before any write (install, dry-run, uninstall, sync) with
+    the user base (`~/.claude`), an explicit `--target-dir`, or, for project scope, the base
+    `<project>/.claude` together with `project=<project>`. `base` is resolved (a symlinked
+    `~/.claude` is judged by its target) and "is/inside" is decided by `(st_dev, st_ino)` identity
+    over the existing ancestors (D12 helpers). Refused: a base inside any git directory, the
+    source repo's git common dir or an ancestor of it, a base that is or lies inside the source
+    repo or a layout source (except the self-install `<repo>/.claude` with `project=<repo>`), and,
+    outside project scope, a real directory containing a `.git` entry (a repository root).
+    """
+    real = _resolve(base)
+    repo = _resolve(repo_root)
+    real_id = _lstat_id(real)
+
+    def refuse(reason: str) -> None:
+        raise ValueError(f"refusing to install into or remove {base}: {reason}.")
+
+    common = _git_common_dir(repo_root)
+    if common is not None:
+        if _inside(real, _lstat_id(common)):
+            refuse(f"it lies inside the git directory {common}")
+        if _inside(common, real_id):
+            refuse(f"it is the git directory {common} or one of its ancestors")
+    git_dir = _enclosing_git_dir(real)
+    if git_dir is not None:
+        refuse(f"it lies inside the git directory {git_dir}")
+    self_install = project is not None and _resolve(project) == repo and real == repo / ".claude"
+    if not self_install:
+        if _inside(real, _lstat_id(repo)):
+            refuse(f"it is or lies inside the source repository {repo}")
+        for source in layout_sources:
+            if _inside(real, _resolved_id(source)):
+                refuse(f"it lies inside the layout source {source}")
+    if project is None and _is_dir(real) and _lstat_id(real / ".git") is not None:
+        refuse("it contains a .git entry (a repository root, not a Claude Code directory)")
 
 
 def tracked_files(repo_root: Path) -> frozenset[str] | None:

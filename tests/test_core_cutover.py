@@ -878,6 +878,129 @@ class GitDirDestinationCliTests(unittest.TestCase):
                                     reason="is a symlink or resolves outside")
 
 
+class ClaudeCodeDestinationCliTests(unittest.TestCase):
+    """D17 (U6 security r1 M1, U11): through the CLI, a Claude Code install base at the git common
+    dir (user scope via a symlinked `~/.claude`, `--target-dir`, `--project`), an ancestor of it,
+    the source repo root or a foreign repository root exits 1 in every mode (install, symlink,
+    hooks, dry-run, uninstall) and changes nothing: one tree hash covers the destination and the
+    source repo. Normal project (a git repo) and user installs still succeed.
+
+    Layout: `<tmp>/repo` (main worktree, separate git dir `<tmp>/gitdirs/common`), the CLI runs
+    from the linked worktree `<tmp>/wt`; `<tmp>/foreign` is a repo with tracked
+    `agents/developer.md` and `skills/workflow/SKILL.md`.
+    """
+
+    MODES = ((), ("--method=symlink",), ("--with-hooks",), ("--dry-run",), ("--uninstall",),
+             ("--uninstall", "--dry-run"), ("--uninstall", "--with-hooks"))
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.tmp = Path(cls._tmp.name).resolve()
+        repo = cls.tmp / "repo"
+        shutil.copytree(ROOT, repo, symlinks=True,
+                        ignore=shutil.ignore_patterns(".git", "__pycache__", ".aidlc", "*.pyc", "worktrees"))
+        (cls.tmp / "gitdirs").mkdir()
+        cls.common = cls.tmp / "gitdirs" / "common"
+        _git("init", "-q", f"--separate-git-dir={cls.common}", str(repo))
+        _git("add", "-A", cwd=repo)
+        _git("commit", "-q", "-m", "fixture", cwd=repo)
+        cls.wt = cls.tmp / "wt"
+        _git("worktree", "add", "-q", str(cls.wt), cwd=repo)
+        cls.foreign = cls.tmp / "foreign"
+        for rel in ("agents/developer.md", "skills/workflow/SKILL.md", "rules/aidlc.md"):
+            path = cls.foreign / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"foreign {rel}\n", encoding="utf-8")
+        _git("init", "-q", str(cls.foreign))
+        _git("add", "-A", cwd=cls.foreign)
+        _git("commit", "-q", "-m", "foreign", cwd=cls.foreign)
+        (cls.tmp / "home").mkdir()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def run_cli(self, script: str, *args: str) -> subprocess.CompletedProcess[str]:
+        env = {k: v for k, v in H.git_env().items() if not k.startswith("PYTHON")}
+        env["HOME"] = str(self.tmp / "home")
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        return subprocess.run([sys.executable, str(self.wt / "scripts" / script), *args],
+                              capture_output=True, text=True, env=env, check=False, cwd=self.tmp)
+
+    def assert_refused(self, *args: str, reason: str, script: str = "install.py") -> None:
+        before = _tree_hash(self.tmp)
+        proc = self.run_cli(script, *args)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn(reason, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(_tree_hash(self.tmp), before, args)
+
+    def assert_refused_in_every_mode(self, *args: str, reason: str) -> None:
+        for mode in self.MODES:
+            with self.subTest(args=args, mode=mode):
+                self.assert_refused("claude-code", *args, *mode, reason=reason)
+
+    def test_target_dir_git_common_dir_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--target-dir={self.common}", reason="git directory")
+
+    def test_target_dir_ancestor_of_git_common_dir_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--target-dir={self.common.parent}", reason="git directory")
+
+    def test_target_dir_source_repo_root_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--target-dir={self.wt}", reason="source repository")
+
+    def test_target_dir_main_worktree_root_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--target-dir={self.tmp / 'repo'}", reason="contains a .git entry")
+
+    def test_target_dir_foreign_repo_root_with_tracked_files_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--target-dir={self.foreign}", reason="contains a .git entry")
+        self.assertEqual((self.foreign / "agents/developer.md").read_text(encoding="utf-8"),
+                         "foreign agents/developer.md\n")
+
+    def test_target_dir_foreign_git_dir_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--target-dir={self.foreign / '.git'}", reason="git directory")
+
+    def test_project_git_common_dir_is_refused(self) -> None:
+        self.assert_refused_in_every_mode(f"--project={self.common}", reason="git directory")
+
+    def test_user_scope_dot_claude_symlinked_to_git_common_dir_is_refused(self) -> None:
+        link = self.tmp / "home/.claude"
+        os.symlink(self.common, link)
+        self.addCleanup(link.unlink)
+        self.assert_refused_in_every_mode("--scope=user", reason="git directory")
+
+    def test_tune_apply_project_sync_at_git_dir_is_refused(self) -> None:
+        dot = self.common / ".claude"
+        dot.mkdir()
+        self.addCleanup(shutil.rmtree, dot)
+        (dot / "aidlc-managed.json").write_text(
+            json.dumps({"components": ["agents"], "method": "copy"}) + "\n", encoding="utf-8")
+        for mode in ((), ("--check",), ("--dry-run",)):
+            with self.subTest(mode=mode):
+                self.assert_refused("--repo-root", str(self.wt), "apply", f"--project={self.common}", *mode,
+                                    reason="git directory", script="tune.py")
+
+    def test_normal_project_and_user_installs_still_succeed(self) -> None:
+        project = self.tmp / "normal-project"
+        project.mkdir()
+        _git("init", "-q", str(project))
+        self.addCleanup(shutil.rmtree, project)
+        user = self.tmp / "home/.claude"
+        self.addCleanup(lambda: shutil.rmtree(user, ignore_errors=True))
+        source_before = _tree_hash(self.wt)
+        for args in ((f"--project={project}",), (f"--project={project}", "--with-hooks"),
+                     (f"--project={project}", "--uninstall", "--with-hooks"),
+                     ("--scope=user", "--with-hooks"), ("--scope=user", "--uninstall", "--with-hooks"),
+                     (f"--target-dir={self.tmp / 'custom'}",)):
+            with self.subTest(args=args):
+                proc = self.run_cli("install.py", "claude-code", *args)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue((self.tmp / "custom/agents/developer.md").is_file())
+        self.assertEqual(_tree_hash(self.wt), source_before)
+        self.assertTrue((self.tmp / "repo/.git").is_file())
+
+
 class LegacyAndSelfInstallCliTests(_RepoCopyCase):
     """MEDIUM-1 (advisory, U6): legacy whole-repo symlink re-install, a plugins dir symlinked into
     `skills/`, and the self-install; `skills/` never gains an entry."""

@@ -693,6 +693,7 @@ def sync_project(
     if is_self_install(repo_root, project, "project", None):
         return True, [SELF_INSTALL_NOTE]
     _check_project_base(project, base)
+    _install_lib.check_claude_destination(base, repo_root, project=project)  # D17
     manifest = _load_manifest(base)
     if manifest is None:
         return True, [
@@ -733,6 +734,12 @@ def install(req: "_harness.InstallRequest") -> list[str]:
         if project is None:
             raise ValueError("--project is required for project scope.")
         base = project / ".claude"
+    # D17: refuse a base at a repository, a git directory or the source repo before any write
+    # (a symlinked/outside `<project>/.claude` keeps its own message: that check runs first).
+    project_base = project if target_dir is None and scope != "user" else None
+    if project_base is not None:
+        _check_project_base(project_base, base)
+    _install_lib.check_claude_destination(base, repo_root, project=project_base)
 
     comps = DEFAULT_COMPONENTS if req.components is None else frozenset(req.components)
     project_aware = scope == "project" and project is not None

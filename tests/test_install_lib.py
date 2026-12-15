@@ -838,3 +838,93 @@ class PassThroughAndCopyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAS_GIT, "git is required")
+class ClaudeDestinationTests(unittest.TestCase):
+    """D17 (U6 security r1 M1): `check_claude_destination` refuses a Claude Code install base at
+    the source repo, a layout source, the git common dir (or an ancestor), any git directory, or a
+    repository root, before anything is written; normal bases and the self-install pass."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        self.main = make_repo(self.root)  # <tmp>/agent-skills with <tmp>/agent-skills/.git
+        self.wt = self.root / "wt"
+        git(self.main, "worktree", "add", "-q", str(self.wt))
+        self.foreign = make_repo(self.root / "foreign", name="other")
+        self.home = self.root / "home"
+        self.home.mkdir()
+
+    def refused(self, base: Path, reason: str, **kwargs: object) -> None:
+        before = tree_hash(self.root)
+        with self.subTest(base=str(base), **{k: str(v) for k, v in kwargs.items()}):
+            with self.assertRaises(ValueError) as ctx:
+                lib.check_claude_destination(base, self.wt, **kwargs)
+            self.assertIn(reason, str(ctx.exception))
+            self.assertEqual(tree_hash(self.root), before)
+
+    def test_d17_source_repo_root_and_inside_refused(self) -> None:
+        self.refused(self.wt, "source repository")
+        self.refused(self.wt / "skills", "source repository")
+        self.refused(self.wt / ".claude", "source repository")  # explicit --target-dir
+
+    def test_d17_self_install_project_base_allowed(self) -> None:
+        lib.check_claude_destination(self.wt / ".claude", self.wt, project=self.wt)
+
+    def test_d17_project_inside_source_repo_refused(self) -> None:
+        self.refused(self.wt / "skills" / ".claude", "source repository", project=self.wt / "skills")
+
+    def test_d17_git_common_dir_inside_and_ancestor_refused(self) -> None:
+        common = self.main / ".git"
+        self.refused(common, "git directory")
+        self.refused(common / "worktrees", "git directory")
+        self.refused(self.root, "git directory")  # ancestor of the git common dir
+        self.refused(common / ".claude", "git directory", project=common)  # --project <gitdir>
+
+    def test_d17_symlink_to_git_common_dir_refused(self) -> None:
+        link = self.home / ".claude"
+        os.symlink(self.main / ".git", link)
+        self.refused(link, "git directory")
+
+    def test_d17_foreign_git_dir_and_bare_repo_refused(self) -> None:
+        self.refused(self.foreign / ".git", "git directory")
+        self.refused(self.foreign / ".git" / "refs", "git directory")
+        bare = self.root / "bare.git"
+        git(self.root, "clone", "-q", "--bare", str(self.foreign), str(bare))
+        self.refused(bare, "git directory")
+        self.refused(self.foreign / ".git" / ".claude", "git directory", project=self.foreign / ".git")
+
+    def test_d17_repository_roots_refused(self) -> None:
+        self.refused(self.foreign, "contains a .git entry")
+        self.refused(self.main, "git directory")  # main clone: an ancestor of the common dir
+        pointer = self.root / "pointer"
+        pointer.mkdir()
+        (pointer / ".git").write_text("gitdir: /nowhere\n", encoding="utf-8")
+        self.refused(pointer, "contains a .git entry")
+
+    def test_d17_project_that_is_a_repository_allowed(self) -> None:
+        lib.check_claude_destination(self.foreign / ".claude", self.wt, project=self.foreign)
+        (self.foreign / ".claude").mkdir()
+        lib.check_claude_destination(self.foreign / ".claude", self.wt, project=self.foreign)
+
+    def test_d17_layout_source_outside_repo_refused(self) -> None:
+        outside = self.root / "shared-skills"
+        outside.mkdir()
+        self.refused(outside / "nested", "layout source", layout_sources=[outside])
+
+    def test_d17_normal_bases_allowed(self) -> None:
+        lib.check_claude_destination(self.home / ".claude", self.wt)
+        (self.home / ".claude").mkdir()
+        lib.check_claude_destination(self.home / ".claude", self.wt)
+        lib.check_claude_destination(self.root / "custom", self.wt)
+        project = self.root / "project"
+        project.mkdir()
+        lib.check_claude_destination(project / ".claude", self.wt, project=project)
+
+    def test_d17_repo_without_git_still_refuses_inside(self) -> None:
+        plain = make_repo(self.root / "plain", with_git=False)
+        with self.assertRaises(ValueError):
+            lib.check_claude_destination(plain / "skills", plain)
+        lib.check_claude_destination(plain / ".claude", plain, project=plain)
