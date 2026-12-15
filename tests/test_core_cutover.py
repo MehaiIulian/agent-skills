@@ -467,6 +467,40 @@ class TuneWriteSafetyTests(_RepoCopyCase):
                 link.symlink_to(outside)
                 self.assert_refused_before_writing(f"{rel}: not a regular file", "set-mode", "strict")
 
+    def test_plain_apply_refuses_symlinked_core_targets_before_writing(self) -> None:
+        """Deviation 5 (security N2): plain `apply` never writes through a symlinked core target."""
+        for rel in ("agents/developer.md", "rules/gates.md"):
+            with self.subTest(rel=rel):
+                self.setUp()
+                link = self.repo / rel
+                outside = self.repo.parent / "outside.target"
+                outside.write_bytes(link.read_bytes() + b"drift\n")  # apply would rewrite it
+                link.unlink()
+                link.symlink_to(outside)
+                self.assert_refused_before_writing(f"{rel}: not a regular file", "apply")
+                self.assertTrue(outside.read_bytes().endswith(b"drift\n"))
+                before = _tree_hash(self.repo.parent)
+                check = self.tune("apply", "--check")  # --check stays read-only and only reports
+                self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+                self.assertIn(rel, check.stderr)
+                self.assertEqual(_tree_hash(self.repo.parent), before)
+
+    def test_plain_apply_late_failure_rolls_back_every_file(self) -> None:
+        cfg_path = self.repo / "config/config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg["governance"]["mode"] = "strict"  # drift: apply rewrites agents/, gates.md and artifacts
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        path = self.repo / _AG_ADAPTER_REL
+        path.write_text(path.read_text(encoding="utf-8") + (
+            "\n\n_APPLY_ORIGINAL = generated_artifacts\n_APPLY_CALLS = [0]\n"
+            "def generated_artifacts(repo_root, cfg, overlay):\n"
+            "    out = dict(_APPLY_ORIGINAL(repo_root, cfg, overlay))\n"
+            "    _APPLY_CALLS[0] += 1\n"
+            "    if _APPLY_CALLS[0] > 1:\n"
+            "        out[max(out, key=str)] = 'x\\udc80\\n'\n"
+            "    return out\n"), encoding="utf-8")
+        self.assert_rolled_back(_tree_hash(self.repo.parent), "apply")
+
     def test_r2_4_reset_refuses_a_non_regular_custom_agent_file(self) -> None:
         kinds = {"directory": os.mkdir}
         if hasattr(os, "mkfifo"):

@@ -291,6 +291,7 @@ def _current(path: Path) -> tuple[bytes, int] | None:
 def _commit_global(
     repo_root: Path, cfg: dict[str, Any], *, cfg_text: str | None = None,
     overlay_write: tuple[Path, str] | None = None, removals: tuple[Path, ...] = (),
+    source: Path | None = None,
 ) -> list[str]:
     """Save a global change only after every write it implies is planned and checked (FR-7, N12).
 
@@ -299,7 +300,8 @@ def _commit_global(
     adapter error raises ValueError before config.json, the overlay, agents/, rules/gates.md or
     any artifact is touched; so does a target tune could not write or restore (`_preflight`).
     Should a write fail after that, every touched file is restored, or RollbackIncomplete names
-    the ones that were not.
+    the ones that were not. Plain `apply` passes no `cfg_text` (config.json is only read, from
+    `source` when `--config` names another file).
     """
     overlays = None
     if overlay_write is not None:
@@ -311,6 +313,8 @@ def _commit_global(
     targets |= {full for _, full, _ in artifacts}
     if overlay_write is not None:
         targets.add(overlay_write[0])
+    if cfg_text is None:
+        targets.discard(cfg_path)  # never written: plain apply, or an --exec-policy-only tune
     saved, created = _preflight(repo_root, targets, removals)
     try:
         if cfg_text is not None:
@@ -319,7 +323,7 @@ def _commit_global(
             _atomic_write(*overlay_write)
         for path in removals:
             path.unlink()
-        _, changed = apply_config(repo_root)
+        _, changed = apply_config(repo_root, cfg_path=source)
     except Exception as exc:  # noqa: BLE001 - restore, then fail closed without a traceback
         failed = _restore(repo_root, saved, created)
         if failed:
@@ -809,12 +813,15 @@ def cmd_apply(repo_root: Path, args: argparse.Namespace) -> int:
         return _apply_project(repo_root, args)
     cfg_path = Path(args.config).resolve() if args.config else None
     try:
-        in_sync, changed = apply_config(
-            repo_root, cfg_path=cfg_path, dry_run=args.dry_run, check=args.check
-        )
+        if args.check or args.dry_run:  # read-only
+            in_sync, changed = apply_config(
+                repo_root, cfg_path=cfg_path, dry_run=args.dry_run, check=args.check
+            )
+        else:  # pre-checked and rolled back like every other global write (security N2)
+            cfg = load_json(cfg_path or repo_root / "config" / "config.json")
+            changed = _commit_global(repo_root, cfg, source=cfg_path)
     except Exception as exc:  # noqa: BLE001 - FR-7: exit 1, nothing written, no traceback
-        print(f"Error: {exc}. Nothing was written.", file=sys.stderr)
-        return 1
+        return _commit_error(exc, f"Error: {exc}. Nothing was written.")
     stray = stray_generated_agent_files(repo_root, load_json(cfg_path or repo_root / "config" / "config.json"))
     if args.check:
         changed += stray
