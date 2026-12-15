@@ -7,7 +7,12 @@ __pycache__/
 *.swp
 *.swo
 
-# Claude Code: commit only the role agents and shared hook settings
+# Claude Code: commit only the shared hook settings (.claude/settings.json, D8).
+# Everything else under .claude/ is local or a bootstrap output:
+#   python3 scripts/install.py claude-code --scope project --project . --only agents
 .claude/settings.local.json
 .claude/skills/
 .claude/rules/
+.claude/agents/
+.claude/aidlc-managed.json
+.claude/worktrees/

@@ -631,7 +631,7 @@ class TestAdapterContract(unittest.TestCase):
             for path, text in arts.items():
                 _harness.check_artifact_path(repo, "claude-code", path, set(cfg["agents"]), value=text)
             if not LEGACY:
-                return  # tracked-bytes comparison: test_tracked_agent_files_equal_artifacts
+                return  # bootstrap-bytes comparison: test_bootstrapped_agent_files_equal_artifacts
             # Same files as PHASE1_BASE tune.py `_sync_claude_agents` writes.
             with LEGACY.active():
                 tune = LEGACY.tune
@@ -646,11 +646,33 @@ class TestAdapterContract(unittest.TestCase):
                 want = path.read_text(encoding="utf-8") if path.is_file() else None
                 self.assertEqual(arts[Path(f".claude/agents/{name}.md")], want, msg=name)
 
-    def test_tracked_agent_files_equal_artifacts(self) -> None:
-        # Direct: the committed `.claude/agents/*.md` (tune apply --check) are the adapter's artifacts.
+    def test_bootstrapped_agent_files_equal_artifacts(self) -> None:
+        # D8: `.claude/agents/*.md` are a gitignored bootstrap output, not tracked. Direct: the files the
+        # documented bootstrap CLI writes into a repo copy are exactly the adapter's agent artifacts
+        # (what `tune.py apply --check` compares); the render itself is pinned by TestGolden.
+        settings = Path(".claude/settings.json")
+        with temp_work() as work:
+            repo = copy_repo(work / "agent-skills")
+            proc = subprocess.run(
+                [sys.executable, str(repo / "scripts" / "install.py"), "claude-code", "--scope", "project",
+                 "--project", str(repo), "--only", "agents"],
+                cwd=str(repo), text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+            arts = ADAPTER.generated_artifacts(repo, CFG, OVERLAY)
+            self.assertEqual(set(arts) - {settings}, {Path(f".claude/agents/{n}.md") for n in CFG["agents"]})
+            written = {p.relative_to(repo): p.read_text(encoding="utf-8")
+                       for p in (repo / ".claude" / "agents").iterdir()}
+            self.assertEqual(written, {p: t for p, t in arts.items() if p != settings and t is not None})
+        # This checkout: agent artifacts exist only with a local bootstrap (none in a fresh clone);
+        # the tracked settings artifact is always there (bytes: test_settings_artifact_equals_tracked_bytes).
         arts = ADAPTER.generated_artifacts(REPO, CFG, OVERLAY)
+        local = REPO / ".claude" / "agents"
+        if not local.is_dir():
+            self.assertEqual(list(arts), [settings])
+            return
         for name in CFG["agents"]:
-            path = REPO / ".claude" / "agents" / f"{name}.md"
+            path = local / f"{name}.md"
             self.assertEqual(arts[Path(f".claude/agents/{name}.md")], path.read_text(encoding="utf-8"), msg=name)
 
     def test_installed_agents_carry_floor_natives(self) -> None:

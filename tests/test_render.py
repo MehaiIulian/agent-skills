@@ -2,15 +2,19 @@
 
 Requirement IDs: BR-15 (core renderers), FR-19 (overlay-instruction preamble), NFR-1, NFR-4.
 `tune.py` and `install.py` render through this library alone (U6 C4); byte identity is pinned against
-the committed generated files (`harnesses/antigravity/agents/*.md`, `.claude/agents/*.md`,
-`rules/gates.md`) and a PHASE1_BASE sha.
+the committed generated files (`harnesses/antigravity/agents/*.md`, `rules/gates.md`), a PHASE1_BASE
+sha, and the agent files a Claude Code CLI install writes (`.claude/agents/` is a gitignored bootstrap
+output, so the test installs into a temp project in a child process; no adapter import in-process).
 """
 
 from __future__ import annotations
 
 import copy
 import json
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 import hashlib
 from pathlib import Path
@@ -45,6 +49,25 @@ def managed_block(text: str) -> str:
     """The text between the tuning markers, stripped."""
     start = text.index(TUNING_START_MARKER) + len(TUNING_START_MARKER)
     return text[start:text.index(TUNING_END_MARKER)].strip()
+
+
+def claude_install_agents() -> dict[str, str]:
+    """`.claude/agents/<name>.md` texts written by `install.py claude-code --only agents` (child process).
+
+    Installs into a temp project with a temp HOME, so the real repo and $HOME are never written.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        project, home = Path(tmp) / "project", Path(tmp) / "home"
+        project.mkdir()
+        home.mkdir()
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "install.py"), "claude-code", "--scope", "project",
+             "--project", str(project), "--only", "agents"],
+            cwd=tmp, text=True, capture_output=True, check=False, env={**os.environ, "HOME": str(home)},
+        )
+        if proc.returncode != 0:
+            raise AssertionError(f"install.py failed ({proc.returncode}): {proc.stdout}{proc.stderr}")
+        return {p.stem: p.read_text(encoding="utf-8") for p in (project / ".claude" / "agents").glob("*.md")}
 
 
 def claude_overlay_map() -> dict:
@@ -112,15 +135,20 @@ class RenderByteEqualityTests(unittest.TestCase):
 
     def test_br_15_harness_tool_notes_equal_install_for_every_agent(self) -> None:
         tool_map = claude_overlay_map()
+        installed = claude_install_agents()
+        self.assertEqual(set(installed), set(self.cfg["agents"]))
         for name, spec in self.cfg["agents"].items():
             with self.subTest(agent=name):
-                # U6: the install.py renderer is gone; its output is the committed (golden-checked)
-                # `.claude/agents/<name>.md` tail, which the legacy install wrote.
-                committed = (REPO_ROOT / ".claude" / "agents" / f"{name}.md").read_text(encoding="utf-8")
+                # U6: the install.py renderer is gone; its output is the `.claude/agents/<name>.md` tail
+                # a CLI install writes (golden-checked), up to the AI-DLC Home section an install used
+                # outside this repo appends after the tool notes.
+                text = installed[name]
                 header = "## Harness Tool Mapping (Claude Code)"
+                notes, home_sep, _ = text[text.index(header):].partition("\n## AI-DLC Home\n")
+                self.assertTrue(home_sep, msg="an install outside this repo ends with the AI-DLC Home section")
                 self.assertEqual(
                     _render.render_harness_tool_notes("Claude Code", tool_map, spec["tools"]).rstrip("\n"),
-                    committed[committed.index(header):].rstrip("\n"),
+                    notes.rstrip("\n"),
                 )
         every = list(tool_map) + ["not_a_tool"]
         # sha256 of legacy `install.render_harness_tool_notes("claude-code", every)` at PHASE1_BASE (5e3f338).
