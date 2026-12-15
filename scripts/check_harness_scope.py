@@ -17,7 +17,8 @@ Revisions are validated with ``git rev-parse --verify --end-of-options
 inherited ``GIT_*`` variables stripped and repository hooks disabled.
 
 Needs ``git``. Exit codes: 0 in scope (or ``--report``), 1 out-of-scope paths,
-2 missing git, not a git repo, or an invalid revision.
+2 missing git, not a git work tree (a bare repo included), or an invalid
+revision.
 Stdlib only.
 """
 
@@ -39,7 +40,7 @@ CORE = "core"
 
 
 class ScopeError(Exception):
-    """Missing git, not a repository, or an invalid revision (exit 2)."""
+    """Missing git, not a work tree, or an invalid revision (exit 2)."""
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -63,8 +64,8 @@ def resolve_rev(repo: Path, rev: str) -> str:
 def changed_paths(repo: Path, base: str, head: str) -> list[str]:
     """Paths changed on ``head`` since its merge base with ``base`` (both sides of renames)."""
     probe = _git(repo, "rev-parse", "--is-inside-work-tree")
-    if probe.returncode != 0:
-        raise ScopeError(f"not a git repository: {repo}")
+    if probe.returncode != 0 or probe.stdout.strip() != b"true":
+        raise ScopeError(f"not a git work tree: {repo}")
     base_sha, head_sha = resolve_rev(repo, base), resolve_rev(repo, head)
     proc = _git(repo, "diff", "--no-renames", "--name-only", "-z", f"{base_sha}...{head_sha}", "--")
     if proc.returncode != 0:

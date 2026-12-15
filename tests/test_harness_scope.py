@@ -170,6 +170,20 @@ class ScopeToolTest(unittest.TestCase):
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
         self.assertFalse(out.exists())
 
+    def test_nfr_8_option_like_branch_name_resolves_as_a_rev(self) -> None:
+        # Verifier r1 F-1: `--end-of-options` makes git read `-x` as a rev, not a flag.
+        self.write("harnesses/antigravity/README.md", "ag v2\n")
+        self.commit("ag docs")
+        self.git("update-ref", "refs/heads/-x", "main")
+        for args in (("--base=-x",), ("--base=main", "--head=-x")):
+            with self.subTest(args=args):
+                proc = self.run_tool("--harness", "antigravity", *args)
+                self.assertIn(proc.returncode, (0, 1), proc.stdout + proc.stderr)
+                self.assertNotIn("invalid revision", proc.stderr)
+        proc = self.run_tool("--report", "--base=-x")
+        self.assertEqual((proc.returncode, proc.stdout), (0, "antigravity\tharnesses/antigravity/README.md\n"),
+                         proc.stderr)
+
     def test_nfr_8_non_commit_and_unknown_revs_are_rejected(self) -> None:
         tree = self.git("rev-parse", "HEAD^{tree}")
         blob = self.git("rev-parse", "HEAD:README.md")
@@ -207,13 +221,27 @@ class ScopeToolTest(unittest.TestCase):
         proc = subprocess.run([sys.executable, str(TOOL), "--repo", str(plain), "--harness", "antigravity"],
                               capture_output=True, text=True, timeout=60, env=_git_env())
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("not a git work tree", proc.stderr)
+
+    def test_nfr_1_bare_repo_exits_2(self) -> None:
+        # Verifier r1 F-2: a bare repo answers `--is-inside-work-tree` with exit 0 and "false".
+        self.write("scripts/state.py", "# changed\n")
+        self.commit("core change")
+        bare = self.tmp / "bare.git"
+        subprocess.run([GIT, "clone", "--quiet", "--bare", str(self.repo), str(bare)], env=_git_env(),
+                       capture_output=True, check=True)
+        proc = subprocess.run([sys.executable, str(TOOL), "--repo", str(bare), "--report",
+                               "--base", "main", "--head", "phase2"],
+                              capture_output=True, text=True, timeout=60, env=_git_env())
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertIn("not a git work tree", proc.stderr)
 
 
 class ScopeToolStaticTest(unittest.TestCase):
     def test_nfr_1_stdlib_only_and_no_shell(self) -> None:
         source = TOOL.read_text(encoding="utf-8")
         self.assertNotIn("shell=True", source)
-        self.assertIn("--end-of-options", source)
         self.assertIn("--no-renames", source)
         # Harness names come from the core registry, never from the filesystem.
         self.assertIn("HARNESSES", source)
