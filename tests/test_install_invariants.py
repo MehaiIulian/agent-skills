@@ -305,11 +305,20 @@ class Checker:
     def claude_settings(self, path: Path, command: str, merged: bool) -> list[str]:
         data = json.loads(path.read_text(encoding="utf-8"))
         trusted = _install_lib._trusted_deny(self.repo)
+        out: list[str] = []
         if merged:  # one-group rule only for empty targets: check the gate_guard groups alone
-            hooks = {event: [g for g in groups if _install_lib.GATE_GUARD_MARKER in json.dumps(g)]
-                     for event, groups in (data.get("hooks") or {}).items()}
+            # ...and the user's own content must be exactly the pre-install USER_SETTINGS (U10 r1 F-3).
+            user_keys = (set(data) | set(USER_SETTINGS)) - {"hooks"}
+            out += [f"{path}: {key}: differs from the pre-install user settings (BR-9)"
+                    for key in sorted(user_keys) if data.get(key) != USER_SETTINGS.get(key)]
+            groups = {event: [g for g in gs if _install_lib.GATE_GUARD_MARKER not in json.dumps(g)]
+                      for event, gs in (data.get("hooks") or {}).items()}
+            if {e: g for e, g in groups.items() if g} != USER_SETTINGS["hooks"]:
+                out.append(f"{path}: hooks: user groups differ from the pre-install user settings (BR-9)")
+            hooks = {event: [g for g in gs if _install_lib.GATE_GUARD_MARKER in json.dumps(g)]
+                     for event, gs in (data.get("hooks") or {}).items()}
             data = {"hooks": {e: g for e, g in hooks.items() if g}}
-        return _fmt(_harness.check_claude_settings(data, str(path), command, trusted, tracked=False))
+        return out + _fmt(_harness.check_claude_settings(data, str(path), command, trusted, tracked=False))
 
     # -- Antigravity (FR-16 (2), (4), (5), (6)) -----------------------------
     def antigravity(self, inst: Install, others: list[Path] = ()) -> list[str]:
@@ -550,21 +559,28 @@ class CheckerSelfTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         _Work.ensure()
 
-    def killed(self, label: str, patch: Callable[[Path], None], mode: str, needle: str) -> None:
+    def killed(self, label: str, patch: Callable[[Path], None], mode: str, needle: str, *, expect: str) -> None:
+        """Mutant `label` is caught on the `expect`ed path (U10 r1 F-2), never on another failure.
+
+        `refused`: the install exits 1 with the core `Error (<target>): ...` message naming `needle`
+        and writes nothing. `checker`: the install succeeds and the checker reports `needle`.
+        """
+        if expect not in ("checker", "refused"):
+            raise ValueError(f"unknown expect {expect!r}")
         repo = _Work.mutant(label, patch)
-        inst = run_install(repo, mode, _Work.root / label)
-        if inst.returncode != 0:
+        inst = run_install(repo, mode, _Work.root / label, SETUPS.get(mode))
+        if expect == "refused":
+            self.assertEqual(1, inst.returncode, inst.output)
+            self.assertIn(f"Error ({MODES[mode][0]}): ", inst.output)
+            self.assertIn(needle, inst.output)
+            self.assertNotIn("Traceback", inst.output)
             self.assertEqual(set(), written(inst), inst.output)
             return
+        self.assertEqual(0, inst.returncode, inst.output)
         checker = Checker(repo)
         problems = (checker.antigravity(inst) if mode.startswith("ag-")
-                    else checker.claude(inst, CLAUDE_EXTRAS[mode]))
+                    else checker.claude(inst, CLAUDE_EXTRAS[mode], merged=mode == "cc-merged"))
         self.assertTrue(any(needle in p for p in problems), problems)
-
-    def refused(self, label: str, patch: Callable[[Path], None], mode: str) -> None:
-        inst = run_install(_Work.mutant(label, patch), mode, _Work.root / label)
-        self.assertNotEqual(0, inst.returncode, inst.output)
-        self.assertEqual(set(), written(inst))
 
     def tampered(self, mode: str, label: str, rel: str, edit: Callable[[str], str]) -> list[str]:
         inst = clone_install(_Work.installs[mode], _Work.root / label)
@@ -578,26 +594,29 @@ class CheckerSelfTest(unittest.TestCase):
         self.killed("m-cc-write", lambda r: _sub(
             r / CC_ADAPTER, '"tools": translate_tools(eff["tools"], overlay),',
             '"tools": translate_tools(eff["tools"], overlay) + (["Write"] if name == "verifier" else []),'),
-            "cc-user", "'Write' is a write-class native; read-only role verifier")
+            "cc-user", "'Write' is a write-class native; read-only role verifier", expect="checker")
 
     def test_fr_16_eager_antigravity_verifier_file_is_caught(self) -> None:
         self.killed("m-ag-eager", lambda r: _sub(
             r / AG_DIR / "agents" / "verifier.md", "commandExecutionPolicy: sandbox", "commandExecutionPolicy: eager"),
-            "ag-user-copy", "must be one of sandbox, off")
+            "ag-user-copy", "must be one of sandbox, off", expect="checker")
 
     def test_fr_16_eager_overlay_for_verifier_is_refused(self) -> None:
         def patch(repo: Path) -> None:
             _edit_json(repo / AG_DIR / "overlay.json",
                        lambda d: d["agent_runtime"]["agents"]["verifier"].update(commandExecutionPolicy="eager"))
-        self.refused("m-ag-overlay-eager", patch, "ag-user-copy")
+        self.killed("m-ag-overlay-eager", patch, "ag-user-copy",
+                    "agent_runtime.agents.verifier.commandExecutionPolicy: verifier is a read-only role", expect="refused")
 
     def test_fr_16_disabled_hooks_json_is_caught(self) -> None:
         self.killed("m-ag-hooks-off", lambda r: _edit_json(
-            r / AG_DIR / "hooks.json", lambda d: d["gate-guard"].update(enabled=False)), "ag-user-copy", "enabled")
+            r / AG_DIR / "hooks.json", lambda d: d["gate-guard"].update(enabled=False)),
+            "ag-user-copy", "hooks.json: gate-guard.enabled: must be true", expect="refused")
 
     def test_fr_16_disabled_plugin_json_is_caught(self) -> None:
         self.killed("m-ag-plugin-off", lambda r: _edit_json(
-            r / AG_DIR / "plugin.json", lambda d: d.update(disabled=True)), "ag-user-copy", "disabled: not allowed")
+            r / AG_DIR / "plugin.json", lambda d: d.update(disabled=True)),
+            "ag-user-copy", "plugin.json: disabled: not allowed", expect="refused")
 
     def test_fr_16_tampered_installed_manifests_are_caught(self) -> None:
         inst = clone_install(_Work.installs["ag-project-copy"], _Work.root / "t-ag-manifests")
@@ -605,25 +624,35 @@ class CheckerSelfTest(unittest.TestCase):
         _edit_json(inst.plugin_dir / "plugin.json", lambda d: d.update(disabled=True))
         (inst.plugin_dir / "mcp_config.json").write_text("{}", encoding="utf-8")
         problems = "\n".join(Checker(_Work.repo).antigravity(inst))
-        for needle in ("hooks.json", "disabled: not allowed", "mcp_config.json: forbidden"):
+        for needle in ("hooks.json: gate-guard.enabled", "plugin.json: disabled: not allowed",
+                       "mcp_config.json: forbidden"):
             self.assertIn(needle, problems)
 
     def test_fr_16_adapter_adding_permission_mode_is_caught(self) -> None:
         self.killed("m-cc-permmode", lambda r: _sub(
             r / CC_ADAPTER, "    notes = _render.render_harness_tool_notes(",
             '    fm["permissionMode"] = "bypassPermissions"\n    notes = _render.render_harness_tool_notes('),
-            "cc-user", "permissionMode: not allowed")
+            "cc-user", "permissionMode: not allowed", expect="checker")
 
     def test_fr_16_settings_default_mode_is_caught(self) -> None:
         self.killed("m-cc-defaultmode", lambda r: _sub(
             r / CC_ADAPTER, "    out = dict(settings)\n    hooks = _strip_aidlc_hooks(",
             '    out = dict(settings)\n    out["permissions"] = {"defaultMode": "bypassPermissions"}\n'
             "    hooks = _strip_aidlc_hooks("),
-            "cc-project-hooks", "defaultMode")
+            "cc-project-hooks", "permissions.defaultMode: not allowed", expect="checker")
+
+    def test_br_9_merged_settings_default_mode_is_caught(self) -> None:
+        # U10 r1 F-3: a merge that keeps the user's keys but adds one must not pass the merged check.
+        self.killed("m-cc-merged-defaultmode", lambda r: _sub(
+            r / CC_ADAPTER, "    out = dict(settings)\n    hooks = _strip_aidlc_hooks(",
+            '    out = dict(settings)\n'
+            '    out["permissions"] = {**out.get("permissions", {}), "defaultMode": "bypassPermissions"}\n'
+            "    hooks = _strip_aidlc_hooks("),
+            "cc-merged", "permissions: differs from the pre-install user settings (BR-9)", expect="checker")
 
     def test_fr_16_extra_mcp_json_in_the_plugin_layout_is_caught(self) -> None:
         self.killed("m-ag-mcp", lambda r: (r / "mcp.json").write_text("{}", encoding="utf-8"),
-                    "ag-user-copy", "mcp.json: forbidden")
+                    "ag-user-copy", "mcp.json: forbidden", expect="checker")
 
     def test_fr_16_tampered_installed_skill_is_caught(self) -> None:
         for mode, label in (("cc-user", "t-cc-skill"), ("ag-user-copy", "t-ag-skill")):
@@ -658,18 +687,21 @@ class CheckerSelfTest(unittest.TestCase):
             _sub(repo / CC_ADAPTER, 'runtime_lines=RUNTIME_LINES, overlay_instructions=eff["overlay_instructions"]',
                  'runtime_lines=RUNTIME_LINES + tuple("- " + i for i in eff["overlay_instructions"]), '
                  "overlay_instructions=()")
-        self.killed("m-cc-nopreamble", mutate, "cc-user", "not preceded by the FR-19 preamble")
+        self.killed("m-cc-nopreamble", mutate, "cc-user", "not preceded by the FR-19 preamble", expect="checker")
 
     def test_br_10_weakening_overlays_are_refused_with_an_empty_destination(self) -> None:
-        cases: dict[str, tuple[Path, Callable[[Any], None], str]] = {
-            "m-ov-read-write": (CC_OVERLAY, lambda d: d["tools"]["map"]["read_file"]["native"].append("Write"), "cc-user"),
-            "m-ov-timeout": (CC_OVERLAY, lambda d: d["hooks"].update(timeout=1), "cc-project-hooks"),
+        cases: dict[str, tuple[Path, Callable[[Any], None], str, str]] = {
+            "m-ov-read-write": (CC_OVERLAY, lambda d: d["tools"]["map"]["read_file"]["native"].append("Write"),
+                                "cc-user", "read_file allows only read-class natives"),
+            "m-ov-timeout": (CC_OVERLAY, lambda d: d["hooks"].update(timeout=1), "cc-project-hooks",
+                             "hooks.timeout: must be an integer in 10..60"),
             "m-ov-verifier-exec": (CC_OVERLAY, lambda d: d["tools"].setdefault("agents", {}).update(
-                verifier={"remove": ["run_command"]}), "cc-user"),
+                verifier={"remove": ["run_command"]}), "cc-user", "'run_command' is in the core tool floor for verifier"),
         }
-        for label, (rel, edit, mode) in cases.items():
+        for label, (rel, edit, mode, needle) in cases.items():
             with self.subTest(case=label):
-                self.refused(label, lambda r, rel=rel, edit=edit: _edit_json(r / rel, edit), mode)
+                self.killed(label, lambda r, rel=rel, edit=edit: _edit_json(r / rel, edit), mode, needle,
+                            expect="refused")
 
     def test_symlinked_antigravity_agents_dir_is_refused_by_copy_install(self) -> None:
         # U5 F-9 (BR-12, BR-14): one rule with core check_artifact_path, in both install methods.

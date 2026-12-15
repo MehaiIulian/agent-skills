@@ -40,6 +40,11 @@ ADAPTER_FORBIDDEN_NAMES: frozenset[str] = frozenset({
     "exec", "eval", "compile", "setattr", "delattr", "globals", "vars", "__import__",
     "importlib", "__builtins__", "load_adapter",
 })
+#: Core-only adapter loading/running names (`_harness`): flagged when imported (incl. `as` aliases),
+#: reached as an attribute, or named by a literal `getattr` in an adapter (U10 r1 F-1).
+ADAPTER_CORE_ONLY_NAMES: frozenset[str] = frozenset({
+    "load_adapter", "adapters", "call_adapter", "clear_adapter_cache", "run_harness_suites",
+})
 #: In-place mutators that must never be called on names imported from core modules.
 MUTATORS: frozenset[str] = frozenset({
     "update", "clear", "pop", "popitem", "setdefault", "add", "discard", "remove", "append",
@@ -136,6 +141,10 @@ def scan_source(source: str, rel: str, rule_set: str, harness: str | None = None
             top = module.split(".")[0]
             for alias in node.names:
                 imported_from[alias.asname or alias.name] = module
+                if rule_set == "A" and alias.name == "*":
+                    add(node, "A-import", f"from {module} import * hides which names the adapter uses")
+                if rule_set == "A" and alias.name in ADAPTER_CORE_ONLY_NAMES:
+                    add(node, "A-name", f"import of {alias.name!r} is core-only")
             if rule_set == "A" and (node.level or (top not in ADAPTER_STDLIB and module not in CORE_LIBS)):
                 add(node, "A-import", f"from {'.' * node.level}{module} import is outside the adapter allow-list")
             if rule_set == "B" and top in OTHER_FORBIDDEN_IMPORTS:
@@ -173,8 +182,8 @@ def scan_source(source: str, rel: str, rule_set: str, harness: str | None = None
                 add(node, "A-dunder", f"dunder attribute access {ast.unparse(node)!r}")
             if rule_set == "B" and node.attr in OTHER_FORBIDDEN_DUNDERS:
                 add(node, "B-dunder", f"dunder attribute access {ast.unparse(node)!r}")
-            if rule_set == "A" and node.attr == "load_adapter":
-                add(node, "A-name", "load_adapter is core-only")
+            if rule_set == "A" and node.attr in ADAPTER_CORE_ONLY_NAMES:
+                add(node, "A-name", f"{node.attr} is core-only")
             if rule_set == "A" and isinstance(node.value, ast.Name) and node.value.id == "sys" \
                     and node.attr in ("path", "modules"):
                 add(node, "A-name", f"sys.{node.attr} is core-only")
@@ -196,6 +205,8 @@ def scan_source(source: str, rel: str, rule_set: str, harness: str | None = None
                 literal = isinstance(name, ast.Constant) and isinstance(name.value, str)
                 if rule_set == "A" and not literal:
                     add(node, "A-getattr", "getattr with a non-literal attribute name")
+                if rule_set == "A" and literal and name.value in ADAPTER_CORE_ONLY_NAMES:
+                    add(node, "A-name", f"getattr of {name.value!r} is core-only")
                 if literal and name.value.startswith("__") and name.value.endswith("__") and (
                         rule_set == "A" or name.value in OTHER_FORBIDDEN_DUNDERS):
                     add(node, f"{rule_set}-dunder", f"getattr of dunder {name.value!r}")
@@ -331,10 +342,24 @@ class RuleSetASelfTest(unittest.TestCase):
         ("P = 'harnesses/antigravity/agents'\n", "A-harness", 1),
         ("C = 'python3 ./scripts/hooks/gate_guard.py'\n", "A-literal", 1),
         ("open('harnesses/claude-code/overlay.json')\n", "A-literal", 1),
+        # U10 r1 F-1: core-only adapter loading reached by import, alias, attribute or literal getattr
+        ("from _harness import load_adapter\n", "A-name", 1),
+        ("from _harness import load_adapter as la\nla(1, 'antigravity')\n", "A-name", 1),
+        ("import _harness as h\nh.load_adapter(1, 'antigravity')\n", "A-name", 2),
+        ("import _harness\ngetattr(_harness, 'call_adapter')\n", "A-name", 2),
+        ("from _harness import *\n", "A-import", 1),
+    )
+    #: Every core-only adapter-loading name, by `from` import (plain and aliased) and by attribute.
+    CORE_ONLY_CASES = tuple(
+        case for name in ("load_adapter", "adapters", "call_adapter", "clear_adapter_cache", "run_harness_suites")
+        for case in ((f"from _harness import {name}\n", "A-name", 1),
+                     (f"from _harness import {name} as alias\nalias()\n", "A-name", 1),
+                     (f"import _harness\n_harness.{name}()\n", "A-name", 2),
+                     (f"import _harness as h\nx = h.{name}\n", "A-name", 2))
     )
 
     def test_each_violation_is_reported_on_its_line(self) -> None:
-        for snippet, rule, line in self.CASES:
+        for snippet, rule, line in self.CASES + self.CORE_ONLY_CASES:
             with self.subTest(snippet=snippet, rule=rule):
                 findings = _scan(snippet)
                 self.assertIn((rule, line), [(f.rule, f.line) for f in findings], [str(f) for f in findings])
