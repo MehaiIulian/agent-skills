@@ -1,7 +1,8 @@
 """Harness isolation gate and CI workflow contract (U7: BR-3, BR-13d, FR-10, NFR-5, NFR-9).
 
 * The CI workflow (`.github/workflows/ci.yml`) is read with a small stdlib YAML
-  subset reader and checked against FR-10 / NFR-9: least privilege, fail-fast
+  subset reader and checked against FR-10 / NFR-9: an allow-list of every key
+  (no `if`/`env`/path filters, one job, a 30-minute timeout), least privilege, fail-fast
   bash, step order, the 4 literal OC-1 installs under `$RUNNER_TEMP`, the
   isolation step, the core security tests step before the full discover, and a
   checkout that carries PHASE1_BASE for the harness parity suites.
@@ -207,6 +208,100 @@ def _run_lines(step: dict) -> list[str]:
     return [line.strip() for line in str(run).splitlines() if line.strip() and not line.strip().startswith("#")]
 
 
+# --------------------------------------------------------------------------- workflow contract
+
+# Security r1 M-1: every key in ci.yml is allow-listed, so a PR cannot skip a gate with
+# `if:`, a path filter, an env override, or a second trigger/job. Unknown keys fail.
+FORBIDDEN_KEYS = frozenset({"if", "env", "paths", "paths-ignore", "continue-on-error"})
+TOP_KEYS = frozenset({"name", "on", "permissions", "defaults", "jobs"})
+TRIGGER = {"branches": ["main"]}
+JOB_KEYS = frozenset({"runs-on", "timeout-minutes", "steps"})
+JOB_TIMEOUT_MINUTES = 30
+STEP_KEYS = frozenset({"name", "uses", "with", "run", "working-directory"})
+ACTION_WITH_KEYS = {
+    "actions/checkout": frozenset({"fetch-depth", "persist-credentials"}),
+    "actions/setup-python": frozenset({"python-version"}),
+}
+
+
+def _forbidden_keys(node: Any, where: str = "") -> list[str]:
+    if isinstance(node, dict):
+        errors = [f"forbidden key {key!r} at {where or '<top>'}" for key in node if key in FORBIDDEN_KEYS]
+        for key, value in node.items():
+            errors += _forbidden_keys(value, f"{where}.{key}" if where else str(key))
+        return errors
+    if isinstance(node, list):
+        return [error for i, item in enumerate(node) for error in _forbidden_keys(item, f"{where}[{i}]")]
+    return []
+
+
+def _unknown(node: Any, allowed: frozenset, where: str) -> list[str]:
+    if not isinstance(node, dict):
+        return [f"{where} must be a mapping"]
+    return [f"unknown key {key!r} at {where}" for key in node if key not in allowed]
+
+
+def _step_errors(step: Any, where: str) -> list[str]:
+    errors = _unknown(step, STEP_KEYS, where)
+    if errors and not isinstance(step, dict):
+        return errors
+    if not isinstance(step.get("name"), str):
+        errors.append(f"{where} needs a name")
+    if ("uses" in step) == ("run" in step):
+        errors.append(f"{where} needs exactly one of uses/run")
+    if "run" in step:
+        if "with" in step:
+            errors.append(f"{where}: with is only for uses steps")
+        if step.get("working-directory", "tests") != "tests":
+            errors.append(f"{where}: working-directory must be tests")
+        return errors
+    if "working-directory" in step:
+        errors.append(f"{where}: working-directory is only for run steps")
+    action = str(step.get("uses", "")).split("@", 1)[0]
+    if action not in ACTION_WITH_KEYS:
+        errors.append(f"{where}: unexpected action {step.get('uses')!r}")
+        return errors
+    return errors + _unknown(step.get("with", {}), ACTION_WITH_KEYS[action], f"{where}.with")
+
+
+def ci_contract_errors(text: str) -> list[str]:
+    """Allow-list check of the CI workflow text; an empty list means the contract holds."""
+    try:
+        workflow = parse_yaml(text)
+    except ValueError as exc:
+        return [f"unparsable workflow: {exc}"]
+    errors = _forbidden_keys(workflow) + _unknown(workflow, TOP_KEYS, "<top>")
+    if not isinstance(workflow, dict):
+        return errors
+    on = workflow.get("on")
+    errors += _unknown(on, frozenset({"pull_request", "push"}), "on")
+    if isinstance(on, dict):
+        if "pull_request" not in on:
+            errors.append("on.pull_request is required")
+        errors += [f"on.{event} must be exactly {TRIGGER}" for event, value in on.items() if value != TRIGGER]
+    if workflow.get("permissions") != {"contents": "read"}:
+        errors.append("permissions must be exactly {contents: read}")
+    if workflow.get("defaults", {"run": {"shell": "bash"}}) != {"run": {"shell": "bash"}}:
+        errors.append("defaults must be exactly {run: {shell: bash}}")
+    jobs = workflow.get("jobs")
+    if not isinstance(jobs, dict) or len(jobs) != 1:
+        return errors + ["jobs must hold exactly one job"]
+    name, job = next(iter(jobs.items()))
+    where = f"jobs.{name}"
+    errors += _unknown(job, JOB_KEYS, where)
+    if not isinstance(job, dict):
+        return errors
+    errors += [f"{where} needs {key}" for key in sorted(JOB_KEYS - job.keys())]
+    if job.get("timeout-minutes") != JOB_TIMEOUT_MINUTES:
+        errors.append(f"{where}.timeout-minutes must be {JOB_TIMEOUT_MINUTES}")
+    steps = job.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return errors + [f"{where}.steps must be a non-empty list"]
+    for i, step in enumerate(steps):
+        errors += _step_errors(step, f"{where}.steps[{i}]")
+    return errors
+
+
 # --------------------------------------------------------------------------- tests
 
 
@@ -374,6 +469,68 @@ class CiWorkflowTest(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         return subprocess.run([GIT, "-C", str(ROOT), "status", "--porcelain", "--untracked-files=all"],
                               env=env, capture_output=True, text=True).stdout
+
+    def test_m1_workflow_matches_the_allow_list_contract(self) -> None:
+        self.assertEqual(ci_contract_errors(self.text), [])
+
+    def test_l3_job_has_a_30_minute_timeout(self) -> None:
+        # Security r1 L-3: a hung step cannot hold the runner for the 6 h default.
+        self.assertEqual(self.job.get("timeout-minutes"), 30)
+
+    def _variant(self, old: str, new: str) -> str:
+        self.assertEqual(self.text.count(old), 1, f"variant anchor must be unique: {old!r}")
+        return self.text.replace(old, new)
+
+    def test_m1_contract_rejects_skipped_gates(self) -> None:
+        # Each in-memory variant skips or weakens a gate; the contract must name the reason.
+        isolation = "      - name: Harness isolation check\n"
+        core = "      - name: Core security tests\n"
+        pull = "  pull_request:\n    branches: [main]\n"
+        push = "  push:\n    branches: [main]\n"
+        runs_on = "    runs-on: ubuntu-latest\n"
+        variants = {
+            "if false on isolation": (isolation, isolation + "        if: false\n", "forbidden key 'if'"),
+            "if push on core security": (core, core + "        if: github.event_name == 'push'\n",
+                                         "forbidden key 'if'"),
+            "paths-ignore harnesses": (pull, pull + '    paths-ignore: ["harnesses/**"]\n',
+                                       "forbidden key 'paths-ignore'"),
+            "job env PYTHONPATH": (runs_on, runs_on + "    env:\n      PYTHONPATH: harnesses/claude-code\n",
+                                   "forbidden key 'env'"),
+            "paths on push": (push, push + "    paths: [scripts/**]\n", "forbidden key 'paths'"),
+            "continue-on-error on core": (core, core + "        continue-on-error: true\n",
+                                          "forbidden key 'continue-on-error'"),
+            "job-level if": (runs_on, runs_on + "    if: false\n", "forbidden key 'if'"),
+            "step env": (core, core + "        env:\n          PYTHONPATH: harnesses\n", "forbidden key 'env'"),
+            "quoted if key": (isolation, isolation + '        "if": false\n', "unparsable workflow"),
+            "upper-case IF key": (isolation, isolation + "        IF: false\n", "unknown key 'IF'"),
+            "step shell override": (core, core + "        shell: sh\n", "unknown key 'shell'"),
+            "branches-ignore": (pull, pull + "    branches-ignore: [main]\n", "on.pull_request must be exactly"),
+            "pull_request to other branch": (pull, "  pull_request:\n    branches: [release]\n",
+                                             "on.pull_request must be exactly"),
+            "extra trigger": (push, push + "  workflow_dispatch:\n", "unknown key 'workflow_dispatch' at on"),
+            "pull_request dropped": (pull, "", "on.pull_request is required"),
+            "job permissions": (runs_on, runs_on + "    permissions:\n      contents: write\n",
+                                "unknown key 'permissions' at jobs."),
+            "job strategy": (runs_on, runs_on + "    strategy:\n      fail-fast: false\n", "unknown key 'strategy'"),
+            "top-level env": ("permissions:\n", "env:\n  PYTHONPATH: harnesses\npermissions:\n",
+                              "forbidden key 'env' at <top>"),
+            "timeout removed": ("    timeout-minutes: 30\n", "", "needs timeout-minutes"),
+            "timeout raised": ("    timeout-minutes: 30\n", "    timeout-minutes: 360\n", "timeout-minutes must be 30"),
+            "second job": ("jobs:\n", "jobs:\n  skip:\n    runs-on: ubuntu-latest\n    steps:\n"
+                           "      - name: noop\n        run: \"true\"\n", "exactly one job"),
+            "extra checkout input": ("          persist-credentials: false\n",
+                                     "          persist-credentials: false\n          ref: refs/heads/other\n",
+                                     "unknown key 'ref'"),
+            "foreign action": ("        uses: actions/setup-python@v5\n", "        uses: evil/setup-python@v5\n",
+                               "unexpected action"),
+            "working-directory elsewhere": ("        working-directory: tests\n",
+                                            "        working-directory: harnesses/claude-code/tests\n",
+                                            "working-directory must be tests"),
+        }
+        for label, (old, new, reason) in variants.items():
+            with self.subTest(variant=label):
+                errors = ci_contract_errors(self._variant(old, new))
+                self.assertTrue(any(reason in error for error in errors), (reason, errors))
 
     def test_fr_10_isolation_step_runs_alone(self) -> None:
         isolation = self._position(lambda line: line == ISOLATION_CMD)

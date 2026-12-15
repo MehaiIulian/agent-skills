@@ -18,6 +18,10 @@ defaults:
 jobs:
   validate-and-test:
     runs-on: ubuntu-latest
+    # A hung step must not hold the runner for the 6 h default (security r1 L-3).
+    timeout-minutes: 30
+    # Every key here is allow-listed by tests/test_harness_isolation.py, so no
+    # condition, env override or path filter can skip a gate (security r1 M-1).
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
