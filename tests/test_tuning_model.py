@@ -298,7 +298,8 @@ class TestValidateTuning(unittest.TestCase):
         errors = self.errors({"agents": {"developer": {"description": "x"}}})
         self.assertOneErrorMentions(errors, "developer", "description")
         errors = self.errors({"agents": {"developer": {"commandExecutionPolicy": "off"}}})
-        self.assertOneErrorMentions(errors, "commandExecutionPolicy")
+        self.assertOneErrorMentions(errors, "commandExecutionPolicy", "harnesses/antigravity/overlay.json agent_runtime")
+        self.assertEqual(len(errors), 1, errors)
 
     def test_fr_3_unknown_model(self) -> None:
         self.assertOneErrorMentions(self.errors({"agents": {"developer": {"model": "gpt"}}}), "gpt")
@@ -401,6 +402,26 @@ class TestValidateTuning(unittest.TestCase):
                     tools = list(self.cfg["agents"][agent]["tools"]) + [tool]
                     errs = self.errors({"agents": {agent: {"tools": tools}}})
                     self.assertOneErrorMentions(errs, agent, tool)
+
+    def test_d16_read_only_roles_cannot_gain_spawn_tools(self) -> None:
+        for agent in ("researcher", "verifier", "security"):
+            for tool in ("invoke_subagent", "define_subagent", "run_workflow"):
+                with self.subTest(agent=agent, tool=tool):
+                    tools = list(self.cfg["agents"][agent]["tools"]) + [tool]
+                    errs = self.errors({"agents": {agent: {"tools": tools}}})
+                    self.assertOneErrorMentions(errs, agent, tool)
+
+    def test_d16_existing_tuning_granting_security_invoke_subagent_is_rejected(self) -> None:
+        errs = self.errors({"agents": {"security": {"tools": ["read_file", "run_command", "invoke_subagent"]}}})
+        self.assertOneErrorMentions(errs, "security", "invoke_subagent")
+
+    def test_d16_global_config_granting_spawn_tool_is_rejected(self) -> None:
+        cfg = copy.deepcopy(self.cfg)
+        cfg["agents"]["verifier"]["tools"].append("invoke_subagent")
+        errs = _tuning.validate_tuning({}, cfg, KNOWN_SKILLS)
+        self.assertOneErrorMentions(errs, "verifier", "invoke_subagent")
+        self.assertEqual(_tuning.read_only_violations(cfg), errs)
+        self.assertEqual(_tuning.read_only_violations(self.cfg), [])
 
     def test_br_4_read_only_check_uses_effective_tools(self) -> None:
         cfg = copy.deepcopy(self.cfg)
@@ -566,6 +587,14 @@ class TestEffectiveConfig(unittest.TestCase):
                 out = _tuning.effective_config(self.cfg, tuning)
                 self.assertEqual(out["agents"][name]["tools"], ["read_file", "run_command"])
                 self.assertTrue(_tuning.validate_tuning(tuning, self.cfg, KNOWN_SKILLS))
+
+    def test_d16_read_only_roles_never_gain_spawn_tools_in_effective_config(self) -> None:
+        for name in ("researcher", "verifier", "security"):
+            with self.subTest(agent=name):
+                tuning = {"agents": {name: {"tools": ["read_file", "invoke_subagent", "define_subagent",
+                                                      "run_workflow", "run_command"]}}}
+                out = _tuning.effective_config(self.cfg, tuning)
+                self.assertEqual(out["agents"][name]["tools"], ["read_file", "run_command"])
 
     def test_br_4_always_enabled_lock_ignores_non_true_enabled_values(self) -> None:
         # Covers: BR-4 (M-1 hardening): any non-True `enabled` is ignored for locked agents.

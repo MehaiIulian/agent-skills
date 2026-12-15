@@ -84,6 +84,7 @@ class Legacy:
 
 
 EXTRACT_PREFIX = "u4-phase1-"
+EXTRACT_MARKER = ".aidlc-u4-legacy-extract"  # written by `_load_legacy`; purge needs it (U4 security r3 LOW-1)
 STALE_EXTRACT_AGE = 3600  # seconds; a whole suite run takes seconds
 
 
@@ -91,8 +92,9 @@ def _purge_stale_extracts(tmp_root: Path, now: float | None = None) -> list[Path
     """Security A2: remove extracts a killed run left behind (SIGKILL skips `atexit`).
 
     Only `u4-phase1-*` entries that are real directories (not symlinks), owned by the current user,
-    unmodified for STALE_EXTRACT_AGE and holding nothing but this suite's `scripts/` extract (or nothing:
-    killed before extracting) are removed; returns them. Without `os.getuid` nothing is removed.
+    unmodified for STALE_EXTRACT_AGE, carrying this suite's EXTRACT_MARKER as a regular file and holding
+    nothing else but the `scripts/` extract (or nothing: killed before extracting) are removed; returns
+    the ones actually gone afterwards. Without `os.getuid` nothing is removed.
     """
     getuid = getattr(os, "getuid", None)
     if getuid is None:
@@ -103,12 +105,14 @@ def _purge_stale_extracts(tmp_root: Path, now: float | None = None) -> list[Path
         try:
             st = path.lstat()
             if (not stat.S_ISDIR(st.st_mode) or st.st_uid != getuid() or now - st.st_mtime < STALE_EXTRACT_AGE
-                    or set(os.listdir(path)) - {"scripts"}):
+                    or set(os.listdir(path)) - {"scripts", EXTRACT_MARKER}
+                    or not stat.S_ISREG((path / EXTRACT_MARKER).lstat().st_mode)):
                 continue
         except OSError:
             continue
         shutil.rmtree(path, ignore_errors=True)
-        removed.append(path)
+        if not os.path.lexists(path):
+            removed.append(path)
     return removed
 
 
@@ -128,6 +132,7 @@ def _load_legacy(tmp_root: Path | None = None) -> Legacy | None:
                          env=env, capture_output=True, check=True).stdout
     dst = Path(tempfile.mkdtemp(prefix=EXTRACT_PREFIX, dir=root)).resolve()
     atexit.register(shutil.rmtree, dst, True)
+    (dst / EXTRACT_MARKER).write_text("", encoding="utf-8")
     with tarfile.open(fileobj=io.BytesIO(tar)) as archive:
         archive.extractall(dst, filter="data")
     return Legacy(dst / "scripts")
@@ -241,11 +246,91 @@ def copy_repo(dst: Path) -> Path:
     return dst
 
 
+def _to_phase1_format(repo: Path) -> None:
+    """ADR-007 / D4: rewrite `repo` in place into the layout PHASE1_BASE scripts read.
+
+    Root `agents/*.md` are core-neutral now; the full documents are `harnesses/antigravity/agents/`
+    and the runtime fields live in the Antigravity overlay `agent_runtime`. The legacy reference
+    needs them in `agents/` and in each config agent (merged only where absent).
+    """
+    for src in sorted((repo / "harnesses" / "antigravity" / "agents").glob("*.md")):
+        (repo / "agents" / src.name).write_bytes(src.read_bytes())
+    for cfg_name, overlay_name in (("config.json", "overlay.json"), ("defaults.json", "overlay.defaults.json")):
+        cfg_path, overlay_path = repo / "config" / cfg_name, repo / "harnesses" / "antigravity" / overlay_name
+        if not (cfg_path.is_file() and overlay_path.is_file()):
+            continue
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        runtime = json.loads(overlay_path.read_text(encoding="utf-8")).get("agent_runtime", {}).get("agents", {})
+        merged = False
+        for name, spec in cfg.get("agents", {}).items():
+            for key, value in runtime.get(name, {}).items():
+                if key not in spec:
+                    spec[key], merged = value, True
+        if merged:
+            cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+
+
+_LEGACY_REPO: list[Path] = []  # lazily built PHASE1-format copy of REPO (legacy reference input)
+
+
+def _legacy_repo_for_live() -> Path:
+    if not _LEGACY_REPO:
+        root = Path(tempfile.mkdtemp(prefix="aidlc-cc-legacy-repo-")).resolve()
+        atexit.register(shutil.rmtree, root, True)
+        _to_phase1_format(copy_repo(root / "agent-skills"))
+        _LEGACY_REPO.append(root / "agent-skills")
+    return _LEGACY_REPO[0]
+
+
+def rebase_legacy(obj: Any) -> Any:
+    """Legacy outputs with the PHASE1 copy path rewritten to REPO (str/bytes, nested containers)."""
+    if not _LEGACY_REPO:
+        return obj
+    old, new = str(_LEGACY_REPO[0]), str(REPO)
+    if isinstance(obj, str):
+        return obj.replace(old, new)
+    if isinstance(obj, bytes):
+        return obj.replace(old.encode(), new.encode())
+    if isinstance(obj, dict):
+        return {rebase_legacy(k): rebase_legacy(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(rebase_legacy(v) for v in obj)
+    return obj
+
+
+@contextlib.contextmanager
+def phase1_input(repo: Path) -> Iterator[Path]:
+    """The repo root the legacy reference reads for `repo`.
+
+    REPO itself -> the cached PHASE1 copy (outputs are rebased in `ParityCase.run_both`); a scenario
+    copy -> converted in place and restored afterwards, so the recorded tree matches the adapter run.
+    """
+    if Path(repo).resolve() == REPO.resolve():
+        yield _legacy_repo_for_live()
+        return
+    saved = {p: p.read_bytes() for p in [*(repo / "agents").glob("*.md"), repo / "config" / "config.json",
+                                          repo / "config" / "defaults.json"] if p.is_file()}
+    _to_phase1_format(repo)
+    try:
+        yield repo
+    finally:
+        for path, data in saved.items():
+            path.write_bytes(data)
+
+
+def _same_as_repo(project: Path | None, repo: Path, legacy_repo: Path) -> Path | None:
+    """A self-install target (`project` == `repo`) maps onto the legacy input root too."""
+    if project is not None and Path(project).resolve() == Path(repo).resolve():
+        return legacy_repo
+    return project
+
+
 def legacy_install(repo: Path, **kw: Any) -> list[str]:
     assert LEGACY is not None
-    with LEGACY.active():
+    with phase1_input(repo) as legacy_repo, LEGACY.active():
         return LEGACY.install.install_claude_code(
-            repo_root=repo, scope=kw.get("scope", "project"), project=kw.get("project"),
+            repo_root=legacy_repo, scope=kw.get("scope", "project"),
+            project=_same_as_repo(kw.get("project"), repo, legacy_repo),
             target_dir=kw.get("target_dir"), method=kw.get("method", "copy"), dry_run=kw.get("dry_run", False),
             uninstall=kw.get("uninstall", False), force=kw.get("force", False), components=kw.get("components"),
             **({"skills": list(kw["skills"])} if kw.get("skills") is not None else {}),
@@ -267,8 +352,9 @@ def adapter_install(repo: Path, **kw: Any) -> list[str]:
 
 def legacy_sync(repo: Path, project: Path, check: bool, dry_run: bool) -> list[str]:
     assert LEGACY is not None
-    with LEGACY.active():
-        return LEGACY.install.sync_project_install(repo, project, check, dry_run)
+    with phase1_input(repo) as legacy_repo, LEGACY.active():
+        return LEGACY.install.sync_project_install(legacy_repo, _same_as_repo(project, repo, legacy_repo),
+                                                   check, dry_run)
 
 
 class _Recorder:
@@ -319,6 +405,8 @@ class ParityCase(unittest.TestCase):
                     _Recorder.current = None
                 results.append((value, recorder.steps))
         (ref_value, ref_steps), (new_value, new_steps) = results
+        if LEGACY:
+            ref_value, ref_steps = rebase_legacy((ref_value, ref_steps))
         if expect_ok:
             self.assertIn("ok", [v[0] for v in ref_value if isinstance(v, tuple)], msg="scenario never ran an install")
         self.assertEqual(new_value, ref_value, msg=PARITY_REFERENCE)
@@ -547,7 +635,10 @@ class TestAdapterContract(unittest.TestCase):
             # Same files as PHASE1_BASE tune.py `_sync_claude_agents` writes.
             with LEGACY.active():
                 tune = LEGACY.tune
-                rendered = {n: tune.render_agent_document(n, s, cfg, existing_text=(repo / "agents" / f"{n}.md").read_text(encoding="utf-8"))
+                # D4: PHASE1 config carried the runtime fields; the Claude line uses the frozen D7 value.
+                runtime = {"commandExecutionPolicy": ADAPTER.EXECUTION_POLICY, "inheritMcp": True,
+                           "inheritCustomizations": True}
+                rendered = {n: tune.render_agent_document(n, {**s, **runtime}, cfg, existing_text=(repo / "agents" / f"{n}.md").read_text(encoding="utf-8"))
                             for n, s in cfg["agents"].items()}
                 tune._sync_claude_agents(repo, cfg, rendered, write=True)
             for name in cfg["agents"]:
@@ -601,6 +692,16 @@ class TestReviewScenarios(ParityCase):
             text = text.replace("name: verifier\n", "name: verifier-x\n", 1).replace(
                 "- **Agent**: `verifier`", "- **Agent**: `verifier-x`", 1)
             (repo / "agents" / "verifier-x.md").write_text(text, encoding="utf-8")
+            # ...and its Antigravity file + overlay runtime entry (ADR-007 / D4), as `create-agent` writes them.
+            ag_dir = repo / "harnesses" / "antigravity"
+            ag_text = (ag_dir / "agents" / "verifier.md").read_text(encoding="utf-8")
+            ag_text = ag_text.replace("name: verifier\n", "name: verifier-x\n", 1).replace(
+                "- **Agent**: `verifier`", "- **Agent**: `verifier-x`", 1)
+            (ag_dir / "agents" / "verifier-x.md").write_text(ag_text, encoding="utf-8")
+            overlay = read_json(ag_dir / "overlay.json")
+            runtime = overlay["agent_runtime"]["agents"]
+            runtime["verifier-x"] = dict(runtime["verifier"])
+            (ag_dir / "overlay.json").write_text(json.dumps(overlay, indent=2) + "\n", encoding="utf-8")
             proj = work / "proj"
             proj.mkdir()
             return [outcome(lambda: run(repo, project=proj)), outcome(lambda: run(repo, scope="user")),
@@ -937,17 +1038,28 @@ class TestReferenceLoader(unittest.TestCase):
             old = 1_000_000.0
             now = old + STALE_EXTRACT_AGE + 1
 
-            def make(name: str, entries: tuple[str, ...] = ("scripts",), mtime: float = old) -> Path:
+            def make(name: str, entries: tuple[str, ...] = ("scripts",), mtime: float = old,
+                     marker: bool = True) -> Path:
                 path = root / name
                 path.mkdir()
                 for entry in entries:
                     (path / entry).mkdir()
+                if marker:
+                    (path / EXTRACT_MARKER).write_text("", encoding="utf-8")
                 os.utime(path, (mtime, mtime))
                 return path
 
             stale, empty = make("u4-phase1-stale"), make("u4-phase1-empty", ())
+            # U4 security r3 LOW-1: a look-alike dir without this suite's marker is never deleted.
+            foreign = make("u4-phase1-x", marker=False)
+            (foreign / "scripts" / "data.txt").write_text("keep", encoding="utf-8")
+            os.utime(foreign, (old, old))
+            linked_marker = make("u4-phase1-linkmark", marker=False)
+            (linked_marker / EXTRACT_MARKER).symlink_to(target_file := root / "marker-target")
+            target_file.write_text("", encoding="utf-8")
+            os.utime(linked_marker, (old, old))
             kept = [make("u4-phase1-fresh", mtime=now - 60), make("u4-phase1-extra", ("scripts", "other")),
-                    make("u4-phase2-stale")]
+                    make("u4-phase2-stale"), foreign, linked_marker]
             target = make("outside")
             (root / "u4-phase1-link").symlink_to(target, target_is_directory=True)
             (root / "u4-phase1-file").write_text("", encoding="utf-8")
@@ -959,8 +1071,23 @@ class TestReferenceLoader(unittest.TestCase):
                 self.assertEqual(_purge_stale_extracts(root, now), [])  # another user's dirs
             self.assertEqual(_purge_stale_extracts(root, now), [empty, stale])
             self.assertEqual(sorted(p.name for p in root.iterdir()),
-                             sorted([p.name for p in kept] + ["outside", "u4-phase1-link", "u4-phase1-file"]))
+                             sorted([p.name for p in kept] + ["outside", "u4-phase1-link", "u4-phase1-file",
+                                                              "marker-target"]))
             self.assertTrue((target / "scripts").is_dir())
+            self.assertEqual((foreign / "scripts" / "data.txt").read_text(encoding="utf-8"), "keep")
+
+    def test_purge_reports_only_paths_actually_removed(self) -> None:
+        # U4 security r3 LOW-2: a dir rmtree could not remove is not reported.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "u4-phase1-stuck"
+            (path / "scripts").mkdir(parents=True)
+            (path / EXTRACT_MARKER).write_text("", encoding="utf-8")
+            os.utime(path, (1.0, 1.0))
+            if not hasattr(os, "getuid"):
+                self.skipTest("no owner check: purge never deletes")
+            with mock.patch.object(shutil, "rmtree"):
+                self.assertEqual(_purge_stale_extracts(root, STALE_EXTRACT_AGE + 10.0), [])
 
 
 class TestOverlayPrecedence(unittest.TestCase):

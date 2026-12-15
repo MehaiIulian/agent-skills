@@ -25,7 +25,8 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import install  # noqa: E402
+sys.path.insert(0, str(REPO_ROOT / "tests"))
+import _install_helpers as H  # noqa: E402
 from _frontmatter import parse_frontmatter  # noqa: E402
 
 CFG = json.loads((REPO_ROOT / "config" / "config.json").read_text(encoding="utf-8"))
@@ -40,7 +41,7 @@ DEV = CFG["agents"]["developer"]
 UNBOUND_DEV_SKILL = next(s for s in REPO_SKILLS if s not in DEV["skills"])
 OTHER_MODEL = "pro" if DEV["model"] != "pro" else "flash"
 OTHER_PARALLEL = 2 if ORCH["max_parallel_subagents"] != 2 else 3
-SELF_NOTE = install.SELF_INSTALL_NOTE
+SELF_NOTE = H.cc().SELF_INSTALL_NOTE
 
 
 # Pre-feature commit (on main, last before per-project tuning): the golden "old" baseline.
@@ -53,7 +54,7 @@ def baseline_scripts(case: unittest.TestCase, dest: Path, names: tuple[str, ...]
         case.skipTest("git not available")
     probe = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"{PRE_TUNING_BASELINE}^{{commit}}"],
-        capture_output=True, check=False,
+        capture_output=True, check=False, env=H.git_env(),
     )
     if probe.returncode != 0:
         case.skipTest(f"baseline commit {PRE_TUNING_BASELINE} not available (shallow clone?)")
@@ -61,7 +62,7 @@ def baseline_scripts(case: unittest.TestCase, dest: Path, names: tuple[str, ...]
     for name in names:
         shown = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "show", f"{PRE_TUNING_BASELINE}:scripts/{name}"],
-            text=True, capture_output=True, check=False,
+            text=True, capture_output=True, check=False, env=H.git_env(),
         )
         if shown.returncode != 0:
             case.skipTest(f"scripts/{name} not readable at {PRE_TUNING_BASELINE}")
@@ -104,7 +105,7 @@ class _CliCase(unittest.TestCase):
             self._tmp.cleanup()
 
     def tune(self, *args: str, script: Path | None = None) -> subprocess.CompletedProcess[str]:
-        env = {**os.environ, "HOME": str(self.home)}
+        env = {**H.git_env(), "HOME": str(self.home)}
         return subprocess.run(
             [sys.executable, str(script or SCRIPTS_DIR / "tune.py"), *args],
             cwd=str(self.tmp), env=env, text=True, capture_output=True, check=False,
@@ -131,13 +132,13 @@ class _CliCase(unittest.TestCase):
 
     def install_project(self) -> Path:
         """Project-aware install that records a manifest (needs a tuning or --skills)."""
-        install.install_claude_code(
+        H.install_claude_code(
             repo_root=REPO_ROOT, scope="project", project=self.proj, target_dir=None,
             method="copy", dry_run=False, uninstall=False, force=True, components=None,
             skills=list(REPO_SKILLS),
         )
         base = self.proj / ".claude"
-        self.assertTrue((base / install.MANIFEST_FILE).is_file())
+        self.assertTrue((base / H.cc().MANIFEST_FILE).is_file())
         return base
 
 
@@ -250,6 +251,9 @@ class TestTuneAgentProject(_CliCase):
         p = self.tune_fail("tune-agent", "researcher", "--project", proj, "--add-tool", "edit_file",
                       "--add-tool", "write_file")
         self.assertIn("agents.researcher: read-only role cannot have edit_file, write_file", p.stderr)
+        # Verifier F-8: the lock applies everywhere, so the message makes no "global-only" claim.
+        self.assertIn("never get write- or spawn-class tools, globally or per project", p.stderr)
+        self.assertNotIn("global-only", p.stderr)
         self.assertFalse(self.tuning.exists())
 
     def test_fr_5_no_change_writes_nothing(self) -> None:
@@ -527,13 +531,13 @@ class TestHardening(_CliCase):
 
     def plain_install(self) -> Path:
         """Untuned project install: BR-1 records no manifest."""
-        install.install_claude_code(
+        H.install_claude_code(
             repo_root=REPO_ROOT, scope="project", project=self.proj, target_dir=None,
             method="copy", dry_run=False, uninstall=False, force=True, components=None,
         )
         base = self.proj / ".claude"
         self.assertTrue((base / "agents" / "developer.md").is_file())
-        self.assertFalse((base / install.MANIFEST_FILE).exists())
+        self.assertFalse((base / H.cc().MANIFEST_FILE).exists())
         return base
 
     def untracked_message(self) -> str:
@@ -622,7 +626,7 @@ class TestHardening(_CliCase):
 
     def break_manifest(self) -> None:
         base = self.install_project()
-        (base / install.MANIFEST_FILE).write_text("{not json", encoding="utf-8")
+        (base / H.cc().MANIFEST_FILE).write_text("{not json", encoding="utf-8")
 
     def test_fr_8_sync_failure_after_write_keeps_tuning_and_exits_1(self) -> None:
         # Covers: FR-8, FR-5 (M3)
@@ -654,7 +658,7 @@ class TestHardening(_CliCase):
 
         self.install_project()
         err = io.StringIO()
-        with mock.patch.object(install, "sync_project_install", side_effect=PermissionError("denied")), \
+        with mock.patch.object(H.adapter(), "sync_project", side_effect=PermissionError("denied")), \
                 contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             code = tune._sync_after_write(REPO_ROOT, self.proj)
         self.assertEqual(code, 1)
@@ -790,11 +794,47 @@ class TestGlobalOnlyAndUnchanged(_CliCase):
         # (PRE_TUNING_BASELINE tune.py with the baseline modules it imports).
         old = self.tmp / "old" / "scripts"
         baseline_scripts(self, old, ("tune.py", "_volume.py", "_frontmatter.py", "install.py"))
+        # ADR-007: the baseline CLI reads a PHASE1-format copy; its paths are rebased onto REPO_ROOT.
+        legacy_repo = H.phase1_repo_copy(self.tmp / "legacy-repo", REPO_ROOT)
         for args in (["show"], ["apply", "--dry-run"], ["apply", "--check"]):
-            p_old = self.tune("--repo-root", str(REPO_ROOT), *args, script=old / "tune.py")
+            p_old = self.tune("--repo-root", str(legacy_repo), *args, script=old / "tune.py")
             p_new = self.tune(*args)
             self.assertEqual((p_new.returncode, p_new.stdout, p_new.stderr),
-                             (p_old.returncode, p_old.stdout, p_old.stderr), msg=args)
+                             H.rebase_paths((p_old.returncode, p_old.stdout, p_old.stderr), legacy_repo, REPO_ROOT),
+                             msg=args)
+
+
+class TestReadOnlySpawnLockGlobal(_CliCase):
+    """D16: read-only roles never get spawn-class tools in the global config either."""
+
+    def _copy(self) -> Path:
+        copy = self.tmp / "aidlc-home"
+        shutil.copytree(REPO_ROOT, copy, ignore=shutil.ignore_patterns(
+            ".git", ".aidlc", "worktrees", "__pycache__", "*.pyc"))
+        return copy
+
+    def test_d16_global_tune_agent_rejects_spawn_tool_for_read_only_role(self) -> None:
+        copy = self._copy()
+        before = global_snapshot(copy)
+        for agent in ("researcher", "verifier", "security"):
+            with self.subTest(agent=agent):
+                p = self.tune("tune-agent", agent, "--add-tool", "invoke_subagent",
+                              script=copy / "scripts" / "tune.py")
+                self.assertEqual(p.returncode, 1, msg=(p.stdout, p.stderr))
+                self.assertIn(f"agents.{agent}: read-only role cannot have invoke_subagent", p.stderr)
+                self.assertEqual(global_snapshot(copy), before)
+
+    def test_d16_validate_reports_spawn_tool_in_global_config(self) -> None:
+        copy = self._copy()
+        cfg_path = copy / "config" / "config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg["agents"]["security"]["tools"].append("invoke_subagent")
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+        p = subprocess.run([sys.executable, str(copy / "scripts" / "validate.py")], cwd=str(self.tmp),
+                           env={**H.git_env(), "HOME": str(self.home)}, text=True, capture_output=True,
+                           check=False)
+        self.assertEqual(p.returncode, 1, msg=p.stdout)
+        self.assertIn("agents.security: read-only role cannot have invoke_subagent", p.stdout + p.stderr)
 
 
 class TestSelfInstallProject(_CliCase):

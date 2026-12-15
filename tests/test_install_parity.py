@@ -97,26 +97,31 @@ def _replace_once(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
+# Install code the mutations below edit (U6: install.py only dispatches to the harness adapters).
+AG_ADAPTER = "harnesses/antigravity/adapter.py"
+INSTALL_LIB = "scripts/_install_lib.py"
+
+
 def _after_plugin_copy(repo: Path, code: str) -> None:
-    """Insert ``code`` into ``install_antigravity`` of a temp repo right after the plugin dir is copied."""
-    line = "    msg = _install_dir_entry(repo_root, plugin_dst, method, dry_run, force)\n"
-    _replace_once(repo / "scripts/install.py", line, line + code)
+    """Insert ``code`` (using ``plugin_dst``) into the Antigravity adapter's ``install`` of a temp
+    repo right after every plugin entry is copied."""
+    line = '    notes = [f"skipped {path}: not a configured agent file (not shipped)" for path in skipped]\n'
+    _replace_once(repo / AG_ADAPTER, line, "    plugin_dst = dst\n" + code + line)
 
 
 def _mutate_install(repo: Path, move_hook: bool = False, drop_home_lines: bool = False, append_plugin: bool = False) -> None:
-    """Edit ``scripts/install.py`` in a temp repo to produce realistic install regressions."""
-    install = repo / "scripts/install.py"
+    """Edit the install code of a temp repo (``scripts/_install_lib.py``, the Antigravity adapter)
+    to produce realistic install regressions."""
+    lib = repo / INSTALL_LIB
     if move_hook:  # the settings.json hook command points to a missing script
-        _replace_once(install, "(repo_root / CLAUDE_HOOK_MARKER).resolve()", '(repo_root / "scripts/hooks/moved.py").resolve()')
+        _replace_once(lib, "(repo_root / GATE_GUARD_MARKER).resolve()", '(repo_root / "scripts/hooks/moved.py").resolve()')
     if drop_home_lines:  # every rendered line naming the repo path disappears
-        _replace_once(
-            install,
-            "\ndef build_parser(",
-            "\n_parity_home_note = render_home_note\n\n\n"
+        _append(
+            lib,
+            "\n\n_parity_home_note = render_home_note\n\n\n"
             "def render_home_note(repo_root):\n"
             "    root = str(repo_root.resolve())\n"
-            '    return "\\n".join(line for line in _parity_home_note(repo_root).split("\\n") if root not in line)\n\n\n'
-            "def build_parser(",
+            '    return "\\n".join(line for line in _parity_home_note(repo_root).split("\\n") if root not in line)\n',
         )
     if append_plugin:  # the Antigravity install rewrites two pass-through files
         _after_plugin_copy(
@@ -458,7 +463,9 @@ class CompareRevTests(ParityTestCase):
         self.assertIn("FAIL\tclaude-code-user\t<HOME>/.claude/rules/aidlc.md\n", out)
         for rel in ("scripts/hooks/gate_guard.py", "LICENSE", "README.md"):
             self.assertIn(f"FAIL\tantigravity-user\t{AG_USER}{rel}\n", out)
-        self.assertIn(f"pass-through\tantigravity-user\t{AG_USER}scripts/install.py\n", out)
+        # The edited shipped install code passes through; the adapter is not shipped in the plugin.
+        self.assertIn(f"pass-through\tantigravity-user\t{AG_USER}{INSTALL_LIB}\n", out)
+        self.assertNotIn(AG_ADAPTER, out)
         self.assertNotIn("path-line-only", out)
         self.assertEqual(self.worktree_entries(repo), 1)
 
@@ -473,11 +480,11 @@ class CompareRevTests(ParityTestCase):
     def test_install_only_changes_to_unchanged_sources_fail(self) -> None:
         """F-7, D6, FR-2: an install-side change to a pass-through file whose source is not in the diff fails."""
         repo = self.make_git_repo()
-        original = (repo / "scripts/install.py").read_bytes()
+        original = (repo / AG_ADAPTER).read_bytes()
         _mutate_install(repo, append_plugin=True)  # base appends to LICENSE and README.md
         _after_plugin_copy(repo, '    (plugin_dst / "docs/architecture.md").unlink()\n')  # base skips a doc
         base = self.commit_all(repo, "base install rewrites and skips pass-through files")
-        (repo / "scripts/install.py").write_bytes(original)
+        (repo / AG_ADAPTER).write_bytes(original)
         head = self.commit_all(repo, "head install copies them verbatim")
 
         proc = _run_tool("compare-rev", "--repo", str(repo), "--base", base, "--head", head)
@@ -485,7 +492,9 @@ class CompareRevTests(ParityTestCase):
         expected = {(cmd_id, root + rel) for cmd_id, root in AG_ROOTS.items()
                     for rel in ("LICENSE", "README.md", "docs/architecture.md")}
         self.assertEqual(self.fails(proc.stdout), expected)
-        self.assertIn(f"pass-through\tantigravity-user\t{AG_USER}scripts/install.py\n", proc.stdout)
+        # The edited adapter is not shipped in the plugin: it is neither a FAIL nor a pass-through.
+        self.assertNotIn(AG_ADAPTER, proc.stdout)
+        self.assertIn(": 6 FAIL, 0 pass-through\n", proc.stdout)
 
     def test_missing_outputs_pass_through_only_when_the_source_is_gone(self) -> None:
         """F-8, F-9, D6, FR-2: deleted/renamed sources pass through; a dropped copy of a live source fails."""

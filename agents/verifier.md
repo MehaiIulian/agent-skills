@@ -7,7 +7,6 @@ description: >-
 model: inherit
 mainAgent: false
 subagent: true
-commandExecutionPolicy: sandbox
 tools:
   - read_file
   - run_command
@@ -16,8 +15,6 @@ tools:
 skills:
   - skills/code-review
   - skills/systematic-debugging
-inheritMcp: true
-inheritCustomizations: true
 ---
 
 # AI-DLC Verifier (`verifier`)
@@ -58,7 +55,6 @@ You are the independent quality gate for **AI-DLC Construction**. You have read-
 - **Governance Mode**: `balanced` (default depth: `auto`)
 - **Orchestration Protocol**: `hybrid`
 - **Model Tier**: `inherit`
-- **Execution Policy**: `sandbox`
 - **Dynamic Subagent Spawning**: Disabled (delegate upward or pass findings via `send_message`)
 - **Context Rotation Policy**: Rotate to a fresh subagent at `50%` context (or `>= 25` tool steps); fresh subagent per unit=`yes`; distill handoffs to `<= 1500` tokens of context pointers (recommend `/compact` on the primary chat thread).
 - **Bound Skills** (read `<repo>/skills/<skill>/SKILL.md` before executing):

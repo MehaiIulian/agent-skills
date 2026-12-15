@@ -6,7 +6,6 @@ description: >-
 model: inherit
 mainAgent: true
 subagent: true
-commandExecutionPolicy: sandbox
 tools:
   - read_file
   - edit_file
@@ -20,8 +19,6 @@ skills:
   - skills/technical-documentation
   - skills/git-pr-workflow
   - skills/incident-postmortem
-inheritMcp: true
-inheritCustomizations: true
 ---
 
 # AI-DLC Operator (`operator`)
@@ -57,7 +54,6 @@ You own **AI-DLC Operation**: validating deployment readiness, keeping documenta
 - **Governance Mode**: `balanced` (default depth: `auto`)
 - **Orchestration Protocol**: `hybrid`
 - **Model Tier**: `inherit`
-- **Execution Policy**: `sandbox`
 - **Dynamic Subagent Spawning**: Disabled (delegate upward or pass findings via `send_message`)
 - **Context Rotation Policy**: Rotate to a fresh subagent at `50%` context (or `>= 25` tool steps); fresh subagent per unit=`yes`; distill handoffs to `<= 1500` tokens of context pointers (recommend `/compact` on the primary chat thread).
 - **Bound Skills** (read `<repo>/skills/<skill>/SKILL.md` before executing):

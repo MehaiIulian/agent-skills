@@ -125,9 +125,6 @@
       "model": "inherit",
       "mainAgent": true,
       "subagent": true,
-      "commandExecutionPolicy": "sandbox",
-      "inheritMcp": true,
-      "inheritCustomizations": true,
       "tools": [
         "read_file",
         "edit_file",
@@ -160,9 +157,6 @@
       "model": "flash",
       "mainAgent": false,
       "subagent": true,
-      "commandExecutionPolicy": "sandbox",
-      "inheritMcp": true,
-      "inheritCustomizations": true,
       "tools": [
         "read_file",
         "search_web",
@@ -182,9 +176,6 @@
       "model": "pro",
       "mainAgent": true,
       "subagent": true,
-      "commandExecutionPolicy": "sandbox",
-      "inheritMcp": true,
-      "inheritCustomizations": true,
       "tools": [
         "read_file",
         "edit_file",
@@ -213,9 +204,6 @@
       "model": "inherit",
       "mainAgent": true,
       "subagent": true,
-      "commandExecutionPolicy": "sandbox",
-      "inheritMcp": true,
-      "inheritCustomizations": true,
       "tools": [
         "read_file",
         "edit_file",
@@ -246,9 +234,6 @@
       "model": "inherit",
       "mainAgent": false,
       "subagent": true,
-      "commandExecutionPolicy": "sandbox",
-      "inheritMcp": true,
-      "inheritCustomizations": true,
       "tools": [
         "read_file",
         "run_command",
@@ -270,9 +255,6 @@
       "model": "pro",
       "mainAgent": false,
       "subagent": true,
-      "commandExecutionPolicy": "sandbox",
-      "inheritMcp": true,
-      "inheritCustomizations": true,
       "tools": [
         "read_file",
         "run_command",
@@ -295,9 +277,6 @@
       "model": "inherit",
       "mainAgent": true,
       "subagent": true,
-      "commandExecutionPolicy": "sandbox",
-      "inheritMcp": true,
-      "inheritCustomizations": true,
       "tools": [
         "read_file",
         "edit_file",

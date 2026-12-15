@@ -8,7 +8,6 @@ description: >-
 model: pro
 mainAgent: true
 subagent: true
-commandExecutionPolicy: sandbox
 tools:
   - read_file
   - edit_file
@@ -24,8 +23,6 @@ skills:
   - skills/architecture-ddd
   - skills/task-decomposition
   - skills/subagent-orchestration
-inheritMcp: true
-inheritCustomizations: true
 ---
 
 # AI-DLC Architect (`architect`)
@@ -53,7 +50,6 @@ You own **AI-DLC Inception**: discovering and protecting the application's **bus
 - **Governance Mode**: `balanced` (default depth: `auto`)
 - **Orchestration Protocol**: `hybrid`
 - **Model Tier**: `pro`
-- **Execution Policy**: `sandbox`
 - **Dynamic Subagent Spawning**: Allowed (max 2 child subagents per turn/phase; global nesting cap 3; default child model `inherit`)
 - **Context Rotation Policy**: Rotate to a fresh subagent at `50%` context (or `>= 25` tool steps); fresh subagent per unit=`yes`; distill handoffs to `<= 1500` tokens of context pointers (recommend `/compact` on the primary chat thread).
 - **Bound Skills** (read `<repo>/skills/<skill>/SKILL.md` before executing):
