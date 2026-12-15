@@ -14,8 +14,8 @@ tools:
   - send_message
 skills:
   - skills/requirements-discovery
-inheritMcp: true
-inheritCustomizations: true
+inheritMcp: false
+inheritCustomizations: false
 ---
 
 # AI-DLC Researcher (`researcher`)
