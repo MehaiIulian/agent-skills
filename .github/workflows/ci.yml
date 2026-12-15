@@ -20,8 +20,11 @@ jobs:
     runs-on: ubuntu-latest
     # A hung step must not hold the runner for the 6 h default (security r1 L-3).
     timeout-minutes: 30
-    # Every key here is allow-listed by tests/test_harness_isolation.py, so no
-    # condition, env override or path filter can skip a gate (security r1 M-1).
+    # tests/test_harness_isolation.py allow-lists every key, step and run line here
+    # (security r1 M-1, r2 F-5), so an accidentally weakened workflow fails CI when
+    # the contract runs. It cannot stop a deliberate edit to both this file and that
+    # test: that needs branch protection with this job as a required check plus
+    # CODEOWNERS on .github/workflows/ and tests/test_harness_isolation.py (U9).
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,6 +37,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      # The workflow contract runs first and again in the full suite, so skipping
+      # either step alone still fails CI (security r2 F-6).
+      - name: CI workflow contract
+        working-directory: tests
+        run: python3 -m unittest -v test_harness_isolation.CiWorkflowTest
 
       - name: Validate skills, evals, agents, and config sync
         run: |

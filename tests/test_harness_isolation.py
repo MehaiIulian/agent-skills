@@ -3,9 +3,19 @@
 * The CI workflow (`.github/workflows/ci.yml`) is read with a small stdlib YAML
   subset reader and checked against FR-10 / NFR-9: an allow-list of every key
   (no `if`/`env`/path filters, one job, a 30-minute timeout), least privilege, fail-fast
-  bash, step order, the 4 literal OC-1 installs under `$RUNNER_TEMP`, the
-  isolation step, the core security tests step before the full discover, and a
-  checkout that carries PHASE1_BASE for the harness parity suites.
+  bash, and the exact step list in order (`EXPECTED_STEPS`): two pinned actions, then
+  this contract, the existing checks, the mkdir + 4 literal OC-1 installs under
+  `$RUNNER_TEMP`, the isolation step, the core security tests and the full discover.
+  Every `run` line must match exactly (blank lines and `#` comments aside), and the
+  checkout carries PHASE1_BASE for the harness parity suites.
+* What this catches: an accidentally weakened workflow, when the contract runs. CI runs
+  `CiWorkflowTest` in its own early step and again in the full discover, so skipping one
+  of those steps is caught by the other. It cannot stop a deliberate edit to both ci.yml
+  and this file: that needs branch protection with the CI job as a required check plus
+  CODEOWNERS on `.github/workflows/` and `tests/test_harness_isolation.py` (U9).
+* Any new workflow key, step, action ref or run line must be added to the allow-list
+  here first; valid GitHub syntax outside it (`on: [push]`, flow mappings, a SHA-pinned
+  action, `concurrency:`) is rejected on purpose, with a clear message.
 * The isolation check and the OC-4 acceptance scenario run installs and
   `validate.py` as child processes on a temp copy of the tracked tree. Nothing
   here imports harness code in-process (BR-13d).
@@ -44,7 +54,21 @@ CORE_SECURITY_MODULES = (
     "test_harness_policy", "test_overlay_validation", "test_harness_registry",
     "test_install_invariants", "test_adapter_static", "test_core_cutover",
 )
+CORE_CMD = "python3 -m unittest -v " + " ".join(CORE_SECURITY_MODULES)
 FULL_DISCOVER = "python3 -m unittest discover -v tests"
+CONTRACT_CMD = "python3 -m unittest -v test_harness_isolation.CiWorkflowTest"
+_OC1 = "$RUNNER_TEMP/oc1"
+INSTALL_LINES = (
+    "mkdir -p " + " ".join(f'"{_OC1}/{d}"' for d in (
+        "home-claude-code-user", "home-claude-code-project", "home-antigravity-user",
+        "home-antigravity-project", "proj-claude-code", "proj-antigravity")),
+    f'HOME="{_OC1}/home-claude-code-user" python3 scripts/install.py claude-code --scope user',
+    f'HOME="{_OC1}/home-claude-code-project" python3 scripts/install.py claude-code --scope project'
+    f' --project "{_OC1}/proj-claude-code" --with-hooks',
+    f'HOME="{_OC1}/home-antigravity-user" python3 scripts/install.py antigravity --scope user',
+    f'HOME="{_OC1}/home-antigravity-project" python3 scripts/install.py antigravity --scope project'
+    f' --project "{_OC1}/proj-antigravity"',
+)
 
 
 def _load_core_script(name: str) -> ModuleType:
@@ -217,11 +241,22 @@ TOP_KEYS = frozenset({"name", "on", "permissions", "defaults", "jobs"})
 TRIGGER = {"branches": ["main"]}
 JOB_KEYS = frozenset({"runs-on", "timeout-minutes", "steps"})
 JOB_TIMEOUT_MINUTES = 30
-STEP_KEYS = frozenset({"name", "uses", "with", "run", "working-directory"})
-ACTION_WITH_KEYS = {
-    "actions/checkout": frozenset({"fetch-depth", "persist-credentials"}),
-    "actions/setup-python": frozenset({"python-version"}),
-}
+RUNS_ON = "ubuntu-latest"
+DEFAULTS = {"run": {"shell": "bash"}}
+# Security r2 F-5/F-6: the exact step list, in order. Each step is its `name` (free text)
+# plus exactly these keys; `run` is compared line by line after dropping blank lines and
+# `#` comments only, so no `exit`, `trap`, `set +o errexit`, function shadowing, `cd` or
+# `git checkout` can turn a gate into a no-op. Two pinned actions, then the run steps.
+EXPECTED_STEPS: tuple[dict[str, Any], ...] = (
+    {"uses": "actions/checkout@v4", "with": {"fetch-depth": 0, "persist-credentials": False}},
+    {"uses": "actions/setup-python@v5", "with": {"python-version": "3.12"}},
+    {"working-directory": "tests", "run": (CONTRACT_CMD,)},
+    {"run": EXISTING_CHECKS},
+    {"run": INSTALL_LINES},
+    {"run": (ISOLATION_CMD,)},
+    {"working-directory": "tests", "run": (CORE_CMD,)},
+    {"run": (FULL_DISCOVER,)},
+)
 
 
 def _forbidden_keys(node: Any, where: str = "") -> list[str]:
@@ -241,27 +276,20 @@ def _unknown(node: Any, allowed: frozenset, where: str) -> list[str]:
     return [f"unknown key {key!r} at {where}" for key in node if key not in allowed]
 
 
-def _step_errors(step: Any, where: str) -> list[str]:
-    errors = _unknown(step, STEP_KEYS, where)
-    if errors and not isinstance(step, dict):
+def _step_errors(step: Any, expected: dict[str, Any], where: str) -> list[str]:
+    errors = _unknown(step, frozenset({"name", *expected}), where)
+    if not isinstance(step, dict):
         return errors
     if not isinstance(step.get("name"), str):
         errors.append(f"{where} needs a name")
-    if ("uses" in step) == ("run" in step):
-        errors.append(f"{where} needs exactly one of uses/run")
-    if "run" in step:
-        if "with" in step:
-            errors.append(f"{where}: with is only for uses steps")
-        if step.get("working-directory", "tests") != "tests":
-            errors.append(f"{where}: working-directory must be tests")
-        return errors
-    if "working-directory" in step:
-        errors.append(f"{where}: working-directory is only for run steps")
-    action = str(step.get("uses", "")).split("@", 1)[0]
-    if action not in ACTION_WITH_KEYS:
-        errors.append(f"{where}: unexpected action {step.get('uses')!r}")
-        return errors
-    return errors + _unknown(step.get("with", {}), ACTION_WITH_KEYS[action], f"{where}.with")
+    for key, want in expected.items():
+        if key not in step:
+            errors.append(f"{where} needs {key}")
+            continue
+        got = tuple(_run_lines(step)) if key == "run" else step[key]
+        if got != want:
+            errors.append(f"{where}.{key} must be exactly {want!r}, got {got!r}")
+    return errors
 
 
 def ci_contract_errors(text: str) -> list[str]:
@@ -281,7 +309,7 @@ def ci_contract_errors(text: str) -> list[str]:
         errors += [f"on.{event} must be exactly {TRIGGER}" for event, value in on.items() if value != TRIGGER]
     if workflow.get("permissions") != {"contents": "read"}:
         errors.append("permissions must be exactly {contents: read}")
-    if workflow.get("defaults", {"run": {"shell": "bash"}}) != {"run": {"shell": "bash"}}:
+    if workflow.get("defaults") != DEFAULTS:
         errors.append("defaults must be exactly {run: {shell: bash}}")
     jobs = workflow.get("jobs")
     if not isinstance(jobs, dict) or len(jobs) != 1:
@@ -294,11 +322,13 @@ def ci_contract_errors(text: str) -> list[str]:
     errors += [f"{where} needs {key}" for key in sorted(JOB_KEYS - job.keys())]
     if job.get("timeout-minutes") != JOB_TIMEOUT_MINUTES:
         errors.append(f"{where}.timeout-minutes must be {JOB_TIMEOUT_MINUTES}")
+    if job.get("runs-on") != RUNS_ON:
+        errors.append(f"{where}.runs-on must be exactly {RUNS_ON!r}")
     steps = job.get("steps")
-    if not isinstance(steps, list) or not steps:
-        return errors + [f"{where}.steps must be a non-empty list"]
-    for i, step in enumerate(steps):
-        errors += _step_errors(step, f"{where}.steps[{i}]")
+    if not isinstance(steps, list) or len(steps) != len(EXPECTED_STEPS):
+        errors.append(f"{where}.steps must be exactly {len(EXPECTED_STEPS)} steps")
+    for i, (step, expected) in enumerate(zip(steps if isinstance(steps, list) else [], EXPECTED_STEPS)):
+        errors += _step_errors(step, expected, f"{where}.steps[{i}]")
     return errors
 
 
@@ -383,8 +413,8 @@ class CiWorkflowTest(unittest.TestCase):
         self.assertEqual(self.workflow.get("defaults", {}).get("run", {}).get("shell"), "bash")
         for step in self.steps:
             self.assertIn(step.get("shell", "bash"), ("bash",), step.get("name"))
-        for _idx, line in self.lines:
-            self.assertNotRegex(line, r"\|\|\s*(true|:)\b|set\s+\+e|\bexit\s+0\b", line)
+        # Shell tricks (`|| true`, `exit`, `set +e`, ...) are rejected by the exact run-line
+        # allow-list in ci_contract_errors (security r2 F-5), not by a deny-list here.
 
     def test_fr_10_existing_checks_kept(self) -> None:
         commands = [line for _idx, line in self.lines]
@@ -396,16 +426,18 @@ class CiWorkflowTest(unittest.TestCase):
         installs = [pos for pos, (_i, line) in enumerate(self.lines) if "scripts/install.py" in line]
         self.assertEqual(len(installs), 4)
         isolation = self._position(lambda line: line == ISOLATION_CMD)
-        core = self._position(lambda line: line.startswith("python3 -m unittest -v test_"))
+        core = self._position(lambda line: line == CORE_CMD)
         full = self._position(lambda line: line == FULL_DISCOVER)
-        sequence = [*order, min(installs), max(installs), isolation, core, full]
+        contract = self._position(lambda line: line == CONTRACT_CMD)
+        sequence = [contract, *order, min(installs), max(installs), isolation, core, full]
         self.assertEqual(sequence, sorted(sequence), sequence)
         # Each gate is its own step from the isolation check on, so the log names the failure.
-        self.assertEqual(len({self.lines[p][0] for p in (isolation, core, full)}), 3)
+        self.assertEqual(len({self.lines[p][0] for p in (contract, isolation, core, full)}), 4)
+        self.assertLess(self.lines[contract][0], self.lines[min(order)][0])
         self.assertLess(self.lines[max(order)][0], self.lines[min(installs)][0])
 
     def test_fr_10_core_security_step_before_full_discover(self) -> None:
-        core = self._position(lambda line: line.startswith("python3 -m unittest -v test_"))
+        core = self._position(lambda line: line.startswith("python3 -m unittest -v test_") and line != CONTRACT_CMD)
         step = self.steps[self.lines[core][0]]
         self.assertEqual(step.get("working-directory"), "tests")
         self.assertEqual(shlex.split(self.lines[core][1]), ["python3", "-m", "unittest", "-v", *CORE_SECURITY_MODULES])
@@ -488,6 +520,16 @@ class CiWorkflowTest(unittest.TestCase):
         pull = "  pull_request:\n    branches: [main]\n"
         push = "  push:\n    branches: [main]\n"
         runs_on = "    runs-on: ubuntu-latest\n"
+        validate = "          python3 scripts/validate.py\n"
+        validate_run = "        run: |\n" + validate
+        validate_step = ("      - name: Validate skills, evals, agents, and config sync\n        run: |\n"
+                         + "".join(f"          {line}\n" for line in EXISTING_CHECKS) + "\n")
+        contract = ("      - name: CI workflow contract\n        working-directory: tests\n"
+                    f"        run: {CONTRACT_CMD}\n\n")
+        install = '          HOME="$RUNNER_TEMP/oc1/home-claude-code-user"'
+        isolation_run = f"        run: {ISOLATION_CMD}\n"
+        core_run = f"        run: {CORE_CMD}\n"
+        discover = f"        run: {FULL_DISCOVER}\n"
         variants = {
             "if false on isolation": (isolation, isolation + "        if: false\n", "forbidden key 'if'"),
             "if push on core security": (core, core + "        if: github.event_name == 'push'\n",
@@ -520,17 +562,55 @@ class CiWorkflowTest(unittest.TestCase):
                            "      - name: noop\n        run: \"true\"\n", "exactly one job"),
             "extra checkout input": ("          persist-credentials: false\n",
                                      "          persist-credentials: false\n          ref: refs/heads/other\n",
-                                     "unknown key 'ref'"),
+                                     "with must be exactly"),
             "foreign action": ("        uses: actions/setup-python@v5\n", "        uses: evil/setup-python@v5\n",
-                               "unexpected action"),
-            "working-directory elsewhere": ("        working-directory: tests\n",
-                                            "        working-directory: harnesses/claude-code/tests\n",
-                                            "working-directory must be tests"),
+                               "uses must be exactly"),
+            "action ref moved": ("actions/checkout@v4", "actions/checkout@main", "uses must be exactly"),
+            "working-directory elsewhere": (core + "        working-directory: tests\n",
+                                            core + "        working-directory: harnesses/claude-code/tests\n",
+                                            "working-directory must be exactly"),
+            "validate run from tests": (validate_run, "        working-directory: tests\n" + validate_run,
+                                        "unknown key 'working-directory'"),
+            "self-hosted runner": (runs_on, "    runs-on: self-hosted\n", "runs-on must be exactly"),
+            "defaults removed": ("defaults:\n  run:\n    shell: bash\n", "", "defaults must be exactly"),
+            "contract step dropped": (contract, "", "steps must be exactly"),
+            "contract step after validate": (contract + validate_step, validate_step + contract, "run must be exactly"),
+            # Security r2 F-5: run content is an exact allow-list, so no shell trick makes a gate a no-op.
+            "bare exit before validate": (validate, "          exit\n" + validate, "run must be exactly"),
+            "exit 00 before validate": (validate, "          exit 00\n" + validate, "run must be exactly"),
+            "trap exit 00 on ERR": (validate, "          trap 'exit 00' ERR\n" + validate, "run must be exactly"),
+            "set +o errexit": (validate, "          set +o errexit\n" + validate, "run must be exactly"),
+            "python3 shadowed before validate": (validate, "          python3() { :; }\n" + validate,
+                                                 "run must be exactly"),
+            "exit before installs": (install, "          exit\n" + install, "run must be exactly"),
+            "checkout main in validate": (validate, "          git checkout origin/main -- .\n" + validate,
+                                          "run must be exactly"),
+            "cd elsewhere in validate": (validate, "          cd harnesses/claude-code\n" + validate,
+                                         "run must be exactly"),
+            "python3 shadowed in discover": (discover, "        run: |\n          python3() { :; }\n"
+                                             "          python3 -m unittest discover -v tests\n",
+                                             "run must be exactly"),
+            "multi-line isolation block": (isolation_run, "        run: |\n          " + ISOLATION_CMD + "\n"
+                                           "          exit 0\n", "run must be exactly"),
+            "core chained with or-true": (core_run, core_run.rstrip("\n") + " || true\n", "run must be exactly"),
+            "core module dropped": ("test_harness_policy test_overlay", "test_overlay", "run must be exactly"),
         }
         for label, (old, new, reason) in variants.items():
             with self.subTest(variant=label):
                 errors = ci_contract_errors(self._variant(old, new))
                 self.assertTrue(any(reason in error for error in errors), (reason, errors))
+
+    def test_f6_contract_step_runs_first_and_alone(self) -> None:
+        # Security r2 F-6: the contract runs in its own early step and again in the full
+        # discover, so a skipped contract step or a skipped discover step is still caught.
+        first_run = next(step for step in self.steps if "run" in step)
+        self.assertEqual(_run_lines(first_run), [CONTRACT_CMD])
+        self.assertEqual(first_run.get("working-directory"), "tests")
+        self.assertEqual(self.steps.index(first_run), 2, "right after checkout and setup-python")
+        module, cls = shlex.split(CONTRACT_CMD)[-1].split(".")
+        self.assertEqual((module, cls), (Path(__file__).stem, CiWorkflowTest.__name__))
+        self.assertTrue((ROOT / "tests" / f"{module}.py").is_file(), "the full discover runs it too")
+        self.assertEqual(shlex.split(FULL_DISCOVER)[-1], "tests")
 
     def test_fr_10_isolation_step_runs_alone(self) -> None:
         isolation = self._position(lambda line: line == ISOLATION_CMD)
