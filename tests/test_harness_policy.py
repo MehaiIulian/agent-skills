@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -136,9 +137,24 @@ class CapabilityTable(unittest.TestCase):
         self.assertTrue(_harness.check_native_tools("orchestrator", ["Read", "Bash", "Agent"], loose))
 
     def test_br_6_installed_claude_agents_today(self) -> None:
-        agents_dir = REPO_ROOT / ".claude" / "agents"
-        if not agents_dir.is_dir():
-            self.skipTest(".claude/agents/ not present (untracked after U8)")
+        # `.claude/agents/` is a gitignored bootstrap output (U8): check the files the documented
+        # install writes into a temp project (child process, temp HOME), never a skip in a fresh clone.
+        with tempfile.TemporaryDirectory() as tmp:
+            project, home = Path(tmp) / "project", Path(tmp) / "home"
+            project.mkdir()
+            home.mkdir()
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "install.py"), "claude-code", "--scope", "project",
+                 "--project", str(project), "--only", "agents"],
+                cwd=tmp, text=True, capture_output=True, check=False, env={**os.environ, "HOME": str(home)},
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+            agents_dir = project / ".claude" / "agents"
+            enabled = {f"{n}.md" for n, spec in core_config()["agents"].items() if spec.get("enabled", True)}
+            self.assertEqual({p.name for p in agents_dir.glob("*.md")}, enabled)
+            self._check_claude_agent_files(agents_dir)
+
+    def _check_claude_agent_files(self, agents_dir: Path) -> None:
         for path in sorted(agents_dir.glob("*.md")):
             fm, _ = parse_frontmatter(path.read_text(encoding="utf-8"))
             with self.subTest(agent=path.name):
