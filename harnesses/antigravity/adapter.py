@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import stat
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -88,8 +89,12 @@ def install(req: Any) -> list[str]:
         _install_lib.prepare_plugin_dir(dst, repo, sources, True)
         return [f"[dry-run] {req.method} {req.repo_root} -> {dst}", link]
     for name, src in layout:
-        if not os.path.lexists(src):
-            raise ValueError(f"refusing to install: plugin source {src} is missing.")
+        try:
+            os.lstat(src)
+        except FileNotFoundError as exc:
+            raise ValueError(f"refusing to install: plugin source {src} is missing.") from exc
+        except OSError as exc:
+            raise ValueError(f"refusing to install: plugin source {src} could not be checked ({exc}).") from exc
     tracked = _install_lib.tracked_files(repo)
     shipped: list[Path] = []
     skipped: list[Path] = []
@@ -115,7 +120,7 @@ def install(req: Any) -> list[str]:
 
 def _check_agents_dir(repo: Path) -> None:
     """ValueError (before any write, in every method, dry-run and uninstall) when a component of
-    `harnesses/antigravity/agents` is a symlink, or the agents entry exists but is not a directory.
+    `harnesses/antigravity/agents` is a symlink, unreadable, or exists as a non-directory.
 
     The same rule as core `check_artifact_path` applies to the generated agent files (U5 F-9).
     A missing agents dir is left to the install-time "source is missing" check.
@@ -123,19 +128,71 @@ def _check_agents_dir(repo: Path) -> None:
     current = repo
     for part in _AGENTS_REL.parts:
         current = current / part
-        if os.path.islink(current):
+        try:
+            st = os.lstat(current)
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise ValueError(f"refusing to install: {current} could not be checked ({exc}).") from exc
+        if stat.S_ISLNK(st.st_mode):
             raise ValueError(f"refusing to install: {current} is a symlink (harness dirs must be real directories).")
-    if os.path.lexists(current) and not os.path.isdir(current):
-        raise ValueError(f"refusing to install: {current} is not a directory.")
+        if not stat.S_ISDIR(st.st_mode):
+            raise ValueError(f"refusing to install: {current} is not a directory.")
+
+
+def _check_real_dir_in_repo(directory: Path, base: Path, base_real: Path, verb: str) -> None:
+    """Fail closed (ValueError) unless `directory` is a real directory inside `base_real`."""
+    dir_real = _real(directory)
+    try:
+        st_dir = os.lstat(directory)
+    except FileNotFoundError as exc:
+        raise ValueError(f"refusing to {verb} {directory}: not a directory inside {base}.") from exc
+    except OSError as exc:
+        raise ValueError(f"refusing to {verb} {directory}: it could not be checked ({exc}).") from exc
+    if stat.S_ISLNK(st_dir.st_mode) or not stat.S_ISDIR(st_dir.st_mode) or not dir_real.is_relative_to(base_real):
+        raise ValueError(f"refusing to {verb} {directory}: not a directory inside {base}.")
+
+
+def _lstat_regular_in_repo(path: Path, base: Path, base_real: Path, verb: str) -> None:
+    """Fail closed (ValueError) unless `path` is a real regular file with real dir ancestors in `base`."""
+    if path.is_relative_to(base):
+        cur = base
+        for part in path.relative_to(base).parts[:-1]:
+            cur = cur / part
+            try:
+                st_dir = os.lstat(cur)
+            except OSError as exc:
+                raise ValueError(f"refusing to {verb} {path}: {cur} could not be checked ({exc}).") from exc
+            if stat.S_ISLNK(st_dir.st_mode):
+                raise ValueError(
+                    f"refusing to {verb} {path}: {cur} is a symlink (harness dirs must be real directories)."
+                )
+            if not stat.S_ISDIR(st_dir.st_mode):
+                raise ValueError(f"refusing to {verb} {path}: {cur} is not a directory.")
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError as exc:
+        raise ValueError(f"refusing to install: agent file {path} is missing.") from exc
+    except OSError as exc:
+        raise ValueError(f"refusing to {verb} {path}: it could not be checked ({exc}).") from exc
+    if stat.S_ISLNK(st.st_mode):
+        if not _real(path).is_relative_to(base_real):
+            raise ValueError(f"refusing to {verb} {path}: it is a symlink resolving outside {base}.")
+        raise ValueError(f"refusing to {verb} {path}: it is a symlink (agent files must be generated regular files).")
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"refusing to {verb} {path}: not a regular file.")
+    if not _real(path).is_relative_to(base_real):
+        raise ValueError(f"refusing to {verb} {path}: it resolves outside {base}.")
 
 
 def _select_agent_files(repo: Path, agents_dir: Path, cfg: Mapping[str, Any]) -> tuple[list[Path], list[Path]]:
     """`(files to ship, entries skipped)` of the harness agents dir: `<n>.md` per configured agent.
 
     ValueError (before any write) when cfg names no agents or an invalid name, when the agents dir
-    or a configured agent file resolves outside the repo, when an agent file is missing, a symlink
-    (even in-repo: tune.py writes regular files, so a link could only smuggle in another file such
-    as an ignored `.env.local`) or not a regular file, or when the agents dir cannot be listed.
+    or a configured agent file resolves outside the repo, when an agent file is missing, unreadable,
+    a symlink (even in-repo: tune.py writes regular files, so a link could only smuggle in another
+    file such as an ignored `.env.local`) or not a regular file, or when the agents dir cannot be
+    listed.
     """
     agents = cfg.get("agents") if isinstance(cfg, Mapping) else None
     if not isinstance(agents, Mapping) or not agents:
@@ -146,17 +203,9 @@ def _select_agent_files(repo: Path, agents_dir: Path, cfg: Mapping[str, Any]) ->
         if not isinstance(name, str) or not _AGENT_NAME.fullmatch(name):
             raise ValueError(f"refusing to install: {name!r} is not a valid agent name.")
         wanted[f"{name}.md"] = agents_dir / f"{name}.md"
-    if not _real(agents_dir).is_relative_to(repo_real) or not os.path.isdir(agents_dir):
-        raise ValueError(f"refusing to copy {agents_dir}: not a directory inside {repo}.")
+    _check_real_dir_in_repo(agents_dir, repo, repo_real, "copy")
     for path in wanted.values():
-        if not os.path.lexists(path):
-            raise ValueError(f"refusing to install: agent file {path} is missing.")
-        if not _real(path).is_relative_to(repo_real):
-            raise ValueError(f"refusing to copy {path}: it resolves outside {repo}.")
-        if os.path.islink(path):
-            raise ValueError(f"refusing to copy {path}: it is a symlink (agent files must be generated regular files).")
-        if not os.path.isfile(path):
-            raise ValueError(f"refusing to copy {path}: not a regular file.")
+        _lstat_regular_in_repo(path, repo, repo_real, "copy")
     try:
         entries = sorted(os.listdir(agents_dir))
     except OSError as exc:
@@ -168,17 +217,31 @@ def _select_agent_files(repo: Path, agents_dir: Path, cfg: Mapping[str, Any]) ->
 def _real(path: Path) -> Path:
     """`path.resolve()` that fails closed (symlink loop / unreadable) with ValueError."""
     try:
-        return Path(path).resolve()
+        return Path(path).resolve(strict=True)
+    except FileNotFoundError:
+        try:
+            return Path(path).resolve(strict=False)
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(f"refusing to install: {path} cannot be resolved ({exc}).") from exc
     except (OSError, RuntimeError) as exc:
         raise ValueError(f"refusing to install: {path} cannot be resolved ({exc}).") from exc
 
 
 def _copy_agent_files(src_dir: Path, files: list[Path], dst_dir: Path, repo: Path) -> None:
     """Copy the selected agent files into a fresh `dst_dir` (dir metadata as `copytree` does)."""
+    repo_real = _real(repo)
+    _check_real_dir_in_repo(src_dir, repo, repo_real, "copy")
+    for path in files:
+        _lstat_regular_in_repo(path, repo, repo_real, "copy")
     dst_dir.mkdir()
     for path in files:
+        _lstat_regular_in_repo(path, repo, repo_real, "copy")
         _install_lib.copy_plugin_entry(path, dst_dir / path.name, repo, None)
-    shutil.copystat(src_dir, dst_dir)
+    _check_real_dir_in_repo(src_dir, repo, repo_real, "copy")
+    try:
+        shutil.copystat(src_dir, dst_dir, follow_symlinks=False)
+    except OSError as exc:
+        raise ValueError(f"refusing to copy {src_dir}: metadata could not be copied ({exc}).") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -230,33 +293,66 @@ def custom_agent_files(repo_root: Path, name: str) -> list[Path]:
 # ---------------------------------------------------------------------------
 # Validation (remaining plugin.json rules; allow-lists and hook floor are core)
 # ---------------------------------------------------------------------------
+def _regular_file_problem(
+    base: Path, rel_parts: tuple[str, ...], label: str, *, anchor: Path | None = None
+) -> str | None:
+    """Error mentioning `label` unless `base/rel_parts` is a non-symlink regular file under `anchor`."""
+    cur = base
+    for idx, part in enumerate(rel_parts):
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            return f"{label} does not exist."
+        except NotADirectoryError:
+            return f"{label} must be a regular file."
+        except OSError as exc:
+            return f"{label} could not be checked ({exc})."
+        if stat.S_ISLNK(st.st_mode):
+            return f"{label} path must not contain a symlink."
+        if idx < len(rel_parts) - 1 and not stat.S_ISDIR(st.st_mode):
+            return f"{label} parent is not a directory."
+    if not stat.S_ISREG(st.st_mode):
+        return f"{label} must be a regular file."
+    try:
+        anchor_real = _real(anchor if anchor is not None else base)
+        path_real = _real(cur)
+    except ValueError as exc:
+        return f"{label} cannot be resolved ({exc})."
+    if not path_real.is_relative_to(anchor_real):
+        return f"{label} resolves outside expected root."
+    return None
+
+
 def _logo_problem(logo: Any, layout: Mapping[str, Path]) -> str | None:
     if not isinstance(logo, str) or not logo or logo.startswith("/") or "://" in logo:
         return "'logo' must be a relative file path inside the plugin."
     parts = Path(logo).parts
-    if any(p in ("", ".", "..") for p in parts) or "\\" in logo:
+    if not parts or any(p in ("", ".", "..") for p in parts) or "\\" in logo:
         return "'logo' must be a relative file path inside the plugin."
     source = layout.get(parts[0])
     if source is None:
         return f"Logo file is not part of the installed plugin: {logo}"
-    path = source.joinpath(*parts[1:])
-    if not path.is_file():
-        return f"Logo file does not exist: {logo}"
-    return None
+    return _regular_file_problem(source.parent, (source.name, *parts[1:]), f"Logo file {logo}", anchor=source)
 
 
 def validate(repo_root: Path, cfg: Mapping[str, Any], overlay: Mapping[str, Any], report: Any) -> None:
     """Remaining `plugin.json` checks: logo (resolved via `plugin_layout`), prompts, brand names."""
-    root = Path(repo_root)
     rel = (_HARNESS_REL / _MANIFEST).as_posix()
-    path = root / _HARNESS_REL / _MANIFEST
-    if not path.is_file():
-        report.error(rel, "Missing required plugin.json manifest.")
+    try:
+        root = _real(Path(repo_root))
+    except ValueError as exc:
+        report.error(rel, f"Cannot resolve repository root for plugin.json: {exc}")
         return
+    manifest_problem = _regular_file_problem(root, (_HARNESS_REL / _MANIFEST).parts, f"plugin.json manifest ({rel})")
+    if manifest_problem:
+        report.error(rel, manifest_problem)
+        return
+    path = root / _HARNESS_REL / _MANIFEST
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        report.error(rel, f"Invalid JSON: {exc}")
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+        report.error(rel, f"Invalid JSON in plugin.json: {exc}")
         return
     if not isinstance(data, dict):
         report.error(rel, "plugin.json root must be a JSON object.")
