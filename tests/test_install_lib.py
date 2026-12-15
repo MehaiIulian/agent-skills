@@ -143,11 +143,25 @@ class VerbatimGuardTests(unittest.TestCase):
         "_trusted_deny": "9c55b278f3252bce7820a34d553cca1bdefc7565220b8de63ca155f47cf55a6b",
         "_check_plain_destinations": "97c78421dcd537c015e10bb53b9c18e2b532b79c096b2cb655fdc352886aa1d3",
     }
+    # The only intended deviations from the originals, as (current, original) text: undone before
+    # hashing, so any other edit still breaks the pin. U11 verifier r1 F-1: skill copies skip `.git`.
+    DEVIATIONS = {
+        "_install_dir_entry": (
+            "            shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*SKILL_COPY_IGNORED))\n",
+            "            shutil.copytree(\n"
+            '                src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")\n'
+            "            )\n",
+        ),
+    }
 
     def test_br_12_guard_sources_are_verbatim(self) -> None:
         for name, digest in self.VERBATIM.items():
             with self.subTest(function=name):
                 source = inspect.getsource(getattr(lib, name))
+                if name in self.DEVIATIONS:
+                    current, original = self.DEVIATIONS[name]
+                    self.assertEqual(source.count(current), 1)
+                    source = source.replace(current, original)
                 self.assertEqual(hashlib.sha256(source.encode("utf-8")).hexdigest(), digest)
 
     def test_br_5_constants_equal_install(self) -> None:
@@ -836,10 +850,6 @@ class PassThroughAndCopyTests(unittest.TestCase):
         self.assertEqual((out / "skills" / "alias.md").read_text(encoding="utf-8"), "readme\n")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @unittest.skipUnless(HAS_GIT, "git is required")
 class ClaudeDestinationTests(unittest.TestCase):
     """D17 (U6 security r1 M1): `check_claude_destination` refuses a Claude Code install base at
@@ -1123,3 +1133,44 @@ class ClaudeTargetContentsU11Tests(unittest.TestCase):
             lib.check_claude_destination(self.skill, self.repo, user_scope=True)
         self.assertIn(f"git directory {foreign / '.git'}", str(ctx.exception))
         self.assertNotIn("(via", str(ctx.exception))  # the base is resolved first
+
+
+@unittest.skipUnless(HAS_GIT, "git is required")
+class SkillCopyIgnoresGitTests(unittest.TestCase):
+    """U11 verifier r1 F-1 / security r2 L-5: a copy install never takes a `.git` entry (directory,
+    file or symlink) from a skill source, so the M-1 target check never refuses its own output."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        self.clone = self.root / "clone"
+        (self.clone / "vendor" / "sub").mkdir(parents=True)
+        (self.clone / "SKILL.md").write_text("---\nname: clone\n---\n", encoding="utf-8")
+        (self.clone / "vendor" / "a.txt").write_text("a\n", encoding="utf-8")
+        git(self.clone, "init", "-q")
+        (self.clone / "vendor" / "sub" / ".git").write_text("gitdir: /nonexistent\n", encoding="utf-8")
+        os.symlink(self.clone / ".git", self.clone / "vendor" / ".git")
+        self.link = self.root / "skills" / "clone"
+        self.link.parent.mkdir()
+        os.symlink(self.clone, self.link)  # a git clone symlinked into skills/<name>
+
+    def test_f_1_copy_install_skips_every_git_entry_and_installs_twice(self) -> None:
+        before = tree_hash(self.clone)
+        dst = self.root / "out" / "skills" / "clone"
+        for _ in range(2):
+            lib.check_claude_targets([(dst, False)], self.root / "nowhere")
+            lib._install_dir_entry(self.link, dst, "copy", dry_run=False, force=False)
+            found = [Path(d, n) for d, ds, fs in os.walk(dst) for n in ds + fs if n == ".git"]
+            self.assertEqual(found, [])
+        self.assertEqual((dst / "vendor" / "a.txt").read_text(encoding="utf-8"), "a\n")
+        self.assertTrue((dst / "vendor" / "sub").is_dir())
+        self.assertEqual(tree_hash(self.clone), before)
+
+    def test_f_1_skill_copy_filter_names_git(self) -> None:
+        ignore = shutil.ignore_patterns(*lib.SKILL_COPY_IGNORED)
+        self.assertEqual(ignore(".", [".git", "__pycache__", "x.pyc", "SKILL.md"]), {".git", "__pycache__", "x.pyc"})
+
+
+if __name__ == "__main__":
+    unittest.main()

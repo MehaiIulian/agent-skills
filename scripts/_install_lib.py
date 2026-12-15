@@ -25,6 +25,9 @@ if str(SCRIPT_DIR) not in sys.path:
 PLUGIN_NAME = "agent-skills"
 # Claude Code-only files (".claude", "CLAUDE.md") never ship inside the Antigravity plugin copy.
 PLUGIN_IGNORED_ENTRIES = {".git", "__pycache__", ".aidlc", "tests", ".pytest_cache", ".claude", "CLAUDE.md"}
+# U11 verifier r1 F-1 / security r2 L-5: a skill copy never takes a `.git` entry (file, directory
+# or symlink) from its source, so the M-1 target check never refuses an install's own output.
+SKILL_COPY_IGNORED = (".git", "__pycache__", "*.pyc")
 COMPONENT_DIRS = ("skills", "agents", "rules")
 # Marks the AI-DLC gate_guard hook (same string as install.CLAUDE_HOOK_MARKER).
 GATE_GUARD_MARKER = "scripts/hooks/gate_guard.py"
@@ -97,9 +100,7 @@ def _install_dir_entry(
         if (src / "plugin.json").is_file():
             _copy_filtered_tree(src, dst)
         else:
-            shutil.copytree(
-                src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
-            )
+            shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*SKILL_COPY_IGNORED))
     return f"{method}: {dst}"
 
 

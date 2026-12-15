@@ -272,10 +272,6 @@ class EffectiveAgent(unittest.TestCase):
         self.assertEqual(_harness.effective_agent("verifier", no_floor, {}, {"tools"})["tools"], ["read_file"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PublicFreeze(unittest.TestCase):
     """R2-7 (U6 verifier r2): `_harness.freeze` is the public deep-freeze used by tune.py."""
 
@@ -292,3 +288,7 @@ class PublicFreeze(unittest.TestCase):
         text = (SCRIPTS_DIR / "tune.py").read_text(encoding="utf-8")
         self.assertIn("_harness.freeze(", text)
         self.assertNotIn("_harness._freeze(", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1476,6 +1476,87 @@ class ClaudeCodeTargetContentsCliTests(unittest.TestCase):
         proc = self.run_cli("tune.py", "--repo-root", str(self.src), "apply", f"--project={shared / 'proj'}")
         self.assertIn("lies inside the layout source", proc.stderr)
 
+    def assert_runs(self, script: str, *args: str) -> str:
+        proc = self.run_cli(script, *args)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return proc.stdout
+
+    def assert_no_git_entry(self, root: Path) -> None:
+        found = [Path(d, n) for d, ds, fs in os.walk(root) for n in ds + fs if n == ".git"]
+        self.assertEqual(found, [], root)
+
+    def test_f_1_git_entries_in_skill_sources_are_never_copied(self) -> None:
+        clone = self.case / "ext"  # a skill source that is a git clone, symlinked into skills/ext
+        clone.mkdir()
+        (clone / "SKILL.md").write_text("---\nname: ext\ndescription: x\n---\n", encoding="utf-8")
+        _git("init", "-q", str(clone))
+        _git("add", "-A", cwd=clone)
+        _git("commit", "-q", "-m", "ext", cwd=clone)
+        link = self.src / "skills" / "ext"
+        os.symlink(clone, link)
+        self.addCleanup(link.unlink)
+        vendor = self.src / "skills" / "workflow" / "vendor"
+        self.addCleanup(shutil.rmtree, vendor)
+        self.plant_nested_repo(self.src / "skills" / "workflow")  # untracked nested clone vendor/lib
+        (vendor / "sub").mkdir()
+        (vendor / "sub" / ".git").write_text("gitdir: ../lib/.git\n", encoding="utf-8")  # a .git file
+        os.symlink(clone / ".git", vendor / ".git")  # a .git symlink
+        before = (_tree_hash(self.src), _tree_hash(clone))
+        names = sorted(d.name for d in (self.src / "skills").iterdir() if (d / "SKILL.md").is_file())
+        self.assertIn("ext", names)
+        plain = self.case / "plain"  # no manifest: the plain project install path
+        plain.mkdir()
+        runs = {"user": ("--scope=user",), "plain": (f"--project={plain}",),
+                "manifest": (f"--project={self.proj}", f"--skills={','.join(names)}")}
+        bases = {"user": self.user, "plain": plain / ".claude", "manifest": self.proj / ".claude"}
+        for name in ("user", "user", "plain", "plain", "manifest", "manifest"):
+            with self.subTest(install=name):
+                self.assert_runs("install.py", "claude-code", *runs[name])
+                for base in bases.values():
+                    self.assert_no_git_entry(base)
+        for base in bases.values():
+            self.assertEqual((base / "skills/workflow/vendor/lib/a.txt").read_text(encoding="utf-8"), "mine\n")
+            self.assertTrue((base / "skills/ext/SKILL.md").is_file())
+        self.assertTrue((self.proj / ".claude/aidlc-managed.json").is_file())
+        for mode in ((), ("--check",)):  # a source `.git` is no drift (F-1 in `_tree_hashes`)
+            with self.subTest(sync=mode):
+                out = self.assert_runs("tune.py", "--repo-root", str(self.src), "apply", f"--project={self.proj}", *mode)
+                self.assertIn("is in sync", out)
+                for base in bases.values():
+                    self.assert_no_git_entry(base)
+        for name in ("manifest", "plain", "user"):
+            with self.subTest(uninstall=name):
+                self.assert_runs("install.py", "claude-code", runs[name][0], "--uninstall")
+                self.assertFalse((bases[name] / "skills/workflow").exists())
+        self.assertEqual((_tree_hash(self.src), _tree_hash(clone)), before)
+
+    def test_f_3_symlink_to_a_repo_inside_a_target_skill_dir_is_not_followed(self) -> None:
+        outside = self.case / "outside"
+        outside.mkdir()
+        (outside / "keep.txt").write_text("keep\n", encoding="utf-8")
+        _git("init", "-q", str(outside))
+        _git("add", "-A", cwd=outside)
+        _git("commit", "-q", "-m", "outside", cwd=outside)
+        before = _tree_hash(outside)
+        for args in (("--scope=user",), (f"--project={self.proj}",)):
+            with self.subTest(args=args):
+                base = self.user if args[0] == "--scope=user" else self.proj / ".claude"
+                self.assert_runs("install.py", "claude-code", *args)
+                os.symlink(outside, base / "skills" / "workflow" / "linked")
+                self.assert_runs("install.py", "claude-code", *args)  # walk does not follow the link
+                self.assertFalse((base / "skills/workflow/linked").exists())
+                os.symlink(outside, base / "skills" / "workflow" / "linked")
+                self.assert_runs("install.py", "claude-code", *args, "--uninstall")
+                self.assertEqual(_tree_hash(outside), before)
+        self.assertEqual((outside / "keep.txt").read_text(encoding="utf-8"), "keep\n")
+
+    def test_f_3_nested_bare_git_dir_inside_a_target_skill_dir_is_refused(self) -> None:
+        bare = self.user / "skills" / "workflow" / "vendor" / "store"
+        bare.parent.mkdir(parents=True)
+        _git("init", "-q", "--bare", str(bare))
+        self.assert_install_refused_in_every_mode("--scope=user", reason=f"it contains the git directory {bare}")
+        self.assertTrue((bare / "HEAD").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
