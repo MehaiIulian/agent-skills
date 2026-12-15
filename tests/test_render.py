@@ -21,6 +21,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import _render  # noqa: E402
+sys.path.insert(0, str(REPO_ROOT / "tests"))
 import _install_helpers as H  # noqa: E402
 from _frontmatter import TUNING_END_MARKER, TUNING_START_MARKER, parse_frontmatter  # noqa: E402
 

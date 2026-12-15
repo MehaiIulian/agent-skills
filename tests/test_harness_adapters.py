@@ -18,6 +18,7 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+sys.path.insert(0, str(REPO_ROOT / "tests"))
 import _install_helpers as H  # noqa: E402
 
 # The PreToolUse matcher of the Claude Code overlay (was install.CLAUDE_HOOK_FILE_MATCHER).

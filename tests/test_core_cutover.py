@@ -557,6 +557,36 @@ class NoAdapterImportInCoreTestsTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.strip(), "[]")
 
+    def test_running_this_module_loads_no_adapter_in_the_test_process(self) -> None:
+        """Verifier R2-1: every other test of this module runs in one child; it loads no adapter."""
+        code = (
+            "import io, json, sys, unittest; sys.path[:0] = [sys.argv[1], sys.argv[2]]\n"
+            "import test_core_cutover as m\n"
+            "suite = unittest.TestSuite(t for s in unittest.defaultTestLoader.loadTestsFromModule(m) for t in s\n"
+            "                           if not isinstance(t, m.NoAdapterImportInCoreTestsTests))\n"
+            "res = unittest.TextTestRunner(stream=io.StringIO()).run(suite)\n"
+            "print(json.dumps({'run': res.testsRun, 'failed': [str(t) for t, _ in res.failures + res.errors],\n"
+            "                  'adapters': sorted(x for x in sys.modules if x.startswith('_aidlc_adapter_'))}))\n")
+        proc = subprocess.run([sys.executable, "-c", code, str(ROOT / "tests"), str(ROOT / "scripts")],
+                              capture_output=True, text=True, env=H.git_env(), check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        result = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(result["adapters"], [])
+        self.assertGreater(result["run"], 40)
+        self.assertEqual(result["failed"], [])
+
+
+class DottedImportTests(unittest.TestCase):
+    """Verifier R2-5: every test module imports by dotted name (`python -m unittest tests.<module>`)."""
+
+    def test_every_test_module_imports_by_dotted_name(self) -> None:
+        env = {k: v for k, v in H.git_env().items() if not k.startswith("PYTHON")}
+        for name in sorted(p.stem for p in (ROOT / "tests").glob("test_*.py")):
+            with self.subTest(module=name):  # one process each: an earlier import never helps a later one
+                proc = subprocess.run([sys.executable, "-c", f"import tests.{name}"], cwd=ROOT,
+                                      capture_output=True, text=True, env=env, check=False)
+                self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+
 
 class ToolClassTablesTests(unittest.TestCase):
     """Security L4: the D16 lock tables in `_tuning` equal the core capability classes."""
@@ -660,9 +690,9 @@ class CoreNeutralAgentsValidationTests(_RepoCopyCase):
     runtime frontmatter on the generated harnesses/antigravity/agents/*.md (core check)."""
 
     def _errors(self) -> list[dict]:
-        import validate
-
-        return [f for f in validate.run_validation(self.repo).findings if f["severity"] == "error"]
+        # A child process: validate's adapter phase must never load adapter code here (BR-13, R2-1).
+        proc = self.run_cli("validate.py", "--repo-root", str(self.repo), "--json")
+        return [f for f in json.loads(proc.stdout)["findings"] if f["severity"] == "error"]
 
     def test_repo_copy_is_clean(self) -> None:
         self.assertEqual(self._errors(), [])

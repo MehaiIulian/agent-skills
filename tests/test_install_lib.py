@@ -26,6 +26,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import _install_lib as lib  # noqa: E402
+sys.path.insert(0, str(REPO_ROOT / "tests"))
 import _install_helpers as H  # noqa: E402
 
 HAS_GIT = shutil.which("git") is not None

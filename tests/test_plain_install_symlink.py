@@ -30,6 +30,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import install  # noqa: E402
+sys.path.insert(0, str(REPO_ROOT / "tests"))
 import _install_helpers as H  # noqa: E402
 
 # Last commit before this guard (fix/plain-install-symlink-guard): the golden "old" installer.
