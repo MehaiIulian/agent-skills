@@ -2,7 +2,7 @@
 
 ## 1. Tuning Recipes (`scripts/tune.py`)
 
-All tuning changes live in [config/config.json](../config/config.json) and propagate via `scripts/tune.py` to the generated files `agents/*.md` (frontmatter + `<!-- AIDLC:TUNING:START/END -->` block) and [rules/gates.md](../rules/gates.md). Never hand-edit the generated parts; `python3 scripts/tune.py apply --check` reports drift.
+All tuning changes live in [config/config.json](../config/config.json) (the Antigravity execution policy in the Antigravity overlay, see below) and propagate via `scripts/tune.py` to the generated files `agents/*.md` (frontmatter + `<!-- AIDLC:TUNING:START/END -->` block), [rules/gates.md](../rules/gates.md) and each adapter's generated artifacts (`harnesses/antigravity/agents/*.md`, `.claude/settings.json`, and `.claude/agents/*.md` when that directory exists). Never hand-edit the generated parts; `python3 scripts/tune.py apply --check` reports drift.
 
 - **Switch gate strictness**:
   ```bash
@@ -25,17 +25,24 @@ All tuning changes live in [config/config.json](../config/config.json) and propa
   python3 scripts/tune.py tune-agent researcher --model flash_lite
   python3 scripts/tune.py tune-agent developer --instruction "Prefer table-driven unit tests."
   ```
+- **Set an agent's Antigravity command execution policy** (`off`, `auto`, `eager`, `sandbox`; also accepted by `create-agent`):
+  ```bash
+  python3 scripts/tune.py tune-agent developer --exec-policy sandbox
+  ```
+  The value is stored as `commandExecutionPolicy` under `agent_runtime.agents.<name>` in [harnesses/antigravity/overlay.json](../harnesses/antigravity/overlay.json), not in `config/config.json` (an `--exec-policy`-only change leaves `config.json` untouched). Core bounds it before any write: `researcher`, `verifier` and `security` accept only `sandbox` or `off` (anything else exits 1, nothing changed), and `auto` / `eager` on other roles print a warning.
 - **Disable an agent without deleting it**:
   ```bash
   python3 scripts/tune.py tune-agent security --disable
   ```
   Disabling writes `mainAgent: false` and `subagent: false` into `agents/security.md` while keeping your config and prose intact. Re-enable later with `--enable`.
 - **Inspect or reset**: `python3 scripts/tune.py show` prints the active profile; `python3 scripts/tune.py reset` restores [config/defaults.json](../config/defaults.json) and re-applies it.
-  - Custom agents (from `create-agent`, i.e. in the current config but not in defaults) lose their config entry, and reset deletes their `agents/<name>.md` and, when the repo has a `.claude/agents/` role install, the generated `.claude/agents/<name>.md`, printing one `Removed custom agent file <path> (not in defaults).` line per file. Symlinks and special files are never deleted; they are reported as a warning.
+  - Custom agents (from `create-agent`, i.e. in the current config but not in defaults) lose their config entry, and reset deletes their `agents/<name>.md`, the generated `harnesses/antigravity/agents/<name>.md` and, when the repo has a `.claude/agents/` role install, the generated `.claude/agents/<name>.md`, printing one `Removed custom agent file <path> (not in defaults).` line per file. Symlinks and special files are never deleted: when one of these files is a symlink or special file, reset is refused (`Error: reset refused, nothing changed: ...`, exit 1).
   - `python3 scripts/tune.py reset --keep-custom-agents` keeps custom agents registered (and their files), while built-in agents and all governance/orchestration settings are still reset. It cannot be combined with `--project`, and `--yes` is accepted only with `--project`; both mistakes exit `1` with an `Error:` message.
   - Files in `agents/` that were never registered in config are left in place and listed in a warning.
 
-Model tiers (`inherit`, `flash_lite`, `flash`, `pro`) are Antigravity's. In Claude Code, [CLAUDE.md](../CLAUDE.md) maps them when it spawns a role.
+Model tiers (`inherit`, `flash_lite`, `flash`, `pro`) are Antigravity's. For Claude Code they are mapped by the tier map in [harnesses/claude-code/overlay.json](../harnesses/claude-code/overlay.json) (`pro` → `opus`, `flash` / `flash_lite` → `haiku`, `inherit` kept).
+
+Writing `tune.py` commands (plain `apply` included, even when nothing changed) refuse a symlinked or read-only target before writing anything (`refused to write <path>: ...`, exit 1); `apply --check` only reads. A failure after the first write is rolled back, and the error says `rollback incomplete: <files> could not be restored, restore them by hand` when that is not possible.
 
 ## 2. Per-Project Volume
 
@@ -70,12 +77,12 @@ Only Claude Code project installs read project tuning; user-scope installs and t
 
 ## 4. The Lifecycle Hook (`hooks.json`)
 
-[hooks.json](../hooks.json) defines `gate-guard`, **enabled by default for Antigravity**. Antigravity runs plugin hook commands from the plugin root, so the command stays the relative `python3 ./scripts/hooks/gate_guard.py`. Once installed, it runs in every Antigravity project, but it stays silent (`{}`) on `SessionStart`, `PreInvocation` and `PreToolUse` in any project with no `.aidlc/state.json`, `.aidlc/profile.json` or `.aidlc/tuning.json`; a project with only a `tuning.json` gets just the one-line project-tuning notice on `SessionStart`. At volume `0` with no active run, `SessionStart` shows only the one-line `[AI-DLC volume 0/4 (off) ...]` notice (plus the project-tuning line when a `tuning.json` exists). With several workspace roots, the root holding the AI-DLC state decides (its volume and tuning are the ones read, and the message names that root); without state, the first root with a volume profile decides (else the first root). Where AI-DLC is present:
+[harnesses/antigravity/hooks.json](../harnesses/antigravity/hooks.json) defines `gate-guard`, **always on for Antigravity**; installs place it at the plugin root. Antigravity runs plugin hook commands from the plugin root, so the command stays the relative `python3 ./scripts/hooks/gate_guard.py`. Once installed, it runs in every Antigravity project, but it stays silent (`{}`) on `SessionStart`, `PreInvocation` and `PreToolUse` in any project with no `.aidlc/state.json`, `.aidlc/profile.json` or `.aidlc/tuning.json`; a project with only a `tuning.json` gets just the one-line project-tuning notice on `SessionStart`. At volume `0` with no active run, `SessionStart` shows only the one-line `[AI-DLC volume 0/4 (off) ...]` notice (plus the project-tuning line when a `tuning.json` exists). With several workspace roots, the root holding the AI-DLC state decides (its volume and tuning are the ones read, and the message names that root); without state, the first root with a volume profile decides (else the first root). Where AI-DLC is present:
 - **`SessionStart`**: Injects the active `.aidlc/state.json` summary (phase, mode, depth, active units, volume, project tuning, pending rollback review), or the project's volume when no run is active (the run is missing or completed). It also reports the project tuning in `.aidlc/tuning.json` (`[Project tuning: ...]`, flagged when it changed since the run started, or `[Project tuning unreadable: ...]`), and for an active run an `[AUDIT INTEGRITY WARNING]` when `.aidlc/audit/audit.jsonl` fails hash-chain verification.
 - **`PreInvocation`**: Injects the context-rotation reminder (record a Context-Pointer Handoff via `scripts/state.py record-handoff`) once `initialNumSteps` reaches `orchestration.max_steps_before_handoff` or the estimated transcript size reaches `orchestration.context_rotation_threshold_pct` of `orchestration.context_window_token_budget`. It fires only for an active (not completed) run, at any volume including `0`, or for a profile at level 1-4 with no run yet or only a completed one; with no active run it stays silent at volume `0` or without a profile.
 - **`PreToolUse` (`write_file|edit_file`)**: Asks for confirmation (`{"decision": "ask"}`) before editing files outside `.aidlc/` while a rollback review is pending, during Inception when the mode's `inception_to_construction` gate is not `auto`, and (except documentation) during Operation.
 
-To turn it off, change `"enabled": true` to `"enabled": false` inside [hooks.json](../hooks.json) and run `python3 scripts/validate.py`.
+The file is held to a core hook floor (`_harness.HOOK_FLOOR`, checked by `python3 scripts/validate.py` and before every `install.py antigravity`): exactly the one `gate-guard` key with `"enabled": true`, the three events above with a `PreToolUse` matcher that includes `write_file` and `edit_file`, a timeout of 10 to 60 seconds and the fixed command `python3 ./scripts/hooks/gate_guard.py`. Setting `"enabled": false` is therefore an error (`gate-guard.enabled: must be true`) and the install refuses. To quiet the hook in a project, set its volume to `0` (one-line notice); projects without `.aidlc/` never hear from it.
 
 ### Claude Code
 
@@ -88,7 +95,7 @@ python3 scripts/install.py claude-code --scope project --project /path/to/repo -
 
 Hooks are opt-in, so a plain `--uninstall` leaves them in place; remove them with `--only hooks --uninstall` (or add `--with-hooks` to a full uninstall). User-scope and other-project installs write the absolute path of `gate_guard.py`; only a project-scope install into this repository uses `$CLAUDE_PROJECT_DIR`.
 
-This repository ships the hooks enabled for Claude Code in [.claude/settings.json](../.claude/settings.json). Claude Code stays opt-in everywhere else (`--with-hooks` or `--only hooks`); the Antigravity hook in `hooks.json` is enabled by default.
+This repository ships the hooks enabled for Claude Code in [.claude/settings.json](../.claude/settings.json). Claude Code stays opt-in everywhere else (`--with-hooks` or `--only hooks`); the Antigravity hook in `harnesses/antigravity/hooks.json` is always on.
 
 ## 5. Adding New Skills and Binding Them
 
@@ -111,4 +118,4 @@ python3 scripts/install.py claude-code --scope user
 python3 scripts/install.py antigravity --scope user
 ```
 
-Add `--dry-run` to preview. Use `--uninstall` with the same target/scope flags to cleanly remove installed files (Claude Code hooks are removed only with `--only hooks --uninstall`). Inside this repository, Claude Code needs no install: it reads [CLAUDE.md](../CLAUDE.md), the generated roles in `.claude/agents/` and the hooks in `.claude/settings.json`.
+Add `--dry-run` to preview. Use `--uninstall` with the same target/scope flags to cleanly remove installed files (Claude Code hooks are removed only with `--only hooks --uninstall`). Inside this repository, Claude Code reads [CLAUDE.md](../CLAUDE.md) and the tracked hooks in `.claude/settings.json`; the roles in `.claude/agents/` are a gitignored output, created once with `python3 scripts/install.py claude-code --scope project --project . --only agents`.
