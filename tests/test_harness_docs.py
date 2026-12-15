@@ -6,9 +6,10 @@ Checks README.md, docs/architecture.md, docs/customization-guide.md and both har
 READMEs: every relative link (and every heading anchor into a Markdown file) resolves from
 the doc's own directory, both harness READMEs carry the `## Optimizations` ledger header,
 the Claude Code bootstrap command, the Antigravity legacy-symlink upgrade note and the
-FR-21 release-checklist probe commands are documented, and every flag the docs pass to
-`install.py` or `check_harness_scope.py` exists in that CLI's `--help`. The CLIs run only
-as `--help` subprocesses; no adapter is imported.
+FR-21 release-checklist probe commands are documented, every flag the docs pass to
+`install.py` or `check_harness_scope.py` exists in that CLI's `--help`, and every documented
+`tune.py` / `check_install_parity.py` subcommand and its flags exist in `<cli> --help` and
+`<cli> <subcommand> --help`. The CLIs run only as `--help` subprocesses; no adapter is imported.
 """
 
 from __future__ import annotations
@@ -69,8 +70,8 @@ def _section(text: str, heading: str) -> str:
     return match.group(1) if match else ""
 
 
-def _help(script: str) -> str:
-    proc = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / script), "--help"],
+def _help(script: str, *subcommand: str) -> str:
+    proc = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / script), *subcommand, "--help"],
                           cwd=REPO_ROOT, capture_output=True, text=True, timeout=60, check=False)
     assert proc.returncode == 0, f"{script} --help exited {proc.returncode}: {proc.stderr}"
     return proc.stdout
@@ -173,6 +174,31 @@ class DocumentedFlagsTest(unittest.TestCase):
         for flag in ("--harness", "--base", "--head", "--repo", "--report"):
             self.assertIn(flag, help_text)
         self.assertIn("{antigravity,claude-code}", help_text)
+
+    SUBCOMMAND_CLIS = {"tune.py": r"scripts/tune\.py", "check_install_parity.py": r"scripts/check_install_parity\.py"}
+
+    def test_documented_subcommands_and_flags_exist(self) -> None:
+        for script, pattern in self.SUBCOMMAND_CLIS.items():
+            top_help = _help(script)
+            choices = re.search(r"\{([a-z,-]+)\}", top_help)
+            self.assertIsNotNone(choices, f"{script} --help lists no subcommands")
+            subcommands = set(choices.group(1).split(","))
+            global_flags = set(re.findall(r"(--[a-z][a-z-]*)", top_help))
+            used: dict[str, set[str]] = {}
+            for doc in DOCS:
+                text = _text(doc).replace("\\\n", " ")  # join shell line continuations
+                for match in re.finditer(rf"python3 {pattern}[ \t]+([a-z][a-z-]*)([^\n`]*)", text):
+                    flags = used.setdefault(match.group(1), set())
+                    flags.update(re.findall(r"(?<![\w-])(--[a-z][a-z-]*)", match.group(2)))
+            with self.subTest(script=script):
+                self.assertTrue(used, f"no documented {script} subcommands found")
+                self.assertEqual(sorted(set(used) - subcommands), [])
+            for sub, flags in sorted(used.items()):
+                if sub not in subcommands:
+                    continue
+                known = global_flags | set(re.findall(r"(--[a-z][a-z-]*)", _help(script, sub)))
+                with self.subTest(script=script, subcommand=sub):
+                    self.assertEqual(sorted(flags - known), [])
 
 
 if __name__ == "__main__":
