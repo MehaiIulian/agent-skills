@@ -6,12 +6,25 @@ on:
   pull_request:
     branches: [main]
 
+# NFR-9: least privilege. The job only reads the repository.
+permissions:
+  contents: read
+
+# bash -eo pipefail: any non-zero exit fails the step (FR-10).
+defaults:
+  run:
+    shell: bash
+
 jobs:
   validate-and-test:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Full history: the harness parity suites compare against PHASE1_BASE (5e3f338).
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -23,6 +36,22 @@ jobs:
           python3 scripts/validate.py
           python3 scripts/evals.py validate
           python3 scripts/tune.py apply --check
+
+      - name: Install the four OC-1 targets into temp dirs
+        run: |
+          mkdir -p "$RUNNER_TEMP/oc1/home-claude-code-user" "$RUNNER_TEMP/oc1/home-claude-code-project" "$RUNNER_TEMP/oc1/home-antigravity-user" "$RUNNER_TEMP/oc1/home-antigravity-project" "$RUNNER_TEMP/oc1/proj-claude-code" "$RUNNER_TEMP/oc1/proj-antigravity"
+          HOME="$RUNNER_TEMP/oc1/home-claude-code-user" python3 scripts/install.py claude-code --scope user
+          HOME="$RUNNER_TEMP/oc1/home-claude-code-project" python3 scripts/install.py claude-code --scope project --project "$RUNNER_TEMP/oc1/proj-claude-code" --with-hooks
+          HOME="$RUNNER_TEMP/oc1/home-antigravity-user" python3 scripts/install.py antigravity --scope user
+          HOME="$RUNNER_TEMP/oc1/home-antigravity-project" python3 scripts/install.py antigravity --scope project --project "$RUNNER_TEMP/oc1/proj-antigravity"
+
+      - name: Harness isolation check
+        run: python3 scripts/check_install_parity.py isolation
+
+      # Core security tests first, alone, in a process that imports no harness code (N3).
+      - name: Core security tests
+        working-directory: tests
+        run: python3 -m unittest -v test_harness_policy test_overlay_validation test_harness_registry test_install_invariants test_adapter_static test_core_cutover
 
       - name: Run unit test suite
         run: python3 -m unittest discover -v tests
