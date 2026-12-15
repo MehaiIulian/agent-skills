@@ -56,11 +56,6 @@ def load_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def save_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-
-
 def apply_config(
     repo_root: Path,
     cfg_path: Path | None = None,
@@ -216,27 +211,81 @@ def stray_generated_agent_files(repo_root: Path, cfg: dict[str, Any]) -> list[st
     return sorted(out)
 
 
-def _snapshot(path: Path) -> tuple[bytes, int] | None | bool:
-    """(bytes, mode) of a regular file, None if absent, True for anything tune never writes."""
+class RollbackIncomplete(ValueError):
+    """A global write failed and some files could not be restored (security N1)."""
+
+
+def _rel_path(repo_root: Path, path: Path) -> str:
+    for root in (repo_root, repo_root.resolve()):
+        with contextlib.suppress(ValueError):
+            return path.relative_to(root).as_posix()
+    return str(path)
+
+
+def _snapshot(path: Path) -> tuple[bytes, int] | None:
+    """(bytes, mode) of a regular file, None if absent; ValueError for anything else."""
     try:
         st = path.lstat()
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(st.st_mode):
-        return True
+        raise ValueError("not a regular file (symlink or special file)")
     return path.read_bytes(), stat.S_IMODE(st.st_mode)
 
 
-def _restore(saved: dict[Path, Any]) -> None:
+def _preflight(
+    repo_root: Path, targets: set[Path], removals: tuple[Path, ...]
+) -> tuple[dict[Path, tuple[bytes, int] | None], list[Path]]:
+    """Snapshot every target before anything is written; refuse what tune could not write and
+    restore safely (security N1, N2): a symlink or special file, a read-only file (removals only
+    need their directory), or a missing, symlinked or read-only nearest directory. Returns the
+    snapshots and the directories a write would create, deepest first (removed on rollback)."""
+    saved: dict[Path, tuple[bytes, int] | None] = {}
+    created: set[Path] = set()
+    for path in sorted(targets, key=str):
+        rel = _rel_path(repo_root, path)
+        try:
+            saved[path] = _snapshot(path)
+        except ValueError as exc:
+            raise ValueError(f"refused to write {rel}: {exc}") from None
+        if saved[path] is not None and path not in removals and not os.access(path, os.W_OK):
+            raise ValueError(f"refused to write {rel}: the file is not writable")
+        parent = path.parent
+        while not os.path.lexists(parent):
+            created.add(parent)
+            parent = parent.parent
+        if parent.is_symlink() or not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+            raise ValueError(f"refused to write {rel}: {_rel_path(repo_root, parent)} is not a writable directory")
+    return saved, sorted(created, key=lambda d: len(d.parts), reverse=True)
+
+
+def _restore(repo_root: Path, saved: dict[Path, tuple[bytes, int] | None], created: list[Path]) -> list[str]:
+    """Put every snapshot back (temp file + os.replace, original mode), remove the files and
+    directories the failed write created; return what could not be restored (security N1)."""
+    failed: list[str] = []
     for path, state in saved.items():
-        with contextlib.suppress(OSError):
+        try:
             if state is None:
-                if path.is_file() and not path.is_symlink():
+                if os.path.lexists(path):
                     path.unlink()
-            elif state is not True:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(state[0])
-                os.chmod(path, state[1])
+            elif _current(path) != state:
+                _replace_bytes(path, state[0], state[1])
+        except OSError:
+            failed.append(_rel_path(repo_root, path))
+    for directory in created:
+        try:
+            if os.path.lexists(directory):
+                directory.rmdir()
+        except OSError:
+            failed.append(_rel_path(repo_root, directory))
+    return failed
+
+
+def _current(path: Path) -> tuple[bytes, int] | None:
+    try:
+        return _snapshot(path)
+    except (ValueError, OSError):
+        return None
 
 
 def _commit_global(
@@ -248,7 +297,9 @@ def _commit_global(
     The adapters' artifacts are planned against `cfg` (the config about to be saved) and the
     overlay about to be written, so a refused path, a refused `.claude/settings.json` or an
     adapter error raises ValueError before config.json, the overlay, agents/, rules/gates.md or
-    any artifact is touched. Should a write fail after that, every touched file is restored.
+    any artifact is touched; so does a target tune could not write or restore (`_preflight`).
+    Should a write fail after that, every touched file is restored, or RollbackIncomplete names
+    the ones that were not.
     """
     overlays = None
     if overlay_write is not None:
@@ -260,7 +311,7 @@ def _commit_global(
     targets |= {full for _, full, _ in artifacts}
     if overlay_write is not None:
         targets.add(overlay_write[0])
-    saved = {path: _snapshot(path) for path in targets}
+    saved, created = _preflight(repo_root, targets, removals)
     try:
         if cfg_text is not None:
             _atomic_write(cfg_path, cfg_text)
@@ -270,7 +321,11 @@ def _commit_global(
             path.unlink()
         _, changed = apply_config(repo_root)
     except Exception as exc:  # noqa: BLE001 - restore, then fail closed without a traceback
-        _restore(saved)
+        failed = _restore(repo_root, saved, created)
+        if failed:
+            raise RollbackIncomplete(
+                f"{exc}; rollback incomplete: {', '.join(failed)} could not be restored, "
+                "restore them by hand (e.g. from version control)") from exc
         raise ValueError(f"{exc} (every change was rolled back)") from exc
     return changed
 
@@ -411,7 +466,7 @@ def cmd_set_mode(repo_root: Path, args: argparse.Namespace) -> int:
     try:
         changed = _commit_global(repo_root, cfg, cfg_text=_json_text(cfg))
     except Exception as exc:  # noqa: BLE001 - FR-7: exit 1, nothing written, no traceback
-        return _err(f"Error: governance mode not changed, nothing written: {exc}")
+        return _commit_error(exc, f"Error: governance mode not changed, nothing written: {exc}")
     print(f"Set governance mode to '{args.mode}'. Synced {len(changed)} file(s).")
     return 0
 
@@ -464,7 +519,7 @@ def cmd_set_orchestration(repo_root: Path, args: argparse.Namespace) -> int:
     try:
         changed = _commit_global(repo_root, cfg, cfg_text=_json_text(cfg))
     except Exception as exc:  # noqa: BLE001 - FR-7: exit 1, nothing written, no traceback
-        return _err(f"Error: orchestration settings not changed, nothing written: {exc}")
+        return _commit_error(exc, f"Error: orchestration settings not changed, nothing written: {exc}")
     print(f"Updated orchestration settings. Synced {len(changed)} file(s).")
     return 0
 
@@ -573,7 +628,7 @@ def cmd_tune_agent(repo_root: Path, args: argparse.Namespace) -> int:
     try:
         changed = _commit_global(repo_root, cfg, cfg_text=cfg_text, overlay_write=overlay_write)
     except Exception as exc:  # noqa: BLE001 - FR-7: exit 1, nothing written, no traceback
-        return _err(f"Error: agent '{args.name}' not tuned, nothing changed: {exc}")
+        return _commit_error(exc, f"Error: agent '{args.name}' not tuned, nothing changed: {exc}")
     if warning:
         print(f"Warning: {warning}", file=sys.stderr)
     print(f"Tuned agent '{args.name}'. Synced {len(changed)} file(s).")
@@ -646,7 +701,7 @@ def cmd_create_agent(repo_root: Path, args: argparse.Namespace) -> int:
         overlay_write = _prepare_ag_runtime(repo_root, cfg, lambda cur: {**cur, name: entry})
         changed = _commit_global(repo_root, cfg, cfg_text=_json_text(cfg), overlay_write=overlay_write)
     except Exception as exc:  # noqa: BLE001 - FR-7: exit 1, nothing written, no traceback
-        return _err(f"Error: agent '{name}' not created, nothing changed: {exc}")
+        return _commit_error(exc, f"Error: agent '{name}' not created, nothing changed: {exc}")
     if warning:
         print(f"Warning: {warning}", file=sys.stderr)
     print(f"Created agent '{name}' and synced {len(changed)} file(s).")
@@ -733,10 +788,14 @@ def _atomic_write(path: Path, text: str) -> None:
         umask = os.umask(0)
         os.umask(umask)
         mode = 0o666 & ~umask
+    _replace_bytes(path, text.encode("utf-8"), mode)
+
+
+def _replace_bytes(path: Path, data: bytes, mode: int) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
         os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
@@ -814,8 +873,9 @@ def _safe_agent_file(repo_root: Path, name: str, rel_dir: str = "agents") -> Pat
     return agent_file
 
 
-def _core_custom_file(repo_root: Path, name: str, warnings: list[str]) -> list[Path]:
-    """agents/<name>.md for reset if it is a regular file directly in agents/ (else a warning)."""
+def _core_custom_file(repo_root: Path, name: str) -> list[Path]:
+    """agents/<name>.md for reset if it is a regular file directly in agents/; ValueError (reset
+    refused before any write, security N2) for a symlink, a special file or a symlinked agents/."""
     rel = f"agents/{name}.md"
     agent_file = _safe_agent_file(repo_root, name)
     if agent_file is not None:
@@ -823,11 +883,10 @@ def _core_custom_file(repo_root: Path, name: str, warnings: list[str]) -> list[P
     agents_dir = repo_root / "agents"
     candidate = agents_dir / f"{name}.md"
     if agents_dir.is_symlink():
-        warnings.append(f"Warning: refused to remove {rel}: the agents directory is a symlink. "
-                        "Review and remove it manually.")
-    elif candidate.exists() or candidate.is_symlink():
-        warnings.append(f"Warning: refused to remove {rel}: not a regular file directly inside agents/ "
-                        "(symlink or special file). Review and remove it manually.")
+        raise ValueError(f"refused to remove {rel}: the agents directory is a symlink")
+    if candidate.exists() or candidate.is_symlink():
+        raise ValueError(f"refused to remove {rel}: not a regular file directly inside agents/ "
+                         "(symlink or special file)")
     return []
 
 
@@ -922,13 +981,13 @@ def cmd_reset(repo_root: Path, args: argparse.Namespace) -> int:
                     warnings.append(f"Warning: skipped custom agent {name!r}: name is not lowercase kebab-case.")
                     continue
                 # agents/<name>.md (core source) plus every adapter's generated custom-agent files.
-                removals += _core_custom_file(repo_root, name, warnings)
+                removals += _core_custom_file(repo_root, name)
                 removals += _adapter_custom_files(repo_root, name)
         cfg_text = _json_text(new_cfg) if args.keep_custom_agents else defaults_path.read_text(encoding="utf-8")
         changed = _commit_global(repo_root, new_cfg, cfg_text=cfg_text, overlay_write=overlay_write,
                                  removals=tuple(removals))
     except Exception as exc:  # noqa: BLE001 - FR-7: exit 1, nothing written or deleted, no traceback
-        return _err(f"Error: reset refused, nothing changed: {exc}")
+        return _commit_error(exc, f"Error: reset refused, nothing changed: {exc}")
 
     root = repo_root.resolve()
     for path in removals:
@@ -973,6 +1032,11 @@ PATH_OPTIONS = ("--project", "--repo-root")  # kept out of the tuning history
 def _err(message: str) -> int:
     print(message, file=sys.stderr)
     return 1
+
+
+def _commit_error(exc: Exception, message: str) -> int:
+    """`message` (it says nothing changed) unless the rollback was incomplete (security N1)."""
+    return _err(f"Error: {exc}" if isinstance(exc, RollbackIncomplete) else message)
 
 
 def _print_errors(heading: str, errors: list[str]) -> int:

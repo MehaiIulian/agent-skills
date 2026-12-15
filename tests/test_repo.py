@@ -351,19 +351,19 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             except (OSError, NotImplementedError) as exc:  # pragma: no cover - platform dependent
                 self.skipTest(f"symlinks unsupported: {exc}")
 
+            config_before = (copy_root / "config" / "config.json").read_bytes()
             p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
-            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            # Security N2 (supersedes the U6 r1 warning): refused before any write, nothing changed.
+            self.assertEqual(p_reset.returncode, 1, msg=p_reset.stdout + p_reset.stderr)
             # The target outside the repo is never touched or deleted.
             self.assertTrue(outside.is_file())
             self.assertEqual(outside.read_text(encoding="utf-8"), "precious content\n")
-            # The symlink is refused (left as-is, not followed) with a warning.
+            # The symlink is refused (left as-is, not followed).
             self.assertTrue(agent_file.is_symlink())
             self.assertNotIn("Removed custom agent file agents/schema-migrator.md", p_reset.stdout)
-            self.assertIn("agents/schema-migrator.md", p_reset.stderr)
-            self.assertEqual(
-                (copy_root / "config" / "config.json").read_text(encoding="utf-8"),
-                (copy_root / "config" / "defaults.json").read_text(encoding="utf-8"),
-            )
+            self.assertIn("refused to remove agents/schema-migrator.md", p_reset.stderr)
+            self.assertIn("nothing changed", p_reset.stderr)
+            self.assertEqual((copy_root / "config" / "config.json").read_bytes(), config_before)
 
     def _add_unsafe_custom_agents(self, copy_root: Path, tmp: str) -> list[str]:
         """Register custom agents whose names must never become file paths."""
@@ -461,12 +461,14 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             target = outside_dir / "schema-migrator.md"
             original = target.read_text(encoding="utf-8")
 
+            config_before = (copy_root / "config" / "config.json").read_bytes()
             p_reset = run_script("scripts/tune.py", "--repo-root", str(copy_root), "reset")
-            self.assertEqual(p_reset.returncode, 0, msg=p_reset.stdout + p_reset.stderr)
+            # Security N2: writes never go through a symlinked agents/; refused, nothing changed.
+            self.assertEqual(p_reset.returncode, 1, msg=p_reset.stdout + p_reset.stderr)
             self.assertTrue(target.is_file())
             self.assertEqual(target.read_text(encoding="utf-8"), original)
-            # Only the regular generated .claude/agents/ copy may go; the symlinked source stays.
-            self.assertNotIn("Removed custom agent file agents/", p_reset.stdout)
+            self.assertEqual((copy_root / "config" / "config.json").read_bytes(), config_before)
+            self.assertNotIn("Removed custom agent file", p_reset.stdout)
             self.assertIn("agents/schema-migrator.md", p_reset.stderr)
             self.assertIn("agents directory is a symlink", p_reset.stderr)
 

@@ -379,6 +379,115 @@ class TuneWriteSafetyTests(_RepoCopyCase):
         self.assertNotIn("Traceback", proc.stderr)
         self.assertEqual(_tree_hash(self.repo.parent), before)
 
+    def plant_late_failure(self, action: str) -> None:
+        """The Antigravity adapter behaves until config.json on disk changed, i.e. after tune wrote it."""
+        path = self.repo / _AG_ADAPTER_REL
+        path.write_text(path.read_text(encoding="utf-8") + (
+            "\n\n_LATE_ORIGINAL = generated_artifacts\n_LATE_CFG = []\n"
+            "def generated_artifacts(repo_root, cfg, overlay):\n"
+            "    out = dict(_LATE_ORIGINAL(repo_root, cfg, overlay))\n"
+            "    now = (Path(repo_root) / 'config' / 'config.json').read_bytes()\n"
+            "    _LATE_CFG.append(now)\n"
+            "    if now == _LATE_CFG[0]:\n"
+            "        return out\n"
+            f"    {action}\n"), encoding="utf-8")
+
+    def assert_rolled_back(self, before: str, *args: str) -> subprocess.CompletedProcess[str]:
+        proc = self.tune(*args)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("every change was rolled back", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(_tree_hash(self.repo.parent), before)
+        return proc
+
+    def assert_refused_before_writing(self, marker: str, *args: str) -> None:
+        before = _tree_hash(self.repo.parent)
+        proc = self.tune(*args)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stderr, r"(?m)^Error: ")
+        self.assertIn(marker, proc.stderr)
+        self.assertNotIn("rolled back", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(_tree_hash(self.repo.parent), before)
+
+    def test_r2_2_failure_while_writing_adapter_artifacts_restores_agents_gates_and_artifacts(self) -> None:
+        """Verifier R2-2: the last Antigravity artifact cannot be encoded, after agents/, gates.md and
+        earlier artifacts were written; every one is restored byte-exact."""
+        self.plant_late_failure("out[max(out, key=str)] = 'x\\udc80\\n'\n    return out")
+        self.assert_rolled_back(_tree_hash(self.repo.parent), "set-mode", "strict")
+
+    def test_r2_2_failure_after_reset_removals_restores_the_removed_files(self) -> None:
+        proc = self.tune("create-agent", "perf-auditor", "--description", "x y.", "--phase", "construction")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.plant_late_failure("raise RuntimeError('planted late failure')")
+        self.assert_rolled_back(_tree_hash(self.repo.parent), "reset")
+        self.assertTrue((self.repo / "agents/perf-auditor.md").is_file())
+
+    def test_r2_3_directories_created_by_the_failed_write_are_removed(self) -> None:
+        shutil.rmtree(self.repo / "harnesses/antigravity/agents")
+        self.plant_late_failure("out[max(out, key=str)] = 'x\\udc80\\n'\n    return out")
+        self.assert_rolled_back(_tree_hash(self.repo.parent), "set-mode", "strict")
+        self.assertFalse(os.path.lexists(self.repo / "harnesses/antigravity/agents"))
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores file modes")
+    def test_n1_failed_restore_reports_rollback_incomplete(self) -> None:
+        config_dir = self.repo / "config"
+        self.addCleanup(os.chmod, config_dir, 0o755)
+        self.plant_late_failure("__import__('os').chmod(Path(repo_root) / 'config', 0o555)\n"
+                                "    raise RuntimeError('planted late failure')")
+        proc = self.tune("set-mode", "strict")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stderr, r"(?m)^Error: .*planted late failure.*rollback incomplete: config/config\.json")
+        self.assertNotIn("every change was rolled back", proc.stderr)
+        self.assertNotIn("nothing written", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores file modes")
+    def test_n1_read_only_config_and_gates_are_refused_before_writing(self) -> None:
+        for rel in ("config/config.json", "rules/gates.md"):
+            os.chmod(self.repo / rel, 0o444)
+        self.assert_refused_before_writing("config/config.json: the file is not writable", "set-mode", "strict")
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores file modes")
+    def test_n1_new_file_in_a_read_only_directory_is_refused_before_writing(self) -> None:
+        agents = self.repo / "agents"
+        self.addCleanup(os.chmod, agents, 0o755)
+        os.chmod(agents, 0o555)
+        self.assert_refused_before_writing(": agents is not a writable directory",
+                                           "create-agent", "perf-auditor", "--description", "x y.",
+                                           "--phase", "construction")
+
+    def test_n1_n2_symlinked_targets_are_refused_before_writing(self) -> None:
+        for rel in ("config/config.json", "agents/developer.md", "rules/gates.md"):
+            with self.subTest(rel=rel):
+                self.setUp()
+                link = self.repo / rel
+                outside = self.repo.parent / "outside.target"
+                outside.write_bytes(link.read_bytes())
+                link.unlink()
+                link.symlink_to(outside)
+                self.assert_refused_before_writing(f"{rel}: not a regular file", "set-mode", "strict")
+
+    def test_r2_4_reset_refuses_a_non_regular_custom_agent_file(self) -> None:
+        kinds = {"directory": os.mkdir}
+        if hasattr(os, "mkfifo"):
+            kinds["fifo"] = os.mkfifo
+        for kind, make in kinds.items():
+            with self.subTest(kind=kind):
+                self.setUp()
+                proc = self.tune("create-agent", "perf-auditor", "--description", "x y.", "--phase", "construction")
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                target = self.repo / "harnesses/antigravity/agents/perf-auditor.md"
+                target.unlink()
+                make(target)
+                before = _tree_hash(self.repo.parent)
+                proc = self.tune("reset")
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("refused to remove harnesses/antigravity/agents/perf-auditor.md: not a regular file",
+                              proc.stderr)
+                self.assertIn("nothing changed", proc.stderr)
+                self.assertEqual(_tree_hash(self.repo.parent), before)
+
 
 _AG_ADAPTER_REL = Path("harnesses/antigravity/adapter.py")
 
@@ -610,6 +719,8 @@ def _tree_hash(path: Path) -> str:
                 digest.update(f"L {rel} -> {os.readlink(full)}\n".encode())
             elif full.is_dir():
                 digest.update(f"D {rel}\n".encode())
+            elif not full.is_file():
+                digest.update(f"S {rel}\n".encode())  # FIFO or other special file: never opened
             else:
                 digest.update(f"F {rel} ".encode() + hashlib.sha256(full.read_bytes()).digest() + b"\n")
     return digest.hexdigest()
