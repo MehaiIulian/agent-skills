@@ -1360,5 +1360,122 @@ class TuneDoesNotImportInstallTests(unittest.TestCase):
         self.assertNotIn("from install", text)
 
 
+class ClaudeCodeTargetContentsCliTests(unittest.TestCase):
+    """U11 security r1 through the CLI, one tree hash over the whole temp root: a nested repository
+    inside an existing skill dir (M-1) and a directory at an agent file target (L-1) refuse user
+    install/uninstall, project install and `tune.py apply --project` sync; a `--target-dir` base
+    that contains the (nested worktree) source repo is refused while `--project <main>` still runs
+    (L-2); `tune.py apply --project` refuses a project inside a layout source (L-4).
+
+    Layout: `<tmp>/src` (a git repo copy of this repo), `<tmp>/src/.claude/worktrees/x` (a linked
+    worktree nested in it); each test works in `<tmp>/<test>/{home,proj}`.
+    """
+
+    MODES = ClaudeCodeDestinationCliTests.MODES
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.tmp = Path(cls._tmp.name).resolve()
+        cls.src = cls.tmp / "src"
+        shutil.copytree(ROOT, cls.src, symlinks=True,
+                        ignore=shutil.ignore_patterns(".git", "__pycache__", ".aidlc", "*.pyc", "worktrees"))
+        _git("init", "-q", str(cls.src))
+        _git("add", "-A", cwd=cls.src)
+        _git("commit", "-q", "-m", "source", cwd=cls.src)
+        cls.nested_wt = cls.src / ".claude" / "worktrees" / "x"
+        _git("worktree", "add", "-q", str(cls.nested_wt), cwd=cls.src)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def setUp(self) -> None:
+        self.case = self.tmp / self._testMethodName
+        self.home = self.case / "home"
+        self.user = self.home / ".claude"
+        self.proj = self.case / "proj"
+        self.user.mkdir(parents=True)
+        self.proj.mkdir()
+        self.addCleanup(shutil.rmtree, self.case)
+
+    def run_cli(self, script: str, *args: str, repo: Path | None = None) -> subprocess.CompletedProcess[str]:
+        env = {k: v for k, v in H.git_env().items() if not k.startswith("PYTHON")}
+        env["HOME"] = str(self.home)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        return subprocess.run([sys.executable, str((repo or self.src) / "scripts" / script), *args],
+                              capture_output=True, text=True, env=env, check=False, cwd=self.case)
+
+    def assert_refused(self, script: str, *args: str, reason: str, repo: Path | None = None) -> None:
+        before = _tree_hash(self.tmp)
+        proc = self.run_cli(script, *args, repo=repo)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn(reason, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(_tree_hash(self.tmp), before, args)
+
+    def assert_install_refused_in_every_mode(self, *args: str, reason: str, repo: Path | None = None) -> None:
+        for mode in self.MODES:
+            with self.subTest(args=args, mode=mode):
+                self.assert_refused("install.py", "claude-code", *args, *mode, reason=reason, repo=repo)
+
+    def assert_sync_refused(self, project: Path, reason: str) -> None:
+        for mode in ((), ("--check",), ("--dry-run",)):
+            with self.subTest(sync=str(project), mode=mode):
+                self.assert_refused("tune.py", "--repo-root", str(self.src), "apply", f"--project={project}",
+                                    *mode, reason=reason)
+
+    def plant_nested_repo(self, skill_dir: Path) -> Path:
+        lib = skill_dir / "vendor" / "lib"
+        lib.mkdir(parents=True)
+        (lib / "a.txt").write_text("mine\n", encoding="utf-8")
+        _git("init", "-q", str(lib))
+        _git("add", "-A", cwd=lib)
+        _git("commit", "-q", "-m", "nested", cwd=lib)
+        return lib
+
+    def test_m_1_nested_repo_in_a_user_skill_dir_refuses_install_and_uninstall(self) -> None:
+        lib = self.plant_nested_repo(self.user / "skills" / "workflow")
+        self.assert_install_refused_in_every_mode("--scope=user", reason=f"a .git entry at {lib / '.git'}")
+        self.assertTrue((lib / ".git").is_dir())
+
+    def test_m_1_nested_repo_in_a_project_skill_dir_refuses_install_and_sync(self) -> None:
+        names = sorted(d.name for d in (self.src / "skills").iterdir() if (d / "SKILL.md").is_file())
+        proc = self.run_cli("install.py", "claude-code", f"--project={self.proj}", f"--skills={','.join(names)}")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        lib = self.plant_nested_repo(self.proj / ".claude" / "skills" / "workflow")
+        reason = f"a .git entry at {lib / '.git'}"
+        self.assert_install_refused_in_every_mode(f"--project={self.proj}", reason=reason)  # manifest plan
+        self.assert_sync_refused(self.proj, reason)
+        plain = self.case / "plain"  # no manifest: the plain project install path
+        lib = self.plant_nested_repo(plain / ".claude" / "skills" / "workflow")
+        self.assert_install_refused_in_every_mode(f"--project={plain}", reason=f"a .git entry at {lib / '.git'}")
+
+    def test_l_1_directory_at_an_agent_file_target_refuses_install_and_uninstall(self) -> None:
+        agent = self.user / "agents" / "developer.md"
+        agent.mkdir(parents=True)
+        (agent / "keep.txt").write_text("keep\n", encoding="utf-8")
+        self.assert_install_refused_in_every_mode("--scope=user", reason="not a regular file")
+        self.assertEqual((agent / "keep.txt").read_text(encoding="utf-8"), "keep\n")
+        self.assertFalse((self.user / "skills").exists())
+
+    def test_l_2_target_dir_containing_the_nested_worktree_source_is_refused(self) -> None:
+        self.assert_install_refused_in_every_mode(
+            f"--target-dir={self.src / '.claude'}", reason="contains the source repository", repo=self.nested_wt)
+        proc = self.run_cli("install.py", "claude-code", f"--project={self.src}", "--dry-run", repo=self.nested_wt)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)  # project scope unchanged
+
+    def test_l_4_tune_sync_refuses_a_project_inside_a_layout_source(self) -> None:
+        shared = self.case / "shared" / "ext"
+        (shared / "proj").mkdir(parents=True)
+        (shared / "SKILL.md").write_text("---\nname: ext\n---\n", encoding="utf-8")
+        link = self.src / "skills" / "ext"
+        os.symlink(shared, link)
+        self.addCleanup(link.unlink)
+        self.assert_sync_refused(shared / "proj", "refusing to install into or remove")
+        proc = self.run_cli("tune.py", "--repo-root", str(self.src), "apply", f"--project={shared / 'proj'}")
+        self.assertIn("lies inside the layout source", proc.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

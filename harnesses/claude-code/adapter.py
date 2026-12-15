@@ -700,7 +700,9 @@ def sync_project(
     if is_self_install(repo_root, project, "project", None):
         return True, [SELF_INSTALL_NOTE]
     _check_project_base(project, base)
-    _install_lib.check_claude_destination(base, repo_root, project=project)  # D17
+    _install_lib.check_claude_destination(  # D17
+        base, repo_root, project=project, layout_sources=_iter_skills(repo_root),
+    )
     manifest = _load_manifest(base)
     if manifest is None:
         return True, [

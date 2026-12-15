@@ -534,15 +534,44 @@ def _is_regular_file(path: Path) -> bool:
         raise ValueError(f"refusing to use {path}: it could not be checked ({exc}).") from exc
 
 
+def _is_git_dir(node: Path) -> bool:
+    """git's own test for a git directory: a `HEAD` file plus `objects/` and `refs/` directories."""
+    return _is_regular_file(node / "HEAD") and _is_dir(node / "objects") and _is_dir(node / "refs")
+
+
 def _enclosing_git_dir(real: Path) -> Path | None:
-    """The first of `real` and its existing ancestors that looks like a git directory (git's own
-    test: a `HEAD` file plus `objects/` and `refs/` directories), else None. Catches any
-    repository's `.git`, a bare repository or a linked worktree's git dir under the common dir."""
+    """The first of `real` and its existing ancestors that looks like a git directory, else None.
+    Catches any repository's `.git`, a bare repository or a linked worktree's git dir under the
+    common dir."""
     for node in (real, *real.parents):
         if _lstat_id(node) is None or not _is_dir(node):
             continue
-        if _is_regular_file(node / "HEAD") and _is_dir(node / "objects") and _is_dir(node / "refs"):
+        if _is_git_dir(node):
             return node
+    return None
+
+
+def _git_dir_label(git_dir: Path) -> str:
+    """L-4: the resolved git dir, plus the path it was reached through when that differs."""
+    resolved = _resolve(git_dir)
+    return str(resolved) if resolved == git_dir else f"{resolved} (via {git_dir})"
+
+
+def _nested_git_entry(real: Path) -> str | None:
+    """M-1: walk the real directory `real` (symlinks never followed) and describe the first `.git`
+    entry (file, directory or symlink) or git directory found below it, else None. A directory
+    that cannot be listed fails closed with ValueError."""
+
+    def fail(exc: OSError) -> None:
+        raise ValueError(f"refusing to use {real}: {exc.filename} could not be checked ({exc}).") from exc
+
+    for dirpath, dirnames, filenames in os.walk(real, onerror=fail, followlinks=False):
+        if ".git" in dirnames or ".git" in filenames:
+            return f"it contains a .git entry at {Path(dirpath, '.git')} (a repository, not an AI-DLC entry)"
+        for name in dirnames:
+            node = Path(dirpath, name)
+            if not os.path.islink(node) and _is_git_dir(node):
+                return f"it contains the git directory {node}"
     return None
 
 
@@ -563,7 +592,9 @@ def check_claude_destination(
     over the existing ancestors (D12 helpers). Refused: a base inside any git directory, the
     source repo's git common dir or an ancestor of it, a base that is or lies inside the source
     repo or a layout source (except the self-install `<repo>/.claude` with `project=<repo>`), and,
-    outside project scope, a real directory containing a `.git` entry (a repository root).
+    outside project scope, a real directory containing a `.git` entry (a repository root). An
+    explicit `--target-dir` base (neither `project` nor `user_scope`) must also not contain the
+    source repo (L-2, e.g. `<main>/.claude` above a nested linked worktree).
 
     D17a: `user_scope=True` (the resolved user `~/.claude`, never `--target-dir`) is exempt like
     `<project>/.claude`: it may be a git repo itself (dotfiles) or an ancestor of the source repo /
@@ -584,11 +615,14 @@ def check_claude_destination(
             refuse(f"it is the git directory {common} or one of its ancestors")
     git_dir = _enclosing_git_dir(real)
     if git_dir is not None:
-        refuse(f"it lies inside the git directory {git_dir}")
+        refuse(f"it lies inside the git directory {_git_dir_label(git_dir)}")
     self_install = project is not None and _resolve(project) == repo and real == repo / ".claude"
     if not self_install:
         if _inside(real, _lstat_id(repo)):
             refuse(f"it is or lies inside the source repository {repo}")
+        if project is None and not user_scope and _inside(repo, real_id):
+            # L-2: an explicit --target-dir base never contains the source repo.
+            refuse(f"it contains the source repository {repo}")
         for source in layout_sources:
             if _inside(real, _resolved_id(source)):
                 refuse(f"it lies inside the layout source {source}")
@@ -609,7 +643,8 @@ def check_claude_targets(
     symlink (resolved fully), `False` for skill entries (a symlink is unlinked, never followed, so
     only the parent is resolved). A target must not be, contain, or lie inside the source repo
     (allowed inside it for the self-install), a layout source, the git common dir or any git
-    directory, and must not be a real directory containing a `.git` entry. Writes nothing.
+    directory; an existing `follow=True` target must be a regular file (L-1), and a real directory
+    target must hold no `.git` entry or git directory at any depth (M-1). Writes nothing.
     """
     repo = _resolve(repo_root)
     repo_id = _lstat_id(repo)
@@ -630,13 +665,18 @@ def check_claude_targets(
             refuse(f"it is, contains or lies inside the git directory {common}")
         git_dir = _enclosing_git_dir(real)
         if git_dir is not None:
-            refuse(f"it lies inside the git directory {git_dir}")
+            refuse(f"it lies inside the git directory {_git_dir_label(git_dir)}")
         for source, source_id in sources:
             if _inside(real, source_id) or _inside(_resolve(source), real_id):
                 refuse(f"it is, contains or lies inside the layout source {source}")
-        if real_id is not None and not os.path.islink(real) and _is_dir(real) \
-                and _lstat_id(real / ".git") is not None:
-            refuse("it contains a .git entry (a repository, not an AI-DLC entry)")
+        if real_id is None:
+            continue
+        if follow and not _is_regular_file(real):
+            refuse("it exists and is not a regular file")  # L-1: a directory, FIFO, socket...
+        if not os.path.islink(real) and _is_dir(real):
+            nested = _nested_git_entry(real)  # M-1: any depth, symlinks never followed
+            if nested is not None:
+                refuse(nested)
 
 
 def tracked_files(repo_root: Path) -> frozenset[str] | None:
