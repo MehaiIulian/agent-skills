@@ -54,6 +54,10 @@ def _freeze(value: Any) -> Any:
     return value
 
 
+# Public deep-freeze for core callers (R2-7): `tune.py` and adapters use this, not `_freeze`.
+freeze = _freeze
+
+
 def thaw(value: Any) -> Any:
     """Deep mutable copy of frozen data (e.g. `load_overlay` output) as plain JSON-ready values.
 

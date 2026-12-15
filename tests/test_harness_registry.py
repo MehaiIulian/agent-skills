@@ -274,3 +274,21 @@ class EffectiveAgent(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PublicFreeze(unittest.TestCase):
+    """R2-7 (U6 verifier r2): `_harness.freeze` is the public deep-freeze used by tune.py."""
+
+    def test_freeze_is_public_and_deep(self) -> None:
+        frozen = _harness.freeze({"a": [1, {"b": {2, 3}}], "c": (4,)})
+        self.assertIsInstance(frozen, __import__("types").MappingProxyType)
+        self.assertEqual(frozen["a"], (1, {"b": frozenset({2, 3})}))
+        self.assertIsInstance(frozen["a"][1], __import__("types").MappingProxyType)
+        with self.assertRaises(TypeError):
+            frozen["x"] = 1  # type: ignore[index]
+        self.assertEqual(_harness.thaw(frozen), {"a": [1, {"b": [2, 3]}], "c": [4]})
+
+    def test_tune_uses_the_public_freeze(self) -> None:
+        text = (SCRIPTS_DIR / "tune.py").read_text(encoding="utf-8")
+        self.assertIn("_harness.freeze(", text)
+        self.assertNotIn("_harness._freeze(", text)

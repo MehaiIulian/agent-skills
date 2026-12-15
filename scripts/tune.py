@@ -305,7 +305,7 @@ def _commit_global(
     """
     overlays = None
     if overlay_write is not None:
-        overlays = {_RUNTIME_HARNESS: _harness._freeze(json.loads(overlay_write[1]))}
+        overlays = {_RUNTIME_HARNESS: _harness.freeze(json.loads(overlay_write[1]))}
     artifacts = _adapter_artifacts(repo_root, cfg, overlays=overlays)
     cfg_path = repo_root / "config" / "config.json"
     targets = {cfg_path, repo_root / "rules" / "gates.md", *removals}
