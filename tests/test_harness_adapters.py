@@ -745,7 +745,7 @@ class TestVolumeRocker(unittest.TestCase):
 
         def message(paths: list[Path]) -> str:
             out = guard_env({"hookEventName": "SessionStart", "workspacePaths": [str(p) for p in paths]})
-            return out["injectSteps"][0]["userMessage"]
+            return out["injectSteps"][0]["systemMessage"]["systemMessage"]
 
         multi = message([a, b])
         self.assertIn(f"AI-DLC volume 0/4 (off) for {b}:", multi)

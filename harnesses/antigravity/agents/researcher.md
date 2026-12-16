@@ -15,7 +15,7 @@ tools:
 skills:
   - skills/requirements-discovery
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 # AI-DLC Researcher (`researcher`)

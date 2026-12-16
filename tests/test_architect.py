@@ -1022,7 +1022,7 @@ class TestArchitectPipelineWiring(unittest.TestCase):
             self.assertIn(token, prompt_src)
 
     def test_pipeline_wave_scheduler_and_file_overlap_helpers(self) -> None:
-        helper_names = {"_norm_unit_path", "_wave_has_file_overlap", "_compute_unit_waves"}
+        helper_names = {"_norm_unit_path", "_wave_has_file_overlap", "_compute_unit_waves", "_chunk_wave"}
         helper_nodes = [
             node
             for node in self.tree.body
@@ -1042,6 +1042,7 @@ class TestArchitectPipelineWiring(unittest.TestCase):
         waves = ns["_compute_unit_waves"](units)
         self.assertEqual([[u["id"] for u in w] for w in waves], [["U0"], ["U1", "U2"], ["U3"]])
         self.assertFalse(ns["_wave_has_file_overlap"](waves[1]))
+        self.assertEqual(ns["_chunk_wave"](["A", "B", "C", "D", "E"], 2), [["A", "B"], ["C", "D"], ["E"]])
 
         # Normalized "./src/x.py" vs "src/x.py" overlap is detected
         self.assertTrue(

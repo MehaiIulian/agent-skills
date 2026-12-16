@@ -1192,7 +1192,12 @@ def load_adapter(repo_root: Path, name: str) -> ModuleType:
     previous = sys.modules.get(module_name)
     sys.modules[module_name] = module
     try:
-        spec.loader.exec_module(module)
+        prev_dont_write = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = prev_dont_write
         _checked(snap, who)
         if getattr(module, "NAME", None) != name:
             raise ValueError(f"{who}: NAME must be {name!r}")

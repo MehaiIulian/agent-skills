@@ -16,7 +16,7 @@ tools:
 skills:
   - skills/code-review
   - skills/systematic-debugging
-inheritMcp: true
+inheritMcp: false
 inheritCustomizations: true
 ---
 

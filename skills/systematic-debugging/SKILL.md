@@ -1,10 +1,10 @@
 ---
 name: systematic-debugging
 description: >-
-  Diagnose bugs and failing tests through a scientific Reproduce-Isolate-
-  Hypothesize-Regression-Fix-Verify loop with an explicit anti-thrashing rule.
-  Use when investigating runtime errors, flaky tests, regressions, or unexpected
-  tool failures.
+  Investigate, find, and fix bugs causing failing tests or runtime errors
+  through a scientific Reproduce-Isolate-Hypothesize-Regression-Fix-Verify loop
+  with an anti-thrashing rule. Use when debugging failing test suites,
+  off-by-one defects, flaky tests, regressions, or unexpected tool failures.
 license: MIT
 metadata:
   phase: construction

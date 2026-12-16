@@ -328,7 +328,7 @@ class TestDeveloperBody(DeveloperTestBase):
         self.assertIn("skills/subagent-orchestration/references/handoff-protocol.md", self.body)
 
     def test_helper_subagent_and_context_rotation_guardrails_documented(self) -> None:
-        self.assertIn("EnableSubagentTools: false", self.body)
+        self.assertIn("enable_subagent_tools: false", self.body)
         self.assertIn("unit's file boundary", self.body)
         self.assertIn("~50%", self.body)
         self.assertIn("`>= 25`", self.body)
@@ -598,6 +598,26 @@ class TestDeveloperConstructionLifecycleAndHooks(unittest.TestCase):
                 "--status",
                 "approved",
             )
+            run_script(
+                "scripts/state.py",
+                "record-handoff",
+                "--project",
+                str(proj),
+                "--from",
+                "verifier",
+                "--to",
+                "orchestrator",
+                "--phase",
+                "construction",
+                "--unit",
+                "U1",
+                "--status",
+                "APPROVED",
+                "--skills",
+                "code-review",
+                "--summary",
+                "Verifier approved U1.",
+            )
             p_ok = run_script(
                 "scripts/state.py",
                 "advance",
@@ -660,7 +680,7 @@ class TestDeveloperConstructionLifecycleAndHooks(unittest.TestCase):
                 stdin_text=json.dumps({"hookEventName": "SessionStart", "cwd": str(proj)}),
             )
             self.assertEqual(p_start.returncode, 0)
-            msg = json.loads(p_start.stdout)["injectSteps"][0]["userMessage"]
+            msg = json.loads(p_start.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("Phase: construction", msg)
             self.assertIn("U1:in_progress", msg)
 

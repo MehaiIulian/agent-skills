@@ -739,18 +739,22 @@ class CoreNeutralAgentsValidationTests(_RepoCopyCase):
         self.assertIn("harnesses/antigravity/overlay.json", hits[0]["message"])
 
     def test_invalid_runtime_value_in_antigravity_agent_is_an_error(self) -> None:
-        for key, bad in (("commandExecutionPolicy: sandbox", "commandExecutionPolicy: eager"),
-                         ("inheritMcp: true", "inheritMcp: maybe"),
-                         ("inheritCustomizations: true", "inheritCustomizations: maybe")):
+        import re as _re
+
+        for key, pat, bad in (
+            ("commandExecutionPolicy", r"commandExecutionPolicy: (?:sandbox|off|auto|eager)", "commandExecutionPolicy: eager"),
+            ("inheritMcp", r"inheritMcp: (?:true|false)", "inheritMcp: maybe"),
+            ("inheritCustomizations", r"inheritCustomizations: (?:true|false)", "inheritCustomizations: maybe"),
+        ):
             with self.subTest(key=key):
                 path = self.repo / "harnesses/antigravity/agents/verifier.md"
                 original = path.read_text(encoding="utf-8")
-                self.assertIn(key, original)
-                path.write_text(original.replace(key, bad, 1), encoding="utf-8")
+                updated, count = _re.subn(pat, bad, original, count=1)
+                self.assertEqual(count, 1, original)
+                path.write_text(updated, encoding="utf-8")
                 try:
-                    field = key.split(":", 1)[0]
                     hits = [e for e in self._errors() if e["file"] == "harnesses/antigravity/agents/verifier.md"
-                            and e["message"].startswith(f"{field}:")]
+                            and e["message"].startswith(f"{key}:")]
                     self.assertEqual(len(hits), 1, self._errors())
                 finally:
                     path.write_text(original, encoding="utf-8")

@@ -442,7 +442,7 @@ class TestHookMultiRootSessionStart(unittest.TestCase):
         out = run_guard({"hookEventName": "SessionStart", "workspacePaths": [str(self.a), str(self.b)]})
         steps = out.get("injectSteps", [])
         self.assertEqual(len(steps), 1, msg=out)
-        return steps[0]["userMessage"]
+        return steps[0]["systemMessage"]["systemMessage"]
 
     def test_fr_12_multi_root_no_state_names_root_and_reports_its_tuning(self) -> None:
         text = self.message()

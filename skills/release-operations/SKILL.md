@@ -1,10 +1,10 @@
 ---
 name: release-operations
 description: >-
-  Execute pre-release verification gates, migration and rollback checks, CI/CD
-  readiness, observability verification, and release checklist preparation in
-  .aidlc/operation/release-checklist.md. Use during AI-DLC Operation before
-  shipping or tagging a release.
+  Verify in .aidlc/state.json that Construction units are approved and ready to
+  clear the Operation release gate, run pre-release migration and rollback
+  checks, verify CI/CD and observability readiness, and prepare
+  .aidlc/operation/release-checklist.md before shipping or tagging a release.
 license: MIT
 metadata:
   phase: operation

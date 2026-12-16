@@ -2,10 +2,10 @@
 name: workflow
 description: >-
   Run an end-to-end AI-Driven Development Life Cycle (AI-DLC) workflow from
-  adaptive triage through Inception, Construction, and Operation with
-  configurable human verification gates and .aidlc/ state tracking. Use when
-  starting, resuming, or managing a structured feature, refactor, or delivery
-  lifecycle.
+  adaptive triage through Inception, Construction, and Operation with human
+  verification gates, .aidlc/ state tracking, and rollback safeguards (triggering
+  rollback back to Inception after max_review_rounds and pausing for user
+  review). Use when starting, resuming, or managing an AI-DLC delivery lifecycle.
 license: MIT
 metadata:
   phase: all

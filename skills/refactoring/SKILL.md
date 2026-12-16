@@ -1,10 +1,11 @@
 ---
 name: refactoring
 description: >-
-  Execute behavior-preserving structural improvements using characterization
-  tests, small reversible steps, and continuous verification without mixing in
-  unrelated feature changes. Use when simplifying complex modules, removing
-  duplication, or paying down technical debt.
+  Refactor complex or monolithic code using behavior-preserving steps,
+  characterization tests, and continuous verification without mixing in new
+  features. Use when simplifying nested conditionals/branches, extracting shared
+  helpers, removing duplication, cleaning up functions while keeping public
+  signatures identical, or paying down technical debt.
 license: MIT
 metadata:
   phase: construction

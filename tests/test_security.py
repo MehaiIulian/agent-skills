@@ -641,6 +641,29 @@ class TestSecurityMultiPhaseGateLifecycle(unittest.TestCase):
                 ).returncode,
                 0,
             )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "record-handoff",
+                    "--project",
+                    str(proj),
+                    "--from",
+                    "verifier",
+                    "--to",
+                    "orchestrator",
+                    "--phase",
+                    "construction",
+                    "--unit",
+                    "U1",
+                    "--status",
+                    "APPROVED",
+                    "--skills",
+                    "code-review",
+                    "--summary",
+                    "Functional tests and unit scope approved by verifier.",
+                ).returncode,
+                0,
+            )
 
             # Construction security CHANGES_REQUESTED blocks verifier advancement
             self.assertEqual(

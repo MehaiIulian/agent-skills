@@ -1,10 +1,11 @@
 ---
 name: incident-postmortem
 description: >-
-  Guide mitigation-first incident response, accurate timeline reconstruction,
-  blameless root-cause and contributing-factor analysis, and concrete preventive
-  action items that feed back into AI-DLC Inception. Use during production
-  incidents or post-incident reviews.
+  Guide mitigation-first incident triage and stabilization during live
+  production outages or post-deploy service regressions, plus timeline
+  reconstruction, blameless root-cause analysis, and preventive follow-ups into
+  AI-DLC Inception. Use when stabilizing failing production services, server
+  errors, or running post-incident reviews.
 license: MIT
 metadata:
   phase: operation

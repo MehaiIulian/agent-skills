@@ -26,12 +26,12 @@ import copy
 import hashlib
 import json
 import os
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from _frontmatter import VALID_ANTIGRAVITY_TOOLS_SET, VALID_MODELS, VALID_MODELS_SET, discover_skills
+from _statelock import atomic_write_json
 
 TUNING_FILE = "tuning.json"
 HISTORY_CAP = 50  # tuning.json keeps the last N changes
@@ -480,18 +480,7 @@ def write_tuning(project: Path, data: dict[str, Any], set_by: str, change: str) 
         stored["skills"] = copy.deepcopy(data["skills"])
     stored.update({"set_by": set_by, "updated_at": now, "history": history[-HISTORY_CAP:]})
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Unique temp file in the same directory (same filesystem, so the rename is atomic and
-    # concurrent writers never share a temp name); removed on any failure.
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{TUNING_FILE}.", suffix=".tmp", dir=path.parent)
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(stored, indent=2) + "\n")
-        tmp.replace(path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    atomic_write_json(path, stored)
     return stored
 
 

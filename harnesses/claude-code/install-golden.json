@@ -13,11 +13,11 @@
       ],
       "files": {
         "<PROJECT>/.claude/agents/architect.md": {
-          "sha256": "036bc48d01c73755d6c6bdbeb9fa90f58b57871981544d53d99927bab9c621d7",
+          "sha256": "f23ecb8d2a461f1722de9d26821e4d6ebced1889f3edead4a8d409049d19de01",
           "type": "file"
         },
         "<PROJECT>/.claude/agents/developer.md": {
-          "sha256": "e2137c136fe420767bf307f0d24c34a1a1fe58fb887c129a9c13d259fc922066",
+          "sha256": "c0617fde8f34e88f4f7c628a49370089774d8b6af248767b1dcd1f2057cd2008",
           "type": "file"
         },
         "<PROJECT>/.claude/agents/operator.md": {
@@ -25,7 +25,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/agents/orchestrator.md": {
-          "sha256": "87920b7e4ecd2603952a8da55bd7a7206d95dc1dd0364da13449b28415e98eb5",
+          "sha256": "bb2a40df0f7635a4b1e64b6021b711f961ff3dee65a0a3461728824fd67dc4cc",
           "type": "file"
         },
         "<PROJECT>/.claude/agents/researcher.md": {
@@ -49,7 +49,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/agent-tuning/SKILL.md": {
-          "sha256": "098d481fb0913a2011819458b911d0af3d0a16dea90f207084c5a8bfadc5a745",
+          "sha256": "27f4c590815c0759e9a8cc09e48ddb2160bb4cad6bf055ec0f125a3c8f83b42e",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/agent-tuning/evals/evals.json": {
@@ -109,7 +109,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/git-pr-workflow/SKILL.md": {
-          "sha256": "ff152e34c579fe026835f5e7691146292ab57c52217380a888a3e3196041b2c3",
+          "sha256": "5978cd999513df101c83ab2b856a428f33d857516ac2843924ea81d68b923d3d",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/git-pr-workflow/evals/evals.json": {
@@ -129,7 +129,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/incident-postmortem/SKILL.md": {
-          "sha256": "0efff786b449bf88742ea0443fe83df9c45c1f441d1f20ff361d592b976937d7",
+          "sha256": "29b9bb5c8e8035d307c687fd960f7cca3af99b1202987c73d50b7870564afd61",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/incident-postmortem/evals/evals.json": {
@@ -185,7 +185,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/refactoring/SKILL.md": {
-          "sha256": "54372214187691db1bd088cad74b63c852a24357f4c668b259a2ad44dd31ca8c",
+          "sha256": "2b88445ef2deebef6debb3bb0ecd10d0b0a0b9f69717d594758741ce433ce99f",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/refactoring/evals/evals.json": {
@@ -205,7 +205,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/release-operations/SKILL.md": {
-          "sha256": "9af7922d48588457c9ce5b7abdc68b7e401baf2c0eb452518b99370322bea24b",
+          "sha256": "9d23154ca7f2a443d0a0f83df0497b80b44a6f1ec1fcc89f53cf1d0e62a01e0d",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/release-operations/evals/evals.json": {
@@ -277,15 +277,15 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/subagent-orchestration/SKILL.md": {
-          "sha256": "dac39c64445975e4360338b0243b9ff2790236cb634772aa9bfc8837e2544b72",
+          "sha256": "e19cfc903f3d7221486b9a0dccbea7b05e2061e08e3ab2d5ced3de510de8f193",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/subagent-orchestration/evals/evals.json": {
-          "sha256": "b076cff02fbf722f6899327c1cc20427041587e56794e4f256871668b52e41a0",
+          "sha256": "2b92c10611b533a5ebe8a6c214647865c3f6ec076b6db5630a1b982374c9191c",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/subagent-orchestration/references/dynamic-subagent-templates.md": {
-          "sha256": "7fb2cbadf3dacc75e9e062975dde860be9fb2f30eb8c96a05090aeecf437b34b",
+          "sha256": "6fa7fbd0506859f6ab2c2bdfaba0fb091bca62df19dc4054cf551e72402ba00b",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/subagent-orchestration/references/handoff-protocol.md": {
@@ -293,7 +293,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/systematic-debugging/SKILL.md": {
-          "sha256": "95846ec852fe7b3c93d1dd8dba513b6d6a2b7a626cc1e792ff7c6a8610bccb58",
+          "sha256": "3635dfa8fbaacc902d7f12567a586ce1c091e25691c58ae2014cc9f3a65de26c",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/systematic-debugging/evals/evals.json": {
@@ -357,7 +357,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/technical-documentation/SKILL.md": {
-          "sha256": "61835c5572dc7e447e6a16bd56a7e3fb7f319c18cc0aa164b2a6b3966af109af",
+          "sha256": "e17a19a66ab7fef2ef1ef95cc8a34c215f9be13dc4fac7d426a4b79b61227ac0",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/technical-documentation/evals/evals.json": {
@@ -385,7 +385,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/workflow/SKILL.md": {
-          "sha256": "facf5baacaf171fc9b125f451f6aef715f16ec3dd147a9ed44b6ebe914112152",
+          "sha256": "998d583c8349d2a1df96fd52dd1df3dbabfcb9ffb3d2dd61dbc506cfcb7c97c1",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/workflow/assets/design-template.md": {
@@ -433,11 +433,11 @@
       ],
       "files": {
         "<HOME>/.claude/agents/architect.md": {
-          "sha256": "036bc48d01c73755d6c6bdbeb9fa90f58b57871981544d53d99927bab9c621d7",
+          "sha256": "f23ecb8d2a461f1722de9d26821e4d6ebced1889f3edead4a8d409049d19de01",
           "type": "file"
         },
         "<HOME>/.claude/agents/developer.md": {
-          "sha256": "e2137c136fe420767bf307f0d24c34a1a1fe58fb887c129a9c13d259fc922066",
+          "sha256": "c0617fde8f34e88f4f7c628a49370089774d8b6af248767b1dcd1f2057cd2008",
           "type": "file"
         },
         "<HOME>/.claude/agents/operator.md": {
@@ -445,7 +445,7 @@
           "type": "file"
         },
         "<HOME>/.claude/agents/orchestrator.md": {
-          "sha256": "87920b7e4ecd2603952a8da55bd7a7206d95dc1dd0364da13449b28415e98eb5",
+          "sha256": "bb2a40df0f7635a4b1e64b6021b711f961ff3dee65a0a3461728824fd67dc4cc",
           "type": "file"
         },
         "<HOME>/.claude/agents/researcher.md": {
@@ -465,7 +465,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/agent-tuning/SKILL.md": {
-          "sha256": "098d481fb0913a2011819458b911d0af3d0a16dea90f207084c5a8bfadc5a745",
+          "sha256": "27f4c590815c0759e9a8cc09e48ddb2160bb4cad6bf055ec0f125a3c8f83b42e",
           "type": "file"
         },
         "<HOME>/.claude/skills/agent-tuning/evals/evals.json": {
@@ -525,7 +525,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/git-pr-workflow/SKILL.md": {
-          "sha256": "ff152e34c579fe026835f5e7691146292ab57c52217380a888a3e3196041b2c3",
+          "sha256": "5978cd999513df101c83ab2b856a428f33d857516ac2843924ea81d68b923d3d",
           "type": "file"
         },
         "<HOME>/.claude/skills/git-pr-workflow/evals/evals.json": {
@@ -545,7 +545,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/incident-postmortem/SKILL.md": {
-          "sha256": "0efff786b449bf88742ea0443fe83df9c45c1f441d1f20ff361d592b976937d7",
+          "sha256": "29b9bb5c8e8035d307c687fd960f7cca3af99b1202987c73d50b7870564afd61",
           "type": "file"
         },
         "<HOME>/.claude/skills/incident-postmortem/evals/evals.json": {
@@ -601,7 +601,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/refactoring/SKILL.md": {
-          "sha256": "54372214187691db1bd088cad74b63c852a24357f4c668b259a2ad44dd31ca8c",
+          "sha256": "2b88445ef2deebef6debb3bb0ecd10d0b0a0b9f69717d594758741ce433ce99f",
           "type": "file"
         },
         "<HOME>/.claude/skills/refactoring/evals/evals.json": {
@@ -621,7 +621,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/release-operations/SKILL.md": {
-          "sha256": "9af7922d48588457c9ce5b7abdc68b7e401baf2c0eb452518b99370322bea24b",
+          "sha256": "9d23154ca7f2a443d0a0f83df0497b80b44a6f1ec1fcc89f53cf1d0e62a01e0d",
           "type": "file"
         },
         "<HOME>/.claude/skills/release-operations/evals/evals.json": {
@@ -693,15 +693,15 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/subagent-orchestration/SKILL.md": {
-          "sha256": "dac39c64445975e4360338b0243b9ff2790236cb634772aa9bfc8837e2544b72",
+          "sha256": "e19cfc903f3d7221486b9a0dccbea7b05e2061e08e3ab2d5ced3de510de8f193",
           "type": "file"
         },
         "<HOME>/.claude/skills/subagent-orchestration/evals/evals.json": {
-          "sha256": "b076cff02fbf722f6899327c1cc20427041587e56794e4f256871668b52e41a0",
+          "sha256": "2b92c10611b533a5ebe8a6c214647865c3f6ec076b6db5630a1b982374c9191c",
           "type": "file"
         },
         "<HOME>/.claude/skills/subagent-orchestration/references/dynamic-subagent-templates.md": {
-          "sha256": "7fb2cbadf3dacc75e9e062975dde860be9fb2f30eb8c96a05090aeecf437b34b",
+          "sha256": "6fa7fbd0506859f6ab2c2bdfaba0fb091bca62df19dc4054cf551e72402ba00b",
           "type": "file"
         },
         "<HOME>/.claude/skills/subagent-orchestration/references/handoff-protocol.md": {
@@ -709,7 +709,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/systematic-debugging/SKILL.md": {
-          "sha256": "95846ec852fe7b3c93d1dd8dba513b6d6a2b7a626cc1e792ff7c6a8610bccb58",
+          "sha256": "3635dfa8fbaacc902d7f12567a586ce1c091e25691c58ae2014cc9f3a65de26c",
           "type": "file"
         },
         "<HOME>/.claude/skills/systematic-debugging/evals/evals.json": {
@@ -773,7 +773,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/technical-documentation/SKILL.md": {
-          "sha256": "61835c5572dc7e447e6a16bd56a7e3fb7f319c18cc0aa164b2a6b3966af109af",
+          "sha256": "e17a19a66ab7fef2ef1ef95cc8a34c215f9be13dc4fac7d426a4b79b61227ac0",
           "type": "file"
         },
         "<HOME>/.claude/skills/technical-documentation/evals/evals.json": {
@@ -801,7 +801,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/workflow/SKILL.md": {
-          "sha256": "facf5baacaf171fc9b125f451f6aef715f16ec3dd147a9ed44b6ebe914112152",
+          "sha256": "998d583c8349d2a1df96fd52dd1df3dbabfcb9ffb3d2dd61dbc506cfcb7c97c1",
           "type": "file"
         },
         "<HOME>/.claude/skills/workflow/assets/design-template.md": {

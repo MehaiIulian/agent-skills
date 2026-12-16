@@ -2,9 +2,10 @@
 name: subagent-orchestration
 description: >-
   Spawn pre-defined or dynamic subagents, pass skill instructions, route
-  structured prompts and handoffs between agents, and coordinate Swarm boards
-  or dynamic run_workflow pipelines. Use when delegating specialized work,
-  creating bespoke subagents automatically, or running multi-agent peer reviews.
+  structured handoffs between agents, perform 50% context rotation (compact
+  context-pointer handoff after >= 25 tool steps to a fresh subagent), and
+  coordinate parallel Swarm boards in shared workspaces or run_workflow
+  pipelines. Use when delegating runtime units or multi-agent peer review loops.
 license: MIT
 metadata:
   phase: all
@@ -44,11 +45,11 @@ Always specify in the prompt:
 
 When no existing specialist fits (e.g., schema migration, benchmark profiling, API contract auditing):
 1. Call `define_subagent` with:
-   - `Name`: lowercase kebab-case role name not colliding with existing or built-in names (`self`, `browser`, `research`, `deepagent`, `review-agent`, `image-generator`).
-   - `Description`: crisp trigger summary.
-   - `EnableWriteTools`: `true` ONLY for authors/fixers; keep `false` for readers, auditors, and reviewers.
-   - `EnableSubagentTools`: `false` unless nesting is explicitly needed and depth `< max_nesting_depth`.
-   - `SystemPrompt`: role boundaries, required `SKILL.md` files to read, and output contract (see [dynamic-subagent-templates.md](references/dynamic-subagent-templates.md)).
+   - `name`: lowercase kebab-case role name not colliding with existing or built-in names (`self`, `browser`, `research`, `deepagent`, `review-agent`, `image-generator`).
+   - `description`: crisp trigger summary.
+   - `enable_write_tools`: `true` ONLY for authors/fixers; keep `false` for readers, auditors, and reviewers.
+   - `enable_subagent_tools`: `false` unless nesting is explicitly needed and depth `< max_nesting_depth`.
+   - `system_prompt`: role boundaries, required `SKILL.md` files to read, and output contract (see [dynamic-subagent-templates.md](references/dynamic-subagent-templates.md)).
 2. Immediately launch with `invoke_subagent`, passing `Model: "inherit"` (or `default_dynamic_subagent_model`) and `Workspace: "share"` if editing alongside other authors (or `"inherit"` for read-only work).
 3. Include the target peer's `conversationId` or instruct the child to return a structured Handoff Envelope.
 

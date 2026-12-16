@@ -18,7 +18,7 @@ skills:
   - skills/security-audit
   - skills/code-review
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 # AI-DLC Security Specialist (`security`)

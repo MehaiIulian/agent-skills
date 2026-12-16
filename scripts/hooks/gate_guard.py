@@ -18,10 +18,12 @@ Works with two harnesses, detected from the payload shape:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -176,6 +178,25 @@ def _inception_requires_approval(mode: str) -> bool:
     return mode in ("strict", "balanced")
 
 
+def _write_hook_state(state_file: Path, state_map: dict[str, Any]) -> None:
+    """Persist hook debounce state atomically, failing open on I/O errors."""
+    tmp_name: str | None = None
+    try:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{state_file.name}.", suffix=".tmp", dir=str(state_file.parent)
+        )
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(state_map, indent=2, sort_keys=True) + "\n")
+        os.replace(tmp_name, state_file)
+    except OSError:
+        if tmp_name is not None:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
 def _check_context_rotation(payload: dict[str, Any]) -> dict[str, Any]:
     policy = _load_context_policy()
     threshold_pct = int(policy["context_rotation_threshold_pct"])
@@ -184,10 +205,13 @@ def _check_context_rotation(payload: dict[str, Any]) -> dict[str, Any]:
     handoff_cap = int(policy["handoff_max_tokens"])
 
     reasons: list[str] = []
+    step_bucket = 0
     steps = payload.get("initialNumSteps")
-    if isinstance(steps, int) and steps >= max_steps:
+    if isinstance(steps, int) and not isinstance(steps, bool) and steps >= max_steps:
+        step_bucket = steps // max(max_steps, 1)
         reasons.append(f"steps={steps} >= {max_steps}")
 
+    pct_bucket = 0
     transcript_path = payload.get("transcriptPath")
     if isinstance(transcript_path, str) and transcript_path:
         tp = Path(transcript_path)
@@ -197,14 +221,56 @@ def _check_context_rotation(payload: dict[str, Any]) -> dict[str, Any]:
                 est_tokens = size_bytes // 4
                 est_pct = int((est_tokens / max(token_budget, 1)) * 100)
                 if est_pct >= threshold_pct:
+                    pct_bucket = (est_pct // 10) * 10
                     reasons.append(
                         f"estimated context ~{est_pct}% (~{est_tokens} tokens >= {threshold_pct}% of {token_budget})"
                     )
             except OSError:
                 pass
 
-    if not reasons:
-        return {}
+    conv_id_raw = payload.get("conversationId")
+    conv_id = conv_id_raw.strip() if isinstance(conv_id_raw, str) and conv_id_raw.strip() else ""
+    inv_num = payload.get("invocationNum")
+
+    if not conv_id:
+        if isinstance(inv_num, int) and not isinstance(inv_num, bool) and inv_num > 0:
+            return {}
+        if not reasons:
+            return {}
+    else:
+        art_dir = payload.get("artifactDirectoryPath")
+        if isinstance(art_dir, str) and art_dir.strip():
+            state_file = Path(art_dir) / "scratch" / ".aidlc_hook_state.json"
+        else:
+            conv_hash = hashlib.sha256(conv_id.encode("utf-8")).hexdigest()[:16]
+            state_file = Path(tempfile.gettempdir()) / f"aidlc-hook-state-{conv_hash}.json"
+
+        state_map: dict[str, Any] = {}
+        try:
+            if state_file.is_file():
+                loaded = json.loads(state_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    state_map = loaded
+        except (OSError, json.JSONDecodeError):
+            state_map = {}
+
+        if not reasons:
+            if conv_id in state_map:
+                del state_map[conv_id]
+                _write_hook_state(state_file, state_map)
+            return {}
+
+        prev = state_map.get(conv_id)
+        prev_step = int(prev.get("step_bucket", 0)) if isinstance(prev, dict) else 0
+        prev_pct = int(prev.get("pct_bucket", 0)) if isinstance(prev, dict) else 0
+        if step_bucket <= prev_step and pct_bucket <= prev_pct:
+            return {}
+
+        state_map[conv_id] = {
+            "step_bucket": max(step_bucket, prev_step),
+            "pct_bucket": max(pct_bucket, prev_pct),
+        }
+        _write_hook_state(state_file, state_map)
 
     msg = (
         f"[CONTEXT ROTATION GUARD >= {threshold_pct}%] Triggered ({'; '.join(reasons)}). "
@@ -565,7 +631,7 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
             vol_text = _volume_line(vol, vol_root if multi_root else None)
             text = " ".join(t for t in (vol_text, _tuning_line(tuning_root)) if t)
             if text:
-                return {"injectSteps": [{"userMessage": text}]}
+                return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
         return {}
 
     phase = state.get("phase", "")
@@ -578,7 +644,7 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
             vol_text = _volume_line(vol, vol_root if multi_root else None)
             text = " ".join(t for t in (vol_text, _tuning_line(project_root)) if t)
             if text:
-                return {"injectSteps": [{"userMessage": text}]}
+                return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
             return {}
         units = state.get("units", {})
         active_units = [
@@ -607,22 +673,36 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
                 f"{pending_rb.get('artifact', '.aidlc/rollbacks/')}, call {terms['ask']}, "
                 f"and run scripts/state.py signoff --gate rollback_review + ack-rollback --approved-by human."
             )
-        if project_root is not None and state.get("audit_head"):
+        if project_root is not None:
             scripts_dir = PLUGIN_ROOT / "scripts"
             if str(scripts_dir) not in sys.path:
                 sys.path.insert(0, str(scripts_dir))
             try:
-                from _audit import verify_chain
+                from _audit import GENESIS_HASH, read_entries, verify_chain
 
-                audit_errs = verify_chain(project_root / ".aidlc", expected_head=state.get("audit_head"))
-                if audit_errs:
+                aidlc = project_root / ".aidlc"
+                entries = read_entries(aidlc)
+                expected_head = state.get("audit_head")
+                if entries and not (isinstance(expected_head, str) and expected_head.strip()):
                     summary += (
-                        f" [AUDIT INTEGRITY WARNING] .aidlc/audit/audit.jsonl failed verification: "
-                        f"{audit_errs[0]}. Stop and alert the user."
+                        " [AUDIT INTEGRITY WARNING] .aidlc/state.json is missing audit_head while "
+                        "audit.jsonl has entries. Stop and alert the user."
                     )
+                else:
+                    head_arg = (
+                        expected_head
+                        if isinstance(expected_head, str) and expected_head.strip()
+                        else GENESIS_HASH
+                    )
+                    audit_errs = verify_chain(aidlc, expected_head=head_arg)
+                    if audit_errs:
+                        summary += (
+                            f" [AUDIT INTEGRITY WARNING] .aidlc/audit/audit.jsonl failed verification: "
+                            f"{audit_errs[0]}. Stop and alert the user."
+                        )
             except Exception:
                 pass
-        return {"injectSteps": [{"userMessage": summary}]}
+        return {"injectSteps": [{"systemMessage": {"systemMessage": summary}}]}
 
     if event == "PreToolUse":
         if isinstance(pending_rb, dict) and pending_rb:

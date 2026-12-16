@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from _statelock import atomic_write_json
+
 VOLUME_MIN = 0
 VOLUME_MAX = 4
 PROFILE_FILE = "profile.json"
@@ -113,10 +115,7 @@ def write_profile(project: Path, level: int, set_by: str) -> dict[str, Any]:
         "updated_at": now,
         "history": history[-HISTORY_CAP:],
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_json(path, data)
     return data
 
 
