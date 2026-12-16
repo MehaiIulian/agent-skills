@@ -28,11 +28,11 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/researcher.md": {
-          "sha256": "1ec393a3a84b61bbdfb742d51ee041f3f76e638ff024b30d40efe5fd2e2d23da",
+          "sha256": "ade5fe0abafe432d98f54cfc4f518e0eb2544ee33ea2b091e214798d622a9289",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/security.md": {
-          "sha256": "fc9a59f985752e6bad0654a5f2bcbfb22889375d0808aac462e11246a9cff575",
+          "sha256": "9eb1b8df1f13b6f09f81dc79d22d039f60bd08ff71f31f718590b76a89a569ef",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/verifier.md": {
@@ -48,7 +48,7 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/plugin.json": {
-          "sha256": "2c66dc3b4673f9575928fbc48fa6d47bb87f7533087c201f9f7b5698fde286d2",
+          "sha256": "659b1bd7012b849e2a49fca5d453fc60a55709045725f2a6b1171d652076a8e2",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/rules/AGENTS.md": {
@@ -444,11 +444,11 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/researcher.md": {
-          "sha256": "1ec393a3a84b61bbdfb742d51ee041f3f76e638ff024b30d40efe5fd2e2d23da",
+          "sha256": "ade5fe0abafe432d98f54cfc4f518e0eb2544ee33ea2b091e214798d622a9289",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/security.md": {
-          "sha256": "fc9a59f985752e6bad0654a5f2bcbfb22889375d0808aac462e11246a9cff575",
+          "sha256": "9eb1b8df1f13b6f09f81dc79d22d039f60bd08ff71f31f718590b76a89a569ef",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/verifier.md": {
@@ -464,7 +464,7 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/plugin.json": {
-          "sha256": "2c66dc3b4673f9575928fbc48fa6d47bb87f7533087c201f9f7b5698fde286d2",
+          "sha256": "659b1bd7012b849e2a49fca5d453fc60a55709045725f2a6b1171d652076a8e2",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/rules/AGENTS.md": {
