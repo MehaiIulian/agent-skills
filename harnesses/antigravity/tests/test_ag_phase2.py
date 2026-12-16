@@ -1,6 +1,8 @@
-"""Phase-2 Antigravity harness hardening tests (U1: AG-1, AG-2, AG-3).
+"""Phase-2 Antigravity harness hardening, isolation, metadata, and ledger tests (AG-1..AG-5).
 
-Covers: BR-204, BR-205, FR-201, FR-202, FR-203, NFR-201
+Covers: BR-201, BR-202, BR-203, BR-204, BR-205, BR-206,
+        FR-201, FR-202, FR-203, FR-204, FR-205, FR-206, FR-207,
+        NFR-201, NFR-202, NFR-203
 
 Run standalone or via harness suite discovery:
     HOME=$(mktemp -d) python3 -m unittest -v harnesses/antigravity/tests/test_ag_phase2.py
@@ -13,6 +15,7 @@ import ast
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -26,8 +29,10 @@ SCRIPTS = REPO / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+import _frontmatter  # noqa: E402
 import _harness  # noqa: E402
 import _install_lib  # noqa: E402
+import check_install_parity as parity  # noqa: E402
 
 PLUGIN = "agent-skills"
 HDIR_REL = Path("harnesses") / "antigravity"
@@ -538,6 +543,406 @@ class StaticPolicyAndStdlibComplianceTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
+def _parse_optimizations_table(readme_text: str) -> tuple[list[str], list[tuple[str, str, str]]]:
+    """Parse the `## Optimizations` Markdown table from harnesses/antigravity/README.md."""
+    lines = readme_text.splitlines()
+    start_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if line.strip() == "## Optimizations":
+            start_idx = idx + 1
+            break
+    if start_idx is None:
+        raise AssertionError("missing '## Optimizations' section in harnesses/antigravity/README.md")
+
+    section_lines: list[str] = []
+    for line in lines[start_idx:]:
+        if line.startswith("## "):
+            break
+        section_lines.append(line)
+
+    table_lines = [ln.strip() for ln in section_lines if ln.strip().startswith("|")]
+    if len(table_lines) < 3:
+        raise AssertionError(f"incomplete Optimizations table ({len(table_lines)} table lines)")
+
+    def split_row(raw: str) -> list[str]:
+        if not (raw.startswith("|") and raw.endswith("|")):
+            raise AssertionError(f"malformed Markdown table row: {raw!r}")
+        return [cell.strip() for cell in raw[1:-1].split("|")]
+
+    header = split_row(table_lines[0])
+    separator = split_row(table_lines[1])
+    if len(separator) != len(header) or not all(re.fullmatch(r":?-{3,}:?", cell) for cell in separator):
+        raise AssertionError(f"malformed Markdown table separator: {table_lines[1]!r}")
+
+    rows: list[tuple[str, str, str]] = []
+    for raw_row in table_lines[2:]:
+        cells = split_row(raw_row)
+        if len(cells) != 3:
+            raise AssertionError(f"expected 3 columns in Optimizations row, got {len(cells)}: {raw_row!r}")
+        row_id = cells[0].strip("` ").strip()
+        optimization = cells[1].strip()
+        verification = cells[2].strip().strip("`").strip()
+        rows.append((row_id, optimization, verification))
+    return header, rows
+
+
+class ReadOnlyRuntimeIsolationTest(unittest.TestCase):
+    """AG-4: overlay parity, read-only role isolation, generated agent sync, and overlay rejection.
+
+    Covers: BR-202, BR-203, FR-204
+    """
+
+    ISOLATED_READ_ONLY_AGENTS = frozenset({"researcher", "security"})
+    STANDARD_RUNTIME_AGENTS = frozenset({"orchestrator", "architect", "developer", "verifier", "operator"})
+    EXPECTED_TIERS = ("inherit", "flash_lite", "flash", "pro")
+
+    def test_br_202_overlay_and_defaults_byte_identical_valid_and_empty_phase2_overrides(self) -> None:
+        # Covers: BR-202, FR-204
+        overlay_path = REPO / HDIR_REL / "overlay.json"
+        defaults_path = REPO / HDIR_REL / "overlay.defaults.json"
+        self.assertEqual(
+            overlay_path.read_bytes(),
+            defaults_path.read_bytes(),
+            "overlay.json and overlay.defaults.json must remain byte-identical (ADR-202)",
+        )
+
+        allowed_top = frozenset(_harness.OVERLAY_TOP_KEYS["antigravity"])
+        for defaults, rel_path, cfg_name in (
+            (False, "harnesses/antigravity/overlay.json", "config.json"),
+            (True, "harnesses/antigravity/overlay.defaults.json", "defaults.json"),
+        ):
+            with self.subTest(overlay=rel_path):
+                cfg = json.loads((REPO / "config" / cfg_name).read_text(encoding="utf-8"))
+                overlay = _harness.load_overlay(REPO, "antigravity", defaults=defaults, cfg=cfg)
+                report = _harness.validate_overlay(rel_path, overlay, "antigravity", cfg)
+                self.assertEqual(report.errors, [])
+                self.assertEqual(report.warnings, [])
+                self.assertLessEqual(set(overlay.keys()), allowed_top)
+                self.assertNotIn("hooks", overlay)
+                self.assertEqual(_harness.thaw(overlay["models"]["tier_map"]), {t: t for t in self.EXPECTED_TIERS})
+                self.assertEqual(_harness.thaw(overlay["models"]["agents"]), {})
+                self.assertEqual(_harness.thaw(overlay["tools"]["agents"]), {})
+                self.assertEqual(_harness.thaw(overlay["instructions"]["agents"]), {})
+
+    def test_br_203_read_only_runtime_isolation_matrix_in_overlay(self) -> None:
+        # Covers: BR-203, FR-204
+        cfg = json.loads((REPO / "config" / "config.json").read_text(encoding="utf-8"))
+        configured = set(cfg["agents"])
+        self.assertEqual(configured, self.ISOLATED_READ_ONLY_AGENTS | self.STANDARD_RUNTIME_AGENTS)
+
+        for defaults, label in ((False, "overlay.json"), (True, "overlay.defaults.json")):
+            with self.subTest(file=label):
+                overlay = _harness.load_overlay(REPO, "antigravity", defaults=defaults, cfg=cfg)
+                runtime = _harness.thaw(overlay["agent_runtime"]["agents"])
+                self.assertEqual(set(runtime), configured)
+                for agent in sorted(configured):
+                    entry = runtime[agent]
+                    self.assertEqual(entry["commandExecutionPolicy"], "sandbox", agent)
+                    if agent in self.ISOLATED_READ_ONLY_AGENTS:
+                        self.assertIs(entry["inheritMcp"], False, agent)
+                        self.assertIs(entry["inheritCustomizations"], False, agent)
+                    else:
+                        self.assertIs(entry["inheritMcp"], True, agent)
+                        self.assertIs(entry["inheritCustomizations"], True, agent)
+
+    def test_fr_204_committed_agents_match_render_and_frontmatter_isolation(self) -> None:
+        # Covers: BR-203, FR-204
+        cfg = json.loads((REPO / "config" / "config.json").read_text(encoding="utf-8"))
+        overlay = _harness.load_overlay(REPO, "antigravity", cfg=cfg)
+        adapter = _harness.load_adapter(REPO, "antigravity")
+        agents_dir = REPO / HDIR_REL / "agents"
+
+        committed_files = sorted(p.name for p in agents_dir.iterdir())
+        self.assertEqual(committed_files, sorted(f"{name}.md" for name in cfg["agents"]))
+
+        for name in sorted(cfg["agents"]):
+            with self.subTest(agent=name):
+                agent_path = agents_dir / f"{name}.md"
+                committed = agent_path.read_text(encoding="utf-8")
+                rendered = adapter.render_agent(REPO, name, cfg, overlay)
+                self.assertEqual(committed, rendered, f"{name}.md diverges from adapter.render_agent")
+
+                fm, _body = _frontmatter.parse_frontmatter(committed)
+                self.assertIsInstance(fm, dict, f"{name}.md missing YAML frontmatter")
+                assert fm is not None
+                self.assertEqual(
+                    _harness.check_agent_frontmatter(
+                        "antigravity", fm, f"harnesses/antigravity/agents/{name}.md", expected_name=name
+                    ),
+                    [],
+                )
+                self.assertEqual(fm["commandExecutionPolicy"], "sandbox")
+                if name in self.ISOLATED_READ_ONLY_AGENTS:
+                    self.assertIs(fm["inheritMcp"], False)
+                    self.assertIs(fm["inheritCustomizations"], False)
+                else:
+                    self.assertIs(fm["inheritMcp"], True)
+                    self.assertIs(fm["inheritCustomizations"], True)
+
+    def test_br_202_overlay_rejects_invalid_and_governance_keys(self) -> None:
+        # Covers: BR-202, FR-204
+        cfg = json.loads((REPO / "config" / "config.json").read_text(encoding="utf-8"))
+        base = _harness.thaw(_harness.load_overlay(REPO, "antigravity", cfg=cfg))
+        rel = "harnesses/antigravity/overlay.json"
+
+        for bad_key, bad_val in (
+            ("governance", {"mode": "autonomous"}),
+            ("orchestration", {"max_review_rounds": 99}),
+            ("volume", 0),
+            ("gates", {"require_approval": False}),
+            ("unknown_extra_key", True),
+        ):
+            with self.subTest(top_key=bad_key):
+                mutated = json.loads(json.dumps(base))
+                mutated[bad_key] = bad_val
+                report = _harness.validate_overlay(rel, mutated, "antigravity", cfg)
+                self.assertTrue(
+                    any(bad_key in msg for _file, msg in report.errors),
+                    f"expected validate_overlay to reject {bad_key!r}, got {report.errors}",
+                )
+
+        # Non-empty hooks section is rejected in the Antigravity overlay.
+        mutated_hooks = json.loads(json.dumps(base))
+        mutated_hooks["hooks"] = {"gate-guard": {"enabled": True}}
+        report_hooks = _harness.validate_overlay(rel, mutated_hooks, "antigravity", cfg)
+        self.assertTrue(any("hooks" in msg for _file, msg in report_hooks.errors), report_hooks.errors)
+
+        # Unsafe commandExecutionPolicy on a read-only role is rejected.
+        for bad_policy in ("auto", "eager"):
+            with self.subTest(read_only_policy=bad_policy):
+                mutated_policy = json.loads(json.dumps(base))
+                mutated_policy["agent_runtime"]["agents"]["researcher"]["commandExecutionPolicy"] = bad_policy
+                report_policy = _harness.validate_overlay(rel, mutated_policy, "antigravity", cfg)
+                self.assertTrue(
+                    any("commandExecutionPolicy" in msg for _file, msg in report_policy.errors),
+                    report_policy.errors,
+                )
+
+        # Non-boolean inheritMcp / inheritCustomizations are rejected.
+        mutated_bool = json.loads(json.dumps(base))
+        mutated_bool["agent_runtime"]["agents"]["security"]["inheritMcp"] = "false"
+        report_bool = _harness.validate_overlay(rel, mutated_bool, "antigravity", cfg)
+        self.assertTrue(any("inheritMcp" in msg for _file, msg in report_bool.errors), report_bool.errors)
+
+        # Instructions with governance words emit warnings; HTML comments or newlines emit errors.
+        mutated_warn = json.loads(json.dumps(base))
+        mutated_warn["instructions"]["agents"]["developer"] = ["Do not bypass gate approval checks."]
+        report_warn = _harness.validate_overlay(rel, mutated_warn, "antigravity", cfg)
+        self.assertEqual(report_warn.errors, [])
+        self.assertTrue(report_warn.warnings, "expected governance-word warning in overlay instructions")
+
+        mutated_err = json.loads(json.dumps(base))
+        mutated_err["instructions"]["agents"]["developer"] = ["line1\n<!-- comment -->"]
+        report_err = _harness.validate_overlay(rel, mutated_err, "antigravity", cfg)
+        self.assertTrue(report_err.errors, "expected error for multiline/HTML-comment overlay instruction")
+
+
+class PluginMetadataAntigravityTest(unittest.TestCase):
+    """AG-5: Antigravity-native plugin.json metadata and zero-finding manifest validation.
+
+    Covers: BR-201, FR-205
+    """
+
+    def test_fr_205_plugin_json_keys_and_antigravity_metadata(self) -> None:
+        # Covers: BR-201, FR-205
+        plugin_path = REPO / HDIR_REL / "plugin.json"
+        data = json.loads(plugin_path.read_text(encoding="utf-8"))
+        self.assertIsInstance(data, dict)
+        self.assertLessEqual(
+            set(data.keys()),
+            set(_harness.PLUGIN_JSON_KEYS),
+            f"plugin.json contains disallowed keys: {sorted(set(data.keys()) - set(_harness.PLUGIN_JSON_KEYS))}",
+        )
+        self.assertEqual(data.get("name"), PLUGIN)
+
+        description = data.get("description", "")
+        self.assertIsInstance(description, str)
+        self.assertIn("google antigravity", description.lower())
+        self.assertNotIn("claude code", description.lower())
+        self.assertNotIn("claude", description.lower())
+
+        keywords = data.get("keywords", [])
+        self.assertIsInstance(keywords, list)
+        self.assertTrue(all(isinstance(kw, str) and kw for kw in keywords))
+        self.assertEqual(len(keywords), len(set(keywords)), "duplicate plugin.json keywords")
+        self.assertIn("antigravity", keywords)
+        self.assertIn("gemini", keywords)
+        self.assertFalse(any("claude" in kw.lower() for kw in keywords), keywords)
+
+    def test_fr_205_plugin_manifest_and_adapter_validate_zero_findings(self) -> None:
+        # Covers: BR-201, FR-205
+        plugin_path = REPO / HDIR_REL / "plugin.json"
+        data = json.loads(plugin_path.read_text(encoding="utf-8"))
+        rel = "harnesses/antigravity/plugin.json"
+
+        self.assertEqual(_harness.check_plugin_manifest(data, rel), [])
+
+        cfg = json.loads((REPO / "config" / "config.json").read_text(encoding="utf-8"))
+        overlay = _harness.load_overlay(REPO, "antigravity", cfg=cfg)
+        adapter = _harness.load_adapter(REPO, "antigravity")
+        report = _Report()
+        adapter.validate(REPO, cfg, overlay, report)
+        self.assertEqual(report.findings, [])
+
+        # Negative check: disallowed keys are rejected by check_plugin_manifest.
+        for bad_key in ("mcpServers", "hooks", "permissions"):
+            with self.subTest(disallowed_key=bad_key):
+                mutated = dict(data)
+                mutated[bad_key] = {}
+                issues = _harness.check_plugin_manifest(mutated, rel)
+                self.assertTrue(any(bad_key in msg for _file, msg in issues), issues)
+
+
+class GoldenParityAndLedgerTest(unittest.TestCase):
+    """Phase-2 ledger completeness, determinism, golden parity, hook floor, and scope isolation.
+
+    Covers: BR-201, BR-205, BR-206, FR-206, FR-207, NFR-202, NFR-203
+    """
+
+    EXPECTED_LEDGER_IDS = ["AG-1", "AG-2", "AG-3", "AG-4", "AG-5"]
+    EXCLUDED_CANDIDATE_IDS = frozenset({"A4", "A5", "NEW-2", "NEW-3"})
+
+    def test_fr_207_readme_optimizations_ledger_rows_and_deferred_exclusions(self) -> None:
+        # Covers: BR-206, FR-207
+        readme_text = (REPO / HDIR_REL / "README.md").read_text(encoding="utf-8")
+        header, rows = _parse_optimizations_table(readme_text)
+
+        self.assertEqual(header, ["ID", "Optimization", "Verification command or test"])
+        self.assertEqual(len(rows), 5, f"expected exactly 5 Optimizations rows, got {rows}")
+
+        row_ids = [row_id for row_id, _opt, _cmd in rows]
+        self.assertEqual(row_ids, self.EXPECTED_LEDGER_IDS)
+        self.assertEqual(set(row_ids) & self.EXCLUDED_CANDIDATE_IDS, set())
+
+        rows_by_id = {row_id: (opt, cmd) for row_id, opt, cmd in rows}
+        for row_id, (opt, cmd) in rows_by_id.items():
+            with self.subTest(ledger_id=row_id):
+                self.assertGreaterEqual(len(opt), 20, f"{row_id} optimization description too short")
+                self.assertTrue(cmd, f"{row_id} missing verification command or test")
+                self.assertIn("python3", cmd, f"{row_id} verification command must be runnable")
+
+        ag4_desc = rows_by_id["AG-4"][0]
+        self.assertIn("researcher", ag4_desc)
+        self.assertIn("security", ag4_desc)
+
+    def test_fr_207_readme_ledger_referenced_test_classes_exist_in_phase2_suite(self) -> None:
+        # Covers: BR-206, FR-207
+        readme_text = (REPO / HDIR_REL / "README.md").read_text(encoding="utf-8")
+        _header, rows = _parse_optimizations_table(readme_text)
+
+        suite_path = Path(__file__).resolve()
+        suite_tree = ast.parse(suite_path.read_text(encoding="utf-8"), filename=str(suite_path))
+        defined_classes = {
+            node.name: [
+                item.name
+                for item in node.body
+                if isinstance(item, ast.FunctionDef) and item.name.startswith("test_")
+            ]
+            for node in suite_tree.body
+            if isinstance(node, ast.ClassDef)
+        }
+        module = sys.modules[__name__]
+
+        referenced_total = 0
+        for row_id, _opt, verification in rows:
+            matches = re.findall(r"-k\s+([A-Za-z_][A-Za-z0-9_]*)", verification)
+            self.assertTrue(matches, f"{row_id} verification command must cite a test class via -k")
+            for cls_name in matches:
+                referenced_total += 1
+                with self.subTest(ledger_id=row_id, test_class=cls_name):
+                    self.assertIn(cls_name, defined_classes, f"{cls_name} cited by {row_id} not found in {suite_path.name}")
+                    self.assertTrue(defined_classes[cls_name], f"{cls_name} has no test_* methods")
+                    cls_obj = getattr(module, cls_name)
+                    self.assertTrue(issubclass(cls_obj, unittest.TestCase))
+        self.assertGreaterEqual(referenced_total, 5)
+
+    def test_fr_206_render_determinism_and_golden_parity_for_agents_and_plugin(self) -> None:
+        # Covers: FR-206, NFR-203
+        cfg = json.loads((REPO / "config" / "config.json").read_text(encoding="utf-8"))
+        overlay = _harness.load_overlay(REPO, "antigravity", cfg=cfg)
+        adapter = _harness.load_adapter(REPO, "antigravity")
+        golden = json.loads((REPO / HDIR_REL / "install-golden.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(golden.get("harness"), "antigravity")
+        commands = golden.get("commands", {})
+        self.assertEqual(set(commands.keys()), {"antigravity-project", "antigravity-user"})
+
+        rendered_agents: dict[str, bytes] = {}
+        for name in sorted(cfg["agents"]):
+            first = adapter.render_agent(REPO, name, cfg, overlay)
+            second = adapter.render_agent(REPO, name, cfg, overlay)
+            self.assertEqual(first, second, f"render_agent is non-deterministic for {name}")
+            rendered_bytes = first.encode("utf-8")
+            self.assertEqual((REPO / HDIR_REL / "agents" / f"{name}.md").read_bytes(), rendered_bytes)
+            rendered_agents[name] = rendered_bytes
+
+        roots = {"<REPO>": str(REPO.resolve())}
+        plugin_entry = parity.file_entry((REPO / HDIR_REL / "plugin.json").read_bytes(), roots)
+        hooks_entry = parity.file_entry((REPO / HDIR_REL / "hooks.json").read_bytes(), roots)
+
+        for cmd_name, cmd_data in commands.items():
+            prefix = parity.PLUGIN_ROOTS[cmd_name]
+            files = cmd_data["files"]
+            for name, rendered_bytes in rendered_agents.items():
+                key = f"{prefix}agents/{name}.md"
+                with self.subTest(command=cmd_name, agent=name):
+                    self.assertEqual(files.get(key), parity.file_entry(rendered_bytes, roots))
+            with self.subTest(command=cmd_name, file="plugin.json"):
+                self.assertEqual(files.get(f"{prefix}plugin.json"), plugin_entry)
+            with self.subTest(command=cmd_name, file="hooks.json"):
+                self.assertEqual(files.get(f"{prefix}hooks.json"), hooks_entry)
+            # Never ships harnesses/ or .claude/ inside the Antigravity plugin dir.
+            self.assertFalse(any(f"{prefix}harnesses/" in k for k in files), cmd_name)
+            self.assertFalse(any(".claude/" in k for k in files), cmd_name)
+
+        rc, lines = parity.golden(REPO, ("antigravity",), write=False)
+        self.assertEqual(rc, 0, "\n".join(lines))
+
+    def test_br_205_hooks_floor_and_no_skill_md_under_antigravity_harness(self) -> None:
+        # Covers: BR-201, BR-205, NFR-202
+        hooks_path = REPO / HDIR_REL / "hooks.json"
+        hooks_data = json.loads(hooks_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            _harness.validate_hook_wiring("antigravity", hooks_data, "harnesses/antigravity/hooks.json", None),
+            [],
+        )
+
+        floor = _harness.HOOK_FLOOR["antigravity"]
+        top_key = floor["top_key"]
+        self.assertEqual(list(hooks_data.keys()), [top_key])
+        guard = hooks_data[top_key]
+        self.assertIs(guard["enabled"], True)
+        self.assertEqual(set(guard.keys()), set(floor["keys"]))
+        for event_name in floor["hook_events"]:
+            hook = guard[event_name][0]
+            self.assertEqual(hook["command"], floor["command"])
+            self.assertGreaterEqual(hook["timeout"], floor["timeout_min"])
+            self.assertLessEqual(hook["timeout"], floor["timeout_max"])
+        pre_tool = guard[floor["matcher_event"]][0]
+        self.assertLessEqual(set(floor["required_matcher_tokens"]), set(pre_tool["matcher"].split("|")))
+        self.assertEqual(pre_tool["hooks"][0]["command"], floor["command"])
+
+        # Negative check: disabling gate-guard violates the hook floor.
+        disabled_hooks = json.loads(json.dumps(hooks_data))
+        disabled_hooks[top_key]["enabled"] = False
+        self.assertTrue(
+            _harness.validate_hook_wiring("antigravity", disabled_hooks, "harnesses/antigravity/hooks.json", None)
+        )
+
+        # OC-5 / BR-201: zero SKILL.md files and zero forbidden plugin files under harnesses/antigravity/.
+        harness_root = REPO / HDIR_REL
+        skill_files = sorted(p.relative_to(REPO).as_posix() for p in harness_root.rglob("SKILL.md"))
+        self.assertEqual(skill_files, [], f"unexpected SKILL.md under harnesses/antigravity/: {skill_files}")
+        for forbidden in sorted(_harness.FORBIDDEN_PLUGIN_FILES):
+            matches = [p.relative_to(REPO).as_posix() for p in harness_root.rglob(forbidden)]
+            self.assertEqual(matches, [], f"forbidden plugin file {forbidden!r} found: {matches}")
+
+    def test_nfr_202_cross_harness_isolation_probe_passes(self) -> None:
+        # Covers: BR-201, FR-206, NFR-202, NFR-203
+        rc, lines = parity.isolation(REPO)
+        self.assertEqual(rc, 0, "\n".join(lines))
 
 
 if __name__ == "__main__":
