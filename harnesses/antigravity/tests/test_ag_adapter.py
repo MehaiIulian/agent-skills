@@ -6,9 +6,9 @@ Run in a child process by core (`tests/test_harness_suites.py`) or directly:
 Every install runs on a temp copy of the repo (named `agent-skills`; `plugin.json` and
 `hooks.json` are moved under `harnesses/antigravity/` only while they are still at the root, so
 the suite holds before and after the U6 cutover). "Today" never comes from live files: loaded
-paths are compared with the U1 golden `harnesses/antigravity/install-golden.json` (normalised),
-and agent bytes also with `git archive PHASE1_BASE` when that commit is present (a shallow CI
-clone has only the golden, which is always asserted). Temp dirs only.
+paths are compared with the golden `harnesses/antigravity/install-golden.json` (normalised),
+and unchanged agent bytes also with `git archive PHASE1_BASE` when that commit is present (a shallow
+CI clone has only the golden, which is always asserted). Temp dirs only.
 """
 
 from __future__ import annotations
@@ -217,46 +217,51 @@ class ModuleContractTest(unittest.TestCase):
 
 
 class OverlayTest(unittest.TestCase):
-    """BR-7, BR-11, FR-8: overlays validate; runtime values equal today's config values."""
+    """BR-7, BR-11, FR-8: overlays validate with 0 findings and match the approved runtime policy."""
 
-    RUNTIME_FIELDS = ("commandExecutionPolicy", "inheritMcp", "inheritCustomizations")
-    # Shallow-clone fallback only: the PHASE1_BASE per-agent values, pinned (asserted below to
-    # equal PHASE1_BASE whenever that commit is present).
-    PINNED_RUNTIME = {"commandExecutionPolicy": "sandbox", "inheritMcp": True, "inheritCustomizations": True}
+    ISOLATED_READ_ONLY_AGENTS = frozenset({"researcher", "security"})
+    STANDARD_RUNTIME_AGENTS = frozenset({"orchestrator", "architect", "developer", "verifier", "operator"})
+    ISOLATED_RUNTIME = {
+        "commandExecutionPolicy": "sandbox",
+        "inheritMcp": False,
+        "inheritCustomizations": False,
+    }
+    STANDARD_RUNTIME = {
+        "commandExecutionPolicy": "sandbox",
+        "inheritMcp": True,
+        "inheritCustomizations": True,
+    }
 
-    @staticmethod
-    def _phase1_cfg(cfg_file: str) -> dict | None:
-        """`config/<cfg_file>` at PHASE1_BASE; None when the commit is absent (shallow clone)."""
-        proc = subprocess.run(["git", "-C", str(REPO), "show", f"{PHASE1_BASE}:config/{cfg_file}"],
-                              capture_output=True, env=_git_env())
-        return json.loads(proc.stdout) if proc.returncode == 0 else None
-
-    def _expected(self, cfg_file: str) -> dict:
-        # D4: config no longer carries the runtime fields; every configured agent has an overlay
-        # entry with its PHASE1_BASE config values, which keeps the installed output (OC-1).
-        cfg = json.loads((REPO / "config" / cfg_file).read_text(encoding="utf-8"))
-        phase1 = self._phase1_cfg(cfg_file)
-        if phase1 is None:  # explicit shallow-clone fallback: pinned PHASE1_BASE literals
-            return {n: dict(self.PINNED_RUNTIME) for n in cfg["agents"]}
-        self.assertEqual(set(phase1["agents"]), set(cfg["agents"]), msg=cfg_file)
-        return {n: {k: phase1["agents"][n][k] for k in self.RUNTIME_FIELDS} for n in cfg["agents"]}
-
-    def test_pinned_fallback_equals_phase1_config(self) -> None:
-        for cfg_file in ("config.json", "defaults.json"):
-            phase1 = self._phase1_cfg(cfg_file)
-            if phase1 is None:
-                self.skipTest("PHASE1_BASE absent (shallow clone): the pinned literals are the reference")
-            for name, spec in phase1["agents"].items():
-                with self.subTest(cfg=cfg_file, agent=name):
-                    self.assertEqual({k: spec[k] for k in self.RUNTIME_FIELDS}, self.PINNED_RUNTIME)
+    def _expected_runtime(self, cfg: dict) -> dict[str, dict[str, object]]:
+        agents = set(cfg["agents"])
+        self.assertEqual(agents, self.ISOLATED_READ_ONLY_AGENTS | self.STANDARD_RUNTIME_AGENTS)
+        return {
+            name: dict(self.ISOLATED_RUNTIME if name in self.ISOLATED_READ_ONLY_AGENTS else self.STANDARD_RUNTIME)
+            for name in cfg["agents"]
+        }
 
     def test_overlays_valid_and_match_config(self) -> None:
-        for defaults, cfg_file in ((False, "config.json"), (True, "defaults.json")):
+        for defaults, rel_path, cfg_file in (
+            (False, "harnesses/antigravity/overlay.json", "config.json"),
+            (True, "harnesses/antigravity/overlay.defaults.json", "defaults.json"),
+        ):
             with self.subTest(defaults=defaults):
-                data = _harness.load_overlay(REPO, "antigravity", defaults=defaults)
-                self.assertEqual(_harness.thaw(data["agent_runtime"]["agents"]), self._expected(cfg_file))
+                cfg = json.loads((REPO / "config" / cfg_file).read_text(encoding="utf-8"))
+                data = _harness.load_overlay(REPO, "antigravity", defaults=defaults, cfg=cfg)
+                report = _harness.validate_overlay(rel_path, data, "antigravity", cfg)
+                self.assertEqual(report.errors, [])
+                self.assertEqual(report.warnings, [])
+                runtime = _harness.thaw(data["agent_runtime"]["agents"])
+                expected = self._expected_runtime(cfg)
+                self.assertEqual(runtime, expected)
+                for name, spec in expected.items():
+                    self.assertIs(runtime[name]["inheritMcp"], spec["inheritMcp"], name)
+                    self.assertIs(runtime[name]["inheritCustomizations"], spec["inheritCustomizations"], name)
                 tier_map = _harness.thaw(data["models"]["tier_map"])
                 self.assertEqual(tier_map, {t: t for t in ("inherit", "flash_lite", "flash", "pro")})
+                self.assertEqual(_harness.thaw(data["models"]["agents"]), {})
+                self.assertEqual(_harness.thaw(data["tools"]["agents"]), {})
+                self.assertEqual(_harness.thaw(data["instructions"]["agents"]), {})
                 self.assertNotIn("hooks", data)
 
     def test_overlay_defaults_equal_overlay(self) -> None:
@@ -266,18 +271,24 @@ class OverlayTest(unittest.TestCase):
 
 
 class RenderTest(unittest.TestCase):
-    """ADR-007: generated agents equal today's agents/*.md; runtime comes from the overlay."""
+    """ADR-007: generated agents equal the Antigravity golden; runtime comes from the overlay."""
 
     def assert_today(self, name: str, data: bytes) -> None:
-        """`data` equals today's agent: golden sha (always) and PHASE1_BASE bytes (if present)."""
+        """`data` equals the Antigravity golden (always) and PHASE1_BASE for unchanged agents."""
         self.assertEqual(parity.file_entry(data, {"<REPO>": str(ROOT)}), golden_agent_entry(name))
-        if PHASE1 is not None:
+        if PHASE1 is not None and name not in OverlayTest.ISOLATED_READ_ONLY_AGENTS:
             self.assertEqual(data, (PHASE1 / "agents" / f"{name}.md").read_bytes())
 
     def test_render_agent_equals_today(self) -> None:
         for name in CFG["agents"]:
             with self.subTest(agent=name):
-                self.assert_today(name, ADAPTER.render_agent(ROOT, name, CFG, OVERLAY).encode("utf-8"))
+                rendered = ADAPTER.render_agent(ROOT, name, CFG, OVERLAY)
+                self.assert_today(name, rendered.encode("utf-8"))
+                front = rendered.split("---", 2)[1]
+                expected_flag = "false" if name in OverlayTest.ISOLATED_READ_ONLY_AGENTS else "true"
+                self.assertIn("\ncommandExecutionPolicy: sandbox\n", front)
+                self.assertIn(f"\ninheritMcp: {expected_flag}\n", front)
+                self.assertIn(f"\ninheritCustomizations: {expected_flag}\n", front)
 
     def test_committed_generated_agents_byte_equal(self) -> None:
         gen = REPO / HDIR_REL / "agents"
