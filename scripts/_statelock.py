@@ -13,6 +13,7 @@ import contextlib
 import errno
 import json
 import os
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -100,16 +101,33 @@ def state_lock(aidlc_dir: Path, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> Ite
         os.close(fd)
 
 
+def _target_file_mode(path: Path) -> int:
+    try:
+        return stat.S_IMODE(os.stat(path).st_mode)
+    except OSError:
+        if os.name == "nt":
+            return 0o644
+        umask = os.umask(0o022)
+        os.umask(umask)
+        return 0o666 & ~umask
+
+
 def atomic_write_text(path: Path, text: str) -> None:
-    """Write `text` to `path` atomically (temp file in same dir + fsync + os.replace)."""
+    """Write `text` to `path` atomically (temp file in same dir + fsync + mode + os.replace)."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode = _target_file_mode(path)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+            if hasattr(os, "fchmod"):
+                os.fchmod(fh.fileno(), mode)
+        if not hasattr(os, "fchmod"):
+            with contextlib.suppress(OSError):
+                os.chmod(tmp, mode)
+        Path(tmp).replace(path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)

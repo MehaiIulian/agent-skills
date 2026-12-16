@@ -594,8 +594,8 @@ class ReadOnlyRuntimeIsolationTest(unittest.TestCase):
     Covers: BR-202, BR-203, FR-204
     """
 
-    ISOLATED_READ_ONLY_AGENTS = frozenset({"researcher", "security"})
-    STANDARD_RUNTIME_AGENTS = frozenset({"orchestrator", "architect", "developer", "verifier", "operator"})
+    ISOLATED_READ_ONLY_AGENTS = frozenset({"researcher", "security", "verifier"})
+    STANDARD_RUNTIME_AGENTS = frozenset({"orchestrator", "architect", "developer", "operator"})
     EXPECTED_TIERS = ("inherit", "flash_lite", "flash", "pro")
 
     def test_br_202_overlay_and_defaults_byte_identical_valid_and_empty_phase2_overrides(self) -> None:
@@ -640,12 +640,11 @@ class ReadOnlyRuntimeIsolationTest(unittest.TestCase):
                 for agent in sorted(configured):
                     entry = runtime[agent]
                     self.assertEqual(entry["commandExecutionPolicy"], "sandbox", agent)
+                    self.assertIs(entry["inheritCustomizations"], True, agent)
                     if agent in self.ISOLATED_READ_ONLY_AGENTS:
                         self.assertIs(entry["inheritMcp"], False, agent)
-                        self.assertIs(entry["inheritCustomizations"], False, agent)
                     else:
                         self.assertIs(entry["inheritMcp"], True, agent)
-                        self.assertIs(entry["inheritCustomizations"], True, agent)
 
     def test_fr_204_committed_agents_match_render_and_frontmatter_isolation(self) -> None:
         # Covers: BR-203, FR-204
@@ -674,12 +673,11 @@ class ReadOnlyRuntimeIsolationTest(unittest.TestCase):
                     [],
                 )
                 self.assertEqual(fm["commandExecutionPolicy"], "sandbox")
+                self.assertIs(fm["inheritCustomizations"], True)
                 if name in self.ISOLATED_READ_ONLY_AGENTS:
                     self.assertIs(fm["inheritMcp"], False)
-                    self.assertIs(fm["inheritCustomizations"], False)
                 else:
                     self.assertIs(fm["inheritMcp"], True)
-                    self.assertIs(fm["inheritCustomizations"], True)
 
     def test_br_202_overlay_rejects_invalid_and_governance_keys(self) -> None:
         # Covers: BR-202, FR-204

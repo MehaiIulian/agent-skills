@@ -521,6 +521,27 @@ class TestOperatorOperationLifecycleAndHooks(unittest.TestCase):
             "approved",
         )
         self.assertEqual(p_upd.returncode, 0, p_upd.stderr)
+        p_ver = run_script(
+            "scripts/state.py",
+            "record-handoff",
+            "--project",
+            str(proj),
+            "--from",
+            "verifier",
+            "--to",
+            "orchestrator",
+            "--phase",
+            "construction",
+            "--unit",
+            "U1",
+            "--status",
+            "APPROVED",
+            "--skills",
+            "code-review",
+            "--summary",
+            "Verifier approved U1.",
+        )
+        self.assertEqual(p_ver.returncode, 0, p_ver.stderr)
         con_approver = "human" if mode == "strict" else "verifier"
         if con_approver == "human":
             record_test_signoff(proj, "construction_to_operation")
@@ -565,7 +586,7 @@ class TestOperatorOperationLifecycleAndHooks(unittest.TestCase):
             )
             self.assertEqual(p_ho.returncode, 0, p_ho.stderr)
             self.assertTrue(
-                (bal_proj / ".aidlc" / "handoffs" / "H001-operator-to-orchestrator.md").is_file()
+                (bal_proj / ".aidlc" / "handoffs" / "H002-operator-to-orchestrator.md").is_file()
             )
 
             for bad_approver in ("auto", "verifier"):
@@ -779,7 +800,7 @@ class TestOperatorOperationLifecycleAndHooks(unittest.TestCase):
                 stdin_text=json.dumps({"hookEventName": "SessionStart", "cwd": str(proj)}),
             )
             self.assertEqual(p_start.returncode, 0)
-            msg = json.loads(p_start.stdout)["injectSteps"][0]["userMessage"]
+            msg = json.loads(p_start.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("Phase: operation", msg)
 
             # PreToolUse allows .aidlc/operation/ and documentation files in operation phase

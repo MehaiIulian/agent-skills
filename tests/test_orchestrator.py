@@ -632,6 +632,26 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
             )
             run_script(
                 "scripts/state.py",
+                "record-handoff",
+                "--project",
+                str(proj),
+                "--from",
+                "verifier",
+                "--to",
+                "orchestrator",
+                "--phase",
+                "construction",
+                "--unit",
+                "U1",
+                "--status",
+                "APPROVED",
+                "--skills",
+                "code-review",
+                "--summary",
+                "Verifier approved U1.",
+            )
+            run_script(
+                "scripts/state.py",
                 "advance",
                 "--project",
                 str(proj),
@@ -700,7 +720,7 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
             self.assertIn("### User Review Decision", rb_md)
             self.assertIn("Reviewed regression; proceed to fix U1 in construction.", rb_md)
 
-            # Now U1 approved + construction -> operation succeeds, then rollback to inception resets both gates
+            # Now U1 approved + fresh verifier handoff -> construction -> operation succeeds, then rollback to inception resets both gates
             run_script(
                 "scripts/state.py",
                 "update-unit",
@@ -710,6 +730,26 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
                 "U1",
                 "--status",
                 "approved",
+            )
+            run_script(
+                "scripts/state.py",
+                "record-handoff",
+                "--project",
+                str(proj),
+                "--from",
+                "verifier",
+                "--to",
+                "orchestrator",
+                "--phase",
+                "construction",
+                "--unit",
+                "U1",
+                "--status",
+                "APPROVED",
+                "--skills",
+                "code-review",
+                "--summary",
+                "Verifier re-approved U1 after rollback.",
             )
             run_script(
                 "scripts/state.py",
@@ -1039,6 +1079,26 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
             )
             run_script(
                 "scripts/state.py",
+                "record-handoff",
+                "--project",
+                str(proj),
+                "--from",
+                "verifier",
+                "--to",
+                "orchestrator",
+                "--phase",
+                "construction",
+                "--unit",
+                "U1",
+                "--status",
+                "APPROVED",
+                "--skills",
+                "code-review",
+                "--summary",
+                "Verifier approved U1.",
+            )
+            run_script(
+                "scripts/state.py",
                 "advance",
                 "--project",
                 str(proj),
@@ -1064,7 +1124,7 @@ class TestOrchestratorStateRollbackAndHooks(unittest.TestCase):
                 stdin_text=json.dumps({"hookEventName": "SessionStart", "cwd": str(proj)}),
             )
             self.assertEqual(p_start.returncode, 0)
-            msg = json.loads(p_start.stdout)["injectSteps"][0]["userMessage"]
+            msg = json.loads(p_start.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("ROLLBACK REVIEW REQUIRED: R001", msg)
             self.assertIn("ack-rollback", msg)
 
@@ -1325,6 +1385,29 @@ class TestOrchestratorPipelineWiring(unittest.TestCase):
         self.assertIn("integrated_commits.append(fix_res['commit_ref'])", self.source.replace('"', "'"))
         self.assertIn("if not all_approved and rollback_on_failure:", self.source)
         self.assertIn('op_report["rollback_review"] = rollback_report', self.source)
+        self.assertIn("_chunk_wave(wave_units, max_parallel_subagents)", self.source)
+        # Ensure operator call sits inside the else branch of `if not all_approved:` so rollbacks halt before Operation
+        halt_if = next(
+            node
+            for node in self.tree.body
+            if isinstance(node, ast.If) and "not all_approved" == ast.unparse(node.test)
+        )
+        self.assertEqual(
+            [
+                n
+                for n in ast.walk(ast.Module(body=halt_if.body, type_ignores=[]))
+                if isinstance(n, ast.Call)
+                and any(k.arg == "type_name" and getattr(k.value, "value", None) == "operator" for k in n.keywords)
+            ],
+            [],
+        )
+        self.assertTrue(
+            any(
+                isinstance(n, ast.Call)
+                and any(k.arg == "type_name" and getattr(k.value, "value", None) == "operator" for k in n.keywords)
+                for n in ast.walk(ast.Module(body=halt_if.orelse, type_ignores=[]))
+            )
+        )
 
 
 if __name__ == "__main__":

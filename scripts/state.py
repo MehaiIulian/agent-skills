@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import posixpath
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -149,15 +151,30 @@ def lock_timeout_seconds() -> float:
         return DEFAULT_TIMEOUT_SECONDS
 
 
+RUN_SUBDIRS = ("inception", "construction", "operation", "handoffs", "rollbacks", "audit", "approvals")
+
+
 def approvals_policy(state: dict[str, Any] | None = None) -> dict[str, Any]:
+    _ = state  # Project-writable state.json must never weaken trusted approval policy.
     policy = dict(DEFAULT_APPROVALS)
     cfg = load_plugin_defaults()
     cfg_approvals = cfg.get("governance", {}).get("approvals", {})
     if isinstance(cfg_approvals, dict):
         policy.update(cfg_approvals)
-    if isinstance(state, dict) and isinstance(state.get("approvals"), dict):
-        policy.update(state["approvals"])
     return policy
+
+
+def _verify_audit_integrity(project: Path, state: dict[str, Any]) -> str | None:
+    base = aidlc_dir(project)
+    entries = read_entries(base)
+    expected_head = state.get("audit_head")
+    if entries and not (isinstance(expected_head, str) and expected_head.strip()):
+        return "audit trail integrity check failed: state.json is missing audit_head while audit.jsonl has entries"
+    head_arg = expected_head if isinstance(expected_head, str) and expected_head.strip() else GENESIS_HASH
+    chain_errors = verify_chain(base, expected_head=head_arg)
+    if chain_errors:
+        return f"audit trail integrity check failed: {chain_errors[0]}"
+    return None
 
 
 def require_traceability_for_operation() -> bool:
@@ -260,11 +277,28 @@ def cmd_init(args: argparse.Namespace) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
 
-        for sub in ("inception", "construction", "operation", "handoffs", "rollbacks", "audit", "approvals"):
-            (base / sub).mkdir(parents=True, exist_ok=True)
+        if args.force:
+            has_existing = state_path(project).is_file() or any(
+                (base / sub).is_dir() and any((base / sub).iterdir()) for sub in RUN_SUBDIRS
+            )
+            if has_existing:
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                arch_root = base / "archive"
+                arch_dir = arch_root / stamp
+                idx = 1
+                while arch_dir.exists():
+                    idx += 1
+                    arch_dir = arch_root / f"{stamp}-{idx}"
+                arch_dir.mkdir(parents=True, exist_ok=True)
+                if state_path(project).is_file():
+                    shutil.move(str(state_path(project)), str(arch_dir / "state.json"))
+                for sub in RUN_SUBDIRS:
+                    sub_path = base / sub
+                    if sub_path.is_dir() and any(sub_path.iterdir()):
+                        shutil.move(str(sub_path), str(arch_dir / sub))
 
-        if args.force and audit_path(base).is_file():
-            audit_path(base).unlink()
+        for sub in RUN_SUBDIRS:
+            (base / sub).mkdir(parents=True, exist_ok=True)
 
         initial_phase = "triage" if depth == "auto" else "inception"
         if depth == "fast-track" and allow_fast_track_skip_inception(mode):
@@ -322,6 +356,23 @@ def cmd_triage(args: argparse.Namespace) -> int:
     project = Path(args.project).resolve()
     with state_lock(aidlc_dir(project), timeout=lock_timeout_seconds()):
         state = load_state(project)
+        pending_rb = state.get("pending_rollback_review")
+        if isinstance(pending_rb, dict) and pending_rb:
+            print(
+                f"Error: triage blocked by unacknowledged rollback {pending_rb.get('id', 'rollback')} "
+                f"({pending_rb.get('from_phase')} -> {pending_rb.get('to_phase')}). "
+                "Complete rollback review and run 'state.py ack-rollback' first.",
+                file=sys.stderr,
+            )
+            return 1
+        cur = state.get("phase")
+        if cur != "triage":
+            print(
+                f"Error: cannot run triage from phase '{cur}' "
+                "(triage is only allowed in phase 'triage'; use 'state.py rollback' to return to an earlier phase).",
+                file=sys.stderr,
+            )
+            return 1
         state["depth"] = args.depth
         state["triage_rationale"] = args.rationale
 
@@ -729,6 +780,29 @@ def _check_unresolved_reviewer_handoffs(
     return False
 
 
+def _has_verifier_construction_approval(state: dict[str, Any]) -> tuple[bool, list[str]]:
+    """Return True if construction has an active verifier APPROVED handoff after the latest rollback."""
+    handoffs = state.get("handoffs", [])
+    start_idx = 0
+    for idx, h in enumerate(handoffs):
+        summary = str(h.get("summary", ""))
+        if h.get("to") == "human" and summary.startswith("Rollback "):
+            start_idx = idx + 1
+    matching = [
+        h
+        for h in handoffs[start_idx:]
+        if h.get("phase") == "construction"
+        and h.get("from") == "verifier"
+        and h.get("status") == "APPROVED"
+    ]
+    if any(not h.get("unit") for h in matching):
+        return True, []
+    approved_units = {str(h.get("unit")) for h in matching if h.get("unit")}
+    required_units = sorted(state.get("units", {}).keys())
+    missing = [uid for uid in required_units if uid not in approved_units]
+    return bool(required_units) and not missing, missing
+
+
 def _build_signoff_summary(project: Path, state: dict[str, Any], gate: str) -> list[str]:
     lines = [
         f"Project : {state.get('title', 'Untitled')} ({project})",
@@ -792,6 +866,19 @@ def run_signoff(
         summary_lines = _build_signoff_summary(project, state, gate)
         default_name = (approver or "").strip() or os_user()
 
+    signing_mode = "ssh" if (ssh_key or policy.get("signing") == "ssh") else "none"
+    if signing_mode == "ssh":
+        if not ssh_key:
+            print(
+                "Error: governance.approvals.signing is 'ssh'; pass --ssh-key <path> to sign.",
+                file=sys.stderr,
+            )
+            return 1, None
+        resolved_key = Path(os.path.expandvars(os.path.expanduser(ssh_key)))
+        if not resolved_key.is_file():
+            print(f"Error: signing key not found: {resolved_key}", file=sys.stderr)
+            return 1, None
+
     # Interactive prompt runs WITHOUT holding the state lock so other readers/writers don't stall.
     owned_tty = tty is None
     active_tty = tty or open_tty()
@@ -814,7 +901,6 @@ def run_signoff(
     ts = now_dt.isoformat(timespec="seconds")
     ttl_min = int(policy.get("signoff_ttl_minutes", 60))
     expires_at = (now_dt + timedelta(minutes=ttl_min)).isoformat(timespec="seconds")
-    signing_mode = "ssh" if (ssh_key or policy.get("signing") == "ssh") else "none"
 
     with state_lock(aidlc_dir(project), timeout=lock_timeout_seconds()):
         state = load_state(project)
@@ -847,12 +933,7 @@ def run_signoff(
         }
 
         if signing_mode == "ssh":
-            if not ssh_key:
-                print(
-                    "Error: governance.approvals.signing is 'ssh'; pass --ssh-key <path> to sign.",
-                    file=sys.stderr,
-                )
-                return 1, None
+            assert ssh_key is not None
             namespace = str(policy.get("ssh_namespace", "aidlc-signoff"))
             record["signature"] = ssh_sign(signing_payload(record), ssh_key, namespace)
 
@@ -894,11 +975,9 @@ def _find_valid_signoff(
     now = datetime.now(timezone.utc)
 
     # First verify the audit chain itself has not been tampered with.
-    expected_head = state.get("audit_head")
-    if expected_head:
-        chain_errors = verify_chain(aidlc_dir(project), expected_head=expected_head)
-        if chain_errors:
-            return None, f"audit trail integrity check failed: {chain_errors[0]}"
+    audit_err = _verify_audit_integrity(project, state)
+    if audit_err:
+        return None, audit_err
 
     audit_hashes = {e.get("hash") for e in read_entries(aidlc_dir(project)) if not e.get("_corrupt")}
     candidates = [s for s in reversed(state.get("signoffs", [])) if s.get("gate") == gate]
@@ -1110,10 +1189,15 @@ def cmd_advance(args: argparse.Namespace) -> int:
             print(
                 f"Gate blocked: unacknowledged rollback {pending_rb.get('id', 'rollback')} "
                 f"({pending_rb.get('from_phase')} -> {pending_rb.get('to_phase')}). "
-                f"Notify the user, present {pending_rb.get('artifact', '.aidlc/rollbacks/')} via ask_question "
+                f"Notify the user, present {pending_rb.get('artifact', '.aidlc/rollbacks/')} via ask_question / AskUserQuestion "
                 f"for full change review, and run 'state.py ack-rollback --approved-by human --decision ...' first.",
                 file=sys.stderr,
             )
+            return 1
+
+        audit_err = _verify_audit_integrity(project, state)
+        if audit_err:
+            print(f"Gate blocked: {audit_err}.", file=sys.stderr)
             return 1
 
         cur = state["phase"]
@@ -1209,6 +1293,21 @@ def cmd_advance(args: argparse.Namespace) -> int:
                 args.approved_by,
             ):
                 return 1
+            orch = load_plugin_defaults().get("orchestration", {})
+            require_verifier = bool(
+                orch.get("require_verifier_for_code_changes", orch.get("require_verifier_approval", True))
+            )
+            if require_verifier and args.approved_by != "human":
+                ok_verifier, missing_verifier = _has_verifier_construction_approval(state)
+                if not ok_verifier:
+                    print(
+                        "Gate blocked (construction_to_operation): missing verifier APPROVED handoff for construction "
+                        f"(missing: {', '.join(missing_verifier) or 'all'}). "
+                        "Record verifier approval via 'state.py record-handoff --from verifier --phase construction --status APPROVED ...' "
+                        "or obtain explicit human override.",
+                        file=sys.stderr,
+                    )
+                    return 1
             if require_traceability_for_operation() and args.approved_by != "human":
                 req_file = aidlc_dir(project) / "inception" / "requirements.md"
                 if req_file.is_file():
@@ -1615,7 +1714,7 @@ def cmd_rollback(args: argparse.Namespace) -> int:
             f"{git_md}\n\n"
             "### Mandatory User Notification & Review Action\n\n"
             "1. Notify the user immediately about this rollback and present all changed files, reverted commits, and diffs above for full review.\n"
-            "2. Call `ask_question` so the user can review all changes, ask or answer clarifying questions, and choose the recovery path.\n"
+            "2. Call `ask_question` (or `AskUserQuestion` in Claude Code) so the user can review all changes, ask or answer clarifying questions, and choose the recovery path.\n"
             f"3. Run `python3 scripts/state.py signoff --project <dir> --gate rollback_review` then `python3 scripts/state.py ack-rollback --project <dir> --approved-by human --decision \"<user answer>\"` to unlock progression.\n"
         )
         atomic_write_text(rollbacks_dir / f"{slug}.md", md_body)
@@ -1702,6 +1801,11 @@ def cmd_ack_rollback(args: argparse.Namespace) -> int:
         pending_rb = state.get("pending_rollback_review")
         if not isinstance(pending_rb, dict) or not pending_rb:
             print("Error: no pending rollback review to acknowledge.", file=sys.stderr)
+            return 1
+
+        audit_err = _verify_audit_integrity(project, state)
+        if audit_err:
+            print(f"Gate blocked: {audit_err}.", file=sys.stderr)
             return 1
 
         consumed_signoff: dict[str, Any] | None = None

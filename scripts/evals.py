@@ -53,9 +53,43 @@ _STOPWORDS = {
 }
 
 
+def _stem(token: str) -> str:
+    """Lightweight deterministic suffix normalizer for offline lexical matching."""
+    if len(token) <= 3 or token.isdigit():
+        return token
+    for suffix, repl in (
+        ("ational", "ate"),
+        ("ization", "ize"),
+        ("ation", ""),
+        ("tion", ""),
+        ("ies", "y"),
+        ("ied", "y"),
+        ("ally", "al"),
+        ("ly", ""),
+    ):
+        if token.endswith(suffix) and len(token) - len(suffix) >= 3:
+            token = token[: -len(suffix)] + repl
+            break
+    if token.endswith(("sses", "xes", "zes", "ches", "shes")) and len(token) > 4:
+        token = token[:-2]
+    elif token.endswith("s") and not token.endswith(("ss", "us", "is")) and len(token) > 3:
+        token = token[:-1]
+    if token.endswith("ing") and len(token) > 5:
+        token = token[:-3]
+        if len(token) >= 3 and token[-1] == token[-2] and token[-1] not in ("l", "s", "z"):
+            token = token[:-1]
+    elif token.endswith("ed") and len(token) > 4:
+        token = token[:-2]
+        if len(token) >= 3 and token[-1] == token[-2] and token[-1] not in ("l", "s", "z"):
+            token = token[:-1]
+    if token.endswith("e") and len(token) > 3 and not token.endswith(("ee", "ie", "ye")):
+        token = token[:-1]
+    return token
+
+
 def _tokenize(text: str) -> list[str]:
     tokens = re.findall(r"[a-z0-9]+", text.lower())
-    return [t for t in tokens if len(t) > 1 and t not in _STOPWORDS]
+    return [_stem(t) for t in tokens if len(t) > 1 and t not in _STOPWORDS]
 
 
 def load_skill_catalog(repo_root: Path) -> list[dict[str, str]]:
@@ -262,7 +296,9 @@ def validate_all_evals(repo_root: Path, skill_filter: str | None = None) -> tupl
 def _lexical_rank_skills(prompt: str, catalog: list[dict[str, str]], top_k: int = 2) -> list[str]:
     """Offline TF-IDF cosine baseline for trigger routing when no LLM runner is provided."""
     docs = {
-        item["name"]: _tokenize(item["name"].replace("-", " ") + " " + item["description"])
+        item["name"]: _tokenize(
+            (item["name"].replace("-", " ") + " ") * 2 + item["description"]
+        )
         for item in catalog
     }
     n_docs = max(len(docs), 1)

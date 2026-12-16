@@ -1,10 +1,11 @@
 ---
 name: technical-documentation
 description: >-
-  Author and verify accurate READMEs, architecture docs, API references,
-  changelogs, and operational runbooks grounded strictly in observed codebase
-  files and executed commands. Use during AI-DLC Operation or when documenting
-  new capabilities.
+  Write, audit, and verify README.md files, quickstart examples, CLI options and
+  flags tables, exit codes, architecture docs, API references, changelogs, and
+  runbooks grounded strictly in codebase files and executed commands. Use when
+  writing docs, documenting new capabilities, or fixing stale flags, commands,
+  or broken links.
 license: MIT
 metadata:
   phase: operation

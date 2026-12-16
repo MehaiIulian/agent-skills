@@ -1,12 +1,11 @@
 ---
 name: agent-tuning
 description: >-
-  Manually inspect, configure, and synchronize AI-DLC governance modes,
-  adaptive depth defaults, orchestration limits, specialist agent models, tools,
-  bound skills, and custom instructions, globally or for a single project
-  (per-project tuning in <project>/.aidlc/tuning.json). Use when the user asks to
-  tune, enable, disable, customize, or create AI-DLC agents or gate behavior,
-  or to limit agents and skills for one project.
+  Inspect and update config/config.json (or project .aidlc/tuning.json) via
+  scripts/tune.py to switch AI-DLC governance modes (strict/balanced/autonomous),
+  raise max parallel subagents (max_parallel_subagents), configure specialist
+  agent models, bind skills, add custom instructions, or add persistent agents
+  to agents/. Use when tuning agent config, limits, or per-project allow-lists.
 license: MIT
 metadata:
   phase: all

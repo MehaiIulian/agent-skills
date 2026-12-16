@@ -27,7 +27,7 @@
       "researcher": {
         "commandExecutionPolicy": "sandbox",
         "inheritMcp": false,
-        "inheritCustomizations": false
+        "inheritCustomizations": true
       },
       "architect": {
         "commandExecutionPolicy": "sandbox",
@@ -41,13 +41,13 @@
       },
       "verifier": {
         "commandExecutionPolicy": "sandbox",
-        "inheritMcp": true,
+        "inheritMcp": false,
         "inheritCustomizations": true
       },
       "security": {
         "commandExecutionPolicy": "sandbox",
         "inheritMcp": false,
-        "inheritCustomizations": false
+        "inheritCustomizations": true
       },
       "operator": {
         "commandExecutionPolicy": "sandbox",

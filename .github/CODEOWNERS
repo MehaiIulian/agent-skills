@@ -1,0 +1,9 @@
+# Protect CI workflow, harness isolation contracts, and core security-policy controls.
+/.github/workflows/ @MehaiIulian
+/.github/CODEOWNERS @MehaiIulian
+/tests/test_harness_isolation.py @MehaiIulian
+/tests/test_harness_policy.py @MehaiIulian
+/tests/test_adapter_static.py @MehaiIulian
+/config/ @MehaiIulian
+/scripts/ @MehaiIulian
+/rules/ @MehaiIulian

@@ -671,6 +671,28 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             )
             self.assertEqual(p_upd.returncode, 0, msg=p_upd.stderr)
 
+            p_ver_ok = run_script(
+                "scripts/state.py",
+                "record-handoff",
+                "--project",
+                str(proj),
+                "--from",
+                "verifier",
+                "--to",
+                "orchestrator",
+                "--phase",
+                "construction",
+                "--unit",
+                "U1",
+                "--status",
+                "APPROVED",
+                "--skills",
+                "code-review",
+                "--summary",
+                "Verifier approved U1 tests and implementation.",
+            )
+            self.assertEqual(p_ver_ok.returncode, 0, msg=p_ver_ok.stderr)
+
             p_gate2_ok = run_script(
                 "scripts/state.py",
                 "advance",
@@ -848,7 +870,7 @@ class TestAidlcAgentSkillsRepo(unittest.TestCase):
             self.assertEqual(p_start.returncode, 0)
             out_start = json.loads(p_start.stdout)
             self.assertIn("injectSteps", out_start)
-            self.assertIn("Hook Test", out_start["injectSteps"][0]["userMessage"])
+            self.assertIn("Hook Test", out_start["injectSteps"][0]["systemMessage"]["systemMessage"])
 
             # PreToolUse in strict+inception outside .aidlc/ returns ask
             p_ask = run_script(

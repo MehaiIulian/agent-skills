@@ -1,11 +1,11 @@
 ---
 name: git-pr-workflow
 description: >-
-  Manage safe Git branching by AI-DLC depth, atomic conventional commits, diff
-  and secret self-audits, base-branch syncing, and structured Pull Request
-  summaries linked to AI-DLC specs and test evidence. Use when creating or
-  naming branches, preparing commits, syncing with the base branch, or opening
-  pull requests.
+  Manage Git branch strategy from main by AI-DLC depth (task branches and
+  unit branches), atomic conventional commits, diff and secret self-audits,
+  base-branch syncing, and structured Pull Request summaries linked to AI-DLC
+  specs and test evidence. Use when choosing or naming branches for features or
+  units, preparing commits, or opening pull requests.
 license: MIT
 metadata:
   phase: all

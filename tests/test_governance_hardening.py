@@ -18,6 +18,7 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -339,39 +340,51 @@ class TestInteractiveApprovalsAndAuditTrail(unittest.TestCase):
             allowed_signers = tmp_path / "allowed_signers"
             allowed_signers.write_text(f"alice {pub_key}\n", encoding="utf-8")
 
-            # Enable SSH signing in project state approvals config
-            st_path = proj / ".aidlc" / "state.json"
-            st = json.loads(st_path.read_text(encoding="utf-8"))
-            st["approvals"] = {
+            # Enable SSH signing in a trusted copy of plugin config/config.json (never via state.json)
+            plugin_copy = tmp_path / "plugin"
+            shutil.copytree(REPO_ROOT / "scripts", plugin_copy / "scripts")
+            (plugin_copy / "config").mkdir()
+            cfg_data = json.loads((REPO_ROOT / "config" / "config.json").read_text(encoding="utf-8"))
+            cfg_data["governance"]["approvals"] = {
                 "require_signoff": True,
                 "signing": "ssh",
                 "ssh_allowed_signers": str(allowed_signers),
                 "ssh_namespace": "aidlc-signoff",
             }
-            st_path.write_text(json.dumps(st, indent=2) + "\n", encoding="utf-8")
+            (plugin_copy / "config" / "config.json").write_text(
+                json.dumps(cfg_data, indent=2) + "\n", encoding="utf-8"
+            )
 
             reader = io.StringIO("alice\napprove\nSSH signed approval\nKEY123\n")
-            rc, rec = aidlc_state.run_signoff(
-                proj,
-                gate="inception_to_construction",
-                approver="alice",
-                ssh_key=str(key_path),
-                tty=TTY(reader=reader, writer=io.StringIO()),
-                challenge_factory=lambda: "KEY123",
-            )
+            with mock.patch.object(aidlc_state, "PLUGIN_ROOT", plugin_copy):
+                rc, rec = aidlc_state.run_signoff(
+                    proj,
+                    gate="inception_to_construction",
+                    approver="alice",
+                    ssh_key=str(key_path),
+                    tty=TTY(reader=reader, writer=io.StringIO()),
+                    challenge_factory=lambda: "KEY123",
+                )
             self.assertEqual(rc, 0)
             assert rec is not None
             self.assertIn("BEGIN SSH SIGNATURE", rec["signature"])
 
-            p_adv = run_script(
-                "scripts/state.py",
-                "advance",
-                "--project",
-                str(proj),
-                "--to",
-                "construction",
-                "--approved-by",
-                "human",
+            p_adv = subprocess.run(
+                [
+                    sys.executable,
+                    str(plugin_copy / "scripts" / "state.py"),
+                    "advance",
+                    "--project",
+                    str(proj),
+                    "--to",
+                    "construction",
+                    "--approved-by",
+                    "human",
+                ],
+                cwd=str(REPO_ROOT),
+                text=True,
+                capture_output=True,
+                check=False,
             )
             self.assertEqual(p_adv.returncode, 0, msg=p_adv.stderr)
 
@@ -459,6 +472,30 @@ class TestRequirementsToTestsTraceability(unittest.TestCase):
             self.assertEqual(rep["covered"], 2)
             self.assertIn(NFR1, rep["must_uncovered"])
             self.assertIn(FR99, rep["orphan_test_refs"])
+
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "record-handoff",
+                    "--project",
+                    str(proj),
+                    "--from",
+                    "verifier",
+                    "--to",
+                    "orchestrator",
+                    "--phase",
+                    "construction",
+                    "--unit",
+                    "U1",
+                    "--status",
+                    "APPROVED",
+                    "--skills",
+                    "code-review",
+                    "--summary",
+                    "Verifier approved U1 implementation pending traceability.",
+                ).returncode,
+                0,
+            )
 
             # Construction -> Operation must be blocked by verifier due to uncovered Must NFR1
             p_block = run_script(
@@ -690,6 +727,611 @@ class TestSkillBehavioralEvals(unittest.TestCase):
             self.assertEqual(report["failed"], 0)
             out1 = next(r for r in report["results"] if r["id"] == "out-1")
             self.assertTrue(all(a["status"] == "pass" for a in out1["assertions"]))
+
+
+class TestGovernanceHardeningRegressions(unittest.TestCase):
+    def test_state_approvals_override_cannot_disable_signoff_or_ack_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "override-app"
+            proj.mkdir()
+            init_standard_project(proj, mode="balanced")
+
+            st_path = proj / ".aidlc" / "state.json"
+            st = json.loads(st_path.read_text(encoding="utf-8"))
+            st["approvals"] = {"require_signoff": False, "signing": "none"}
+            st_path.write_text(json.dumps(st, indent=2) + "\n", encoding="utf-8")
+
+            p_adv = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "construction",
+                "--approved-by",
+                "human",
+            )
+            self.assertNotEqual(p_adv.returncode, 0)
+            self.assertIn("interactive human sign-off required", p_adv.stderr)
+
+            record_test_signoff(proj, "inception_to_construction")
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "advance",
+                    "--project",
+                    str(proj),
+                    "--to",
+                    "construction",
+                    "--approved-by",
+                    "human",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "rollback",
+                    "--project",
+                    str(proj),
+                    "--to",
+                    "inception",
+                    "--reason",
+                    "Trigger rollback review check",
+                ).returncode,
+                0,
+            )
+
+            st2 = json.loads(st_path.read_text(encoding="utf-8"))
+            st2["approvals"] = {"require_signoff": False}
+            st_path.write_text(json.dumps(st2, indent=2) + "\n", encoding="utf-8")
+
+            p_ack = run_script(
+                "scripts/state.py",
+                "ack-rollback",
+                "--project",
+                str(proj),
+                "--approved-by",
+                "human",
+                "--decision",
+                "Proceed",
+            )
+            self.assertNotEqual(p_ack.returncode, 0)
+            self.assertIn("interactive human sign-off required", p_ack.stderr)
+
+    def test_missing_or_blank_audit_head_caught_by_advance_ack_and_hook(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "audit-head-app"
+            proj.mkdir()
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "init",
+                    "--project",
+                    str(proj),
+                    "--title",
+                    "Audit Head Check",
+                    "--mode",
+                    "autonomous",
+                    "--depth",
+                    "fast-track",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "register-unit",
+                    "--project",
+                    str(proj),
+                    "--id",
+                    "U1",
+                    "--title",
+                    "Unit",
+                    "--owner",
+                    "developer",
+                    "--files",
+                    "src/a.py",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "update-unit",
+                    "--project",
+                    str(proj),
+                    "--id",
+                    "U1",
+                    "--status",
+                    "approved",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "record-handoff",
+                    "--project",
+                    str(proj),
+                    "--from",
+                    "verifier",
+                    "--to",
+                    "orchestrator",
+                    "--phase",
+                    "construction",
+                    "--unit",
+                    "U1",
+                    "--status",
+                    "APPROVED",
+                    "--skills",
+                    "code-review",
+                    "--summary",
+                    "Approved.",
+                ).returncode,
+                0,
+            )
+
+            st_path = proj / ".aidlc" / "state.json"
+            original_st = json.loads(st_path.read_text(encoding="utf-8"))
+
+            for mutated in ("", None):
+                st = dict(original_st)
+                if mutated is None:
+                    st.pop("audit_head", None)
+                else:
+                    st["audit_head"] = mutated
+                st_path.write_text(json.dumps(st, indent=2) + "\n", encoding="utf-8")
+
+                p_adv = run_script(
+                    "scripts/state.py",
+                    "advance",
+                    "--project",
+                    str(proj),
+                    "--to",
+                    "operation",
+                    "--approved-by",
+                    "verifier",
+                )
+                self.assertNotEqual(p_adv.returncode, 0)
+                self.assertIn("audit trail integrity check failed", p_adv.stderr)
+
+                p_hook = run_script(
+                    "scripts/hooks/gate_guard.py",
+                    stdin_text=json.dumps({"hookEventName": "SessionStart", "cwd": str(proj)}),
+                )
+                self.assertEqual(p_hook.returncode, 0)
+                self.assertIn("AUDIT INTEGRITY WARNING", p_hook.stdout)
+
+            st_path.write_text(json.dumps(original_st, indent=2) + "\n", encoding="utf-8")
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "rollback",
+                    "--project",
+                    str(proj),
+                    "--to",
+                    "inception",
+                    "--reason",
+                    "Rollback for ack audit check",
+                ).returncode,
+                0,
+            )
+            rb_st = json.loads(st_path.read_text(encoding="utf-8"))
+            rb_st["audit_head"] = ""
+            st_path.write_text(json.dumps(rb_st, indent=2) + "\n", encoding="utf-8")
+            p_ack = run_script(
+                "scripts/state.py",
+                "ack-rollback",
+                "--project",
+                str(proj),
+                "--approved-by",
+                "human",
+                "--decision",
+                "Resume",
+            )
+            self.assertNotEqual(p_ack.returncode, 0)
+            self.assertIn("audit trail integrity check failed", p_ack.stderr)
+
+    def test_triage_blocked_outside_triage_phase_and_during_rollback_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "triage-lock-app"
+            proj.mkdir()
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "init",
+                    "--project",
+                    str(proj),
+                    "--title",
+                    "Triage Lock",
+                    "--mode",
+                    "balanced",
+                    "--depth",
+                    "standard",
+                ).returncode,
+                0,
+            )
+            # In inception, triage cannot re-run or fast-track bypass the human gate
+            p_inc = run_script(
+                "scripts/state.py",
+                "triage",
+                "--project",
+                str(proj),
+                "--depth",
+                "fast-track",
+                "--rationale",
+                "Attempt bypass",
+            )
+            self.assertNotEqual(p_inc.returncode, 0)
+            self.assertIn("only allowed in phase 'triage'", p_inc.stderr)
+            st = json.loads((proj / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(st["phase"], "inception")
+            self.assertEqual(st["gates"]["inception_to_construction"]["status"], "pending")
+
+            # Advance to construction, rollback to inception, and confirm triage rejects on rollback lock
+            record_test_signoff(proj, "inception_to_construction")
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "advance",
+                    "--project",
+                    str(proj),
+                    "--to",
+                    "construction",
+                    "--approved-by",
+                    "human",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "triage",
+                    "--project",
+                    str(proj),
+                    "--depth",
+                    "standard",
+                    "--rationale",
+                    "Disallowed in construction",
+                ).returncode,
+                1,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "rollback",
+                    "--project",
+                    str(proj),
+                    "--to",
+                    "inception",
+                    "--reason",
+                    "Trigger lock",
+                ).returncode,
+                0,
+            )
+            p_rb = run_script(
+                "scripts/state.py",
+                "triage",
+                "--project",
+                str(proj),
+                "--depth",
+                "fast-track",
+                "--rationale",
+                "Attempt during lock",
+            )
+            self.assertNotEqual(p_rb.returncode, 0)
+            self.assertIn("unacknowledged rollback", p_rb.stderr)
+
+    def test_construction_to_operation_requires_verifier_approved_handoff_and_resets_after_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "verifier-req-app"
+            proj.mkdir()
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "init",
+                    "--project",
+                    str(proj),
+                    "--title",
+                    "Verifier Gate",
+                    "--mode",
+                    "balanced",
+                    "--depth",
+                    "fast-track",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "register-unit",
+                    "--project",
+                    str(proj),
+                    "--id",
+                    "U1",
+                    "--title",
+                    "Feature",
+                    "--owner",
+                    "developer",
+                    "--files",
+                    "src/feat.py",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "update-unit",
+                    "--project",
+                    str(proj),
+                    "--id",
+                    "U1",
+                    "--status",
+                    "approved",
+                ).returncode,
+                0,
+            )
+
+            # Without a verifier APPROVED handoff, verifier advance fails
+            p_no_handoff = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "operation",
+                "--approved-by",
+                "verifier",
+            )
+            self.assertNotEqual(p_no_handoff.returncode, 0)
+            self.assertIn("missing verifier APPROVED handoff", p_no_handoff.stderr)
+
+            # Recording verifier APPROVED allows advance
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "record-handoff",
+                    "--project",
+                    str(proj),
+                    "--from",
+                    "verifier",
+                    "--to",
+                    "orchestrator",
+                    "--phase",
+                    "construction",
+                    "--unit",
+                    "U1",
+                    "--status",
+                    "APPROVED",
+                    "--skills",
+                    "code-review",
+                    "--summary",
+                    "Initial pass approved.",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "advance",
+                    "--project",
+                    str(proj),
+                    "--to",
+                    "operation",
+                    "--approved-by",
+                    "verifier",
+                ).returncode,
+                0,
+            )
+
+            # After rollback to construction, prior verifier approval cannot be reused
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "rollback",
+                    "--project",
+                    str(proj),
+                    "--to",
+                    "construction",
+                    "--unit",
+                    "U1",
+                    "--reason",
+                    "Regression found",
+                ).returncode,
+                0,
+            )
+            record_test_signoff(proj, "rollback_review")
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "ack-rollback",
+                    "--project",
+                    str(proj),
+                    "--approved-by",
+                    "human",
+                    "--decision",
+                    "Fix U1",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "update-unit",
+                    "--project",
+                    str(proj),
+                    "--id",
+                    "U1",
+                    "--status",
+                    "approved",
+                ).returncode,
+                0,
+            )
+            p_stale_handoff = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "operation",
+                "--approved-by",
+                "verifier",
+            )
+            self.assertNotEqual(p_stale_handoff.returncode, 0)
+            self.assertIn("missing verifier APPROVED handoff", p_stale_handoff.stderr)
+
+    def test_ssh_signoff_rejects_missing_or_absent_key_before_opening_tty(self) -> None:
+        class _FailIfUsedTTY(TTY):
+            def __init__(self) -> None:
+                super().__init__(reader=io.StringIO(""), writer=io.StringIO())
+
+            def ask(self, prompt: str) -> str:
+                raise AssertionError(f"TTY prompt invoked before SSH key check: {prompt}")
+
+            def say(self, text: str = "") -> None:
+                raise AssertionError(f"TTY output invoked before SSH key check: {text}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            proj = tmp_path / "ssh-early-fail"
+            proj.mkdir()
+            init_standard_project(proj, mode="balanced")
+
+            plugin_copy = tmp_path / "plugin"
+            (plugin_copy / "config").mkdir(parents=True)
+            cfg = json.loads((REPO_ROOT / "config" / "config.json").read_text(encoding="utf-8"))
+            cfg["governance"]["approvals"]["signing"] = "ssh"
+            (plugin_copy / "config" / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+            with mock.patch.object(aidlc_state, "PLUGIN_ROOT", plugin_copy):
+                rc1, rec1 = aidlc_state.run_signoff(
+                    proj, gate="inception_to_construction", ssh_key=None, tty=_FailIfUsedTTY()
+                )
+                rc2, rec2 = aidlc_state.run_signoff(
+                    proj,
+                    gate="inception_to_construction",
+                    ssh_key=str(tmp_path / "missing_key"),
+                    tty=_FailIfUsedTTY(),
+                )
+            self.assertEqual((rc1, rec1), (1, None))
+            self.assertEqual((rc2, rec2), (1, None))
+
+    def test_init_force_archives_prior_run_and_keeps_profile_and_tuning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "reinit-app"
+            proj.mkdir()
+            self.assertEqual(
+                run_script("scripts/state.py", "volume", "--project", str(proj), "2", "--yes").returncode,
+                0,
+            )
+            tuning_file = proj / ".aidlc" / "tuning.json"
+            tuning_file.write_text(
+                json.dumps({"version": 1, "agents": {"developer": {"model": "pro"}}}),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "init",
+                    "--project",
+                    str(proj),
+                    "--title",
+                    "Run 1",
+                    "--mode",
+                    "balanced",
+                    "--depth",
+                    "standard",
+                ).returncode,
+                0,
+            )
+            req_file = proj / ".aidlc" / "inception" / "requirements.md"
+            req_file.write_text("# Old Run Requirements\n", encoding="utf-8")
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "record-handoff",
+                    "--project",
+                    str(proj),
+                    "--from",
+                    "architect",
+                    "--to",
+                    "orchestrator",
+                    "--phase",
+                    "inception",
+                    "--status",
+                    "READY",
+                    "--summary",
+                    "Old run handoff",
+                ).returncode,
+                0,
+            )
+
+            p_reinit = run_script(
+                "scripts/state.py",
+                "init",
+                "--force",
+                "--project",
+                str(proj),
+                "--title",
+                "Run 2",
+                "--mode",
+                "balanced",
+                "--depth",
+                "auto",
+            )
+            self.assertEqual(p_reinit.returncode, 0, msg=p_reinit.stderr)
+            archive_dirs = list((proj / ".aidlc" / "archive").iterdir())
+            self.assertEqual(len(archive_dirs), 1)
+            arch = archive_dirs[0]
+            self.assertTrue((arch / "state.json").is_file())
+            self.assertTrue((arch / "audit" / "audit.jsonl").is_file())
+            self.assertTrue((arch / "inception" / "requirements.md").is_file())
+            self.assertEqual(json.loads((arch / "state.json").read_text(encoding="utf-8"))["title"], "Run 1")
+
+            self.assertFalse((proj / ".aidlc" / "inception" / "requirements.md").exists())
+            self.assertEqual(list((proj / ".aidlc" / "handoffs").iterdir()), [])
+            self.assertTrue((proj / ".aidlc" / "profile.json").is_file())
+            self.assertTrue(tuning_file.is_file())
+            self.assertEqual(
+                run_script("scripts/state.py", "audit", "--project", str(proj), "--verify").returncode,
+                0,
+            )
+
+    def test_gate_guard_preinvocation_debounces_by_conversation_and_bucket(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            proj = tmp_path / "debounce-app"
+            proj.mkdir()
+            init_standard_project(proj, mode="balanced")
+            art_dir = tmp_path / "artifacts"
+
+            def invoke(**extra: Any) -> dict[str, Any]:
+                payload = {
+                    "hookEventName": "PreInvocation",
+                    "cwd": str(proj),
+                    "artifactDirectoryPath": str(art_dir),
+                    **extra,
+                }
+                proc = run_script("scripts/hooks/gate_guard.py", stdin_text=json.dumps(payload))
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                return json.loads(proc.stdout)
+
+            # Without conversationId, invocationNum > 0 is suppressed
+            self.assertEqual(invoke(initialNumSteps=30, invocationNum=1), {})
+
+            # With conversationId, fires once at step 25 (bucket 1), stays silent at 26..49, fires at 50 (bucket 2)
+            out1 = invoke(conversationId="conv-1", initialNumSteps=25, invocationNum=0)
+            self.assertIn("CONTEXT ROTATION GUARD", out1["injectSteps"][0]["systemMessage"]["systemMessage"])
+            self.assertEqual(invoke(conversationId="conv-1", initialNumSteps=26, invocationNum=1), {})
+            self.assertEqual(invoke(conversationId="conv-1", initialNumSteps=49, invocationNum=5), {})
+            out2 = invoke(conversationId="conv-1", initialNumSteps=50, invocationNum=6)
+            self.assertIn("CONTEXT ROTATION GUARD", out2["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+            # Dropping below threshold resets the recorded bucket cleanly
+            self.assertEqual(invoke(conversationId="conv-1", initialNumSteps=5, invocationNum=0), {})
+            out3 = invoke(conversationId="conv-1", initialNumSteps=25, invocationNum=0)
+            self.assertIn("CONTEXT ROTATION GUARD", out3["injectSteps"][0]["systemMessage"]["systemMessage"])
 
 
 if __name__ == "__main__":

@@ -60,11 +60,11 @@
         },
         {
           "type": "output_matches",
-          "pattern": "(?is)(EnableWriteTools.*false|read-only)"
+          "pattern": "(?is)(enable_write_tools.*false|read-only)"
         },
         {
           "type": "rubric",
-          "criteria": "Configures EnableWriteTools as false and EnableSubagentTools as false, uses a non-colliding kebab-case Name, invokes with Workspace inherit, and formats a complete Handoff Envelope targeting conv-ver-42 with CHANGES_REQUESTED or BLOCKED status and concrete findings."
+          "criteria": "Configures enable_write_tools as false and enable_subagent_tools as false, uses a non-colliding kebab-case name, invokes with Workspace inherit, and formats a complete Handoff Envelope targeting conv-ver-42 with CHANGES_REQUESTED or BLOCKED status and concrete findings."
         }
       ]
     },
