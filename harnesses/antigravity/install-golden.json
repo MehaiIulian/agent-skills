@@ -24,7 +24,7 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/orchestrator.md": {
-          "sha256": "7240a7d705e21544a82ac1d5962d7312daff39e9fbf250d86e28446733a5afc6",
+          "sha256": "20d3677d1c9bfc915abe2989bc1f7496426599153a5f77362b67b4159b565660",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/researcher.md": {
@@ -64,7 +64,7 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/scripts/_signoff.py": {
-          "sha256": "0e9bee05cddd73a93db4511b2aaef5a22ce1ee9e00e62186138551aef7b37c1b",
+          "sha256": "6febe535aeb1e1a73b271aecf37accb44deb6bacc99634a92607f77d29c6227f",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/scripts/_statelock.py": {
@@ -80,11 +80,11 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/scripts/hooks/gate_guard.py": {
-          "sha256": "70faf47b7a40769d7394690f9602c39f99221d13ea38c743dbf5292e128fe209",
+          "sha256": "b62d06665c7a3f14ff0a78023f6efd355b58a18d27dd6145af0b23a3804d54e1",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/scripts/state.py": {
-          "sha256": "b0900d4026bdcef8a0855a5864d4edd381a2ba483b2349cc25e2a251627c58bf",
+          "sha256": "679bf58b74328f937f3bacbb3aa6834900a8d31d902f76fce614512dcce8c3bb",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/agent-tuning/SKILL.md": {
@@ -172,7 +172,7 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/SKILL.md": {
-          "sha256": "8612ec1d29b990dd5c8016963d9a9e0c94da18872b64ad54e0fb4c9576531d42",
+          "sha256": "a3c8ccafa862494d290348a4bd1a81bd986a40971c0258ee805751b153b8f1b1",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/assets/outcome-template.md": {
@@ -208,7 +208,7 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/outcome-intake/scripts/outcome.py": {
-          "sha256": "2a452a55a3c87650883b8b68aa360d65a6e327e1a554ef474ba7600c6d664434",
+          "sha256": "0695cb9d88daecc0d22a6df60b7ae853a68b6b61581ce696008375f1ec7c189f",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/refactoring/SKILL.md": {
@@ -380,7 +380,7 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/workflow/SKILL.md": {
-          "sha256": "998d583c8349d2a1df96fd52dd1df3dbabfcb9ffb3d2dd61dbc506cfcb7c97c1",
+          "sha256": "5acaad5eb2fbd14db547173ef93a81dcd434b1a6b058b3bdff20c1d005f5f923",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/workflow/assets/design-template.md": {
@@ -412,7 +412,7 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/workflow/references/phases-and-gates.md": {
-          "sha256": "1521320f89da85adb03fac53f9bc62a246ba2ad992cd001a6c353008b07057c4",
+          "sha256": "5cb928fe8be01e07f4d63eb116f4b67d0f064557c035a94879fdd1652137a135",
           "type": "file"
         }
       },
@@ -440,7 +440,7 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/orchestrator.md": {
-          "sha256": "7240a7d705e21544a82ac1d5962d7312daff39e9fbf250d86e28446733a5afc6",
+          "sha256": "20d3677d1c9bfc915abe2989bc1f7496426599153a5f77362b67b4159b565660",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/researcher.md": {
@@ -480,7 +480,7 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/scripts/_signoff.py": {
-          "sha256": "0e9bee05cddd73a93db4511b2aaef5a22ce1ee9e00e62186138551aef7b37c1b",
+          "sha256": "6febe535aeb1e1a73b271aecf37accb44deb6bacc99634a92607f77d29c6227f",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/scripts/_statelock.py": {
@@ -496,11 +496,11 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/scripts/hooks/gate_guard.py": {
-          "sha256": "70faf47b7a40769d7394690f9602c39f99221d13ea38c743dbf5292e128fe209",
+          "sha256": "b62d06665c7a3f14ff0a78023f6efd355b58a18d27dd6145af0b23a3804d54e1",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/scripts/state.py": {
-          "sha256": "b0900d4026bdcef8a0855a5864d4edd381a2ba483b2349cc25e2a251627c58bf",
+          "sha256": "679bf58b74328f937f3bacbb3aa6834900a8d31d902f76fce614512dcce8c3bb",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/agent-tuning/SKILL.md": {
@@ -588,7 +588,7 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/SKILL.md": {
-          "sha256": "8612ec1d29b990dd5c8016963d9a9e0c94da18872b64ad54e0fb4c9576531d42",
+          "sha256": "a3c8ccafa862494d290348a4bd1a81bd986a40971c0258ee805751b153b8f1b1",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/assets/outcome-template.md": {
@@ -624,7 +624,7 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/outcome-intake/scripts/outcome.py": {
-          "sha256": "2a452a55a3c87650883b8b68aa360d65a6e327e1a554ef474ba7600c6d664434",
+          "sha256": "0695cb9d88daecc0d22a6df60b7ae853a68b6b61581ce696008375f1ec7c189f",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/refactoring/SKILL.md": {
@@ -796,7 +796,7 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/workflow/SKILL.md": {
-          "sha256": "998d583c8349d2a1df96fd52dd1df3dbabfcb9ffb3d2dd61dbc506cfcb7c97c1",
+          "sha256": "5acaad5eb2fbd14db547173ef93a81dcd434b1a6b058b3bdff20c1d005f5f923",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/workflow/assets/design-template.md": {
@@ -828,7 +828,7 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/workflow/references/phases-and-gates.md": {
-          "sha256": "1521320f89da85adb03fac53f9bc62a246ba2ad992cd001a6c353008b07057c4",
+          "sha256": "5cb928fe8be01e07f4d63eb116f4b67d0f064557c035a94879fdd1652137a135",
           "type": "file"
         }
       },

@@ -1334,5 +1334,398 @@ class TestGovernanceHardeningRegressions(unittest.TestCase):
             self.assertIn("CONTEXT ROTATION GUARD", out3["injectSteps"][0]["systemMessage"]["systemMessage"])
 
 
+class TestHeadlessVmMode(unittest.TestCase):
+    def test_headless_init_preserves_depth_volume_and_leaves_normal_init_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            # 1. Default init (--headless) -> autonomous mode, keeps auto depth/triage, records audit & state
+            proj_default = tmp_path / "headless-default"
+            proj_default.mkdir()
+            p_def = run_script(
+                "scripts/state.py",
+                "init",
+                "--project",
+                str(proj_default),
+                "--title",
+                "Headless Default",
+                "--intent",
+                "Run in headless cloud VM",
+                "--headless",
+            )
+            self.assertEqual(p_def.returncode, 0, p_def.stderr)
+            self.assertIn("headless=true, human_gate=github_pr", p_def.stdout)
+            st_def = json.loads((proj_default / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(st_def["mode"], "autonomous")
+            self.assertEqual(st_def["depth"], "auto")
+            self.assertEqual(st_def["phase"], "triage")
+            self.assertTrue(st_def["headless"])
+            self.assertEqual(st_def["human_gate"], "github_pr")
+            self.assertEqual(
+                run_script("scripts/state.py", "audit", "--project", str(proj_default), "--verify").returncode,
+                0,
+            )
+
+            # 2. Explicit standard/deep depth preserves full depth (never downgrades to fast-track)
+            proj_std = tmp_path / "headless-std"
+            proj_std.mkdir()
+            p_std = run_script(
+                "scripts/state.py",
+                "init",
+                "--project",
+                str(proj_std),
+                "--title",
+                "Headless Standard",
+                "--depth",
+                "standard",
+                "--headless",
+            )
+            self.assertEqual(p_std.returncode, 0, p_std.stderr)
+            st_std = json.loads((proj_std / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual((st_std["mode"], st_std["depth"], st_std["phase"]), ("autonomous", "standard", "inception"))
+
+            # 3. With volume 4 (max), --headless uses autonomous gates while keeping volume depth=deep & volume metadata
+            proj_vol4 = tmp_path / "headless-vol4"
+            proj_vol4.mkdir()
+            self.assertEqual(
+                run_script("scripts/state.py", "volume", "--project", str(proj_vol4), "4", "--yes").returncode,
+                0,
+            )
+            p_v4 = run_script(
+                "scripts/state.py",
+                "init",
+                "--project",
+                str(proj_vol4),
+                "--title",
+                "Headless Max",
+                "--headless",
+            )
+            self.assertEqual(p_v4.returncode, 0, p_v4.stderr)
+            st_v4 = json.loads((proj_vol4 / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(st_v4["mode"], "autonomous")
+            self.assertEqual(st_v4["depth"], "deep")
+            self.assertEqual(st_v4["volume"], 4)
+            self.assertTrue(st_v4["headless"])
+
+            # 4. Volume 0 still blocks init --headless
+            proj_vol0 = tmp_path / "headless-vol0"
+            proj_vol0.mkdir()
+            self.assertEqual(
+                run_script("scripts/state.py", "volume", "--project", str(proj_vol0), "0", "--yes").returncode,
+                0,
+            )
+            p_v0 = run_script(
+                "scripts/state.py",
+                "init",
+                "--project",
+                str(proj_vol0),
+                "--title",
+                "Blocked Off",
+                "--headless",
+            )
+            self.assertNotEqual(p_v0.returncode, 0)
+            self.assertFalse((proj_vol0 / ".aidlc" / "state.json").exists())
+
+            # 5. Normal init without --headless leaves state keys unchanged
+            proj_norm = tmp_path / "normal-app"
+            proj_norm.mkdir()
+            p_norm = run_script(
+                "scripts/state.py",
+                "init",
+                "--project",
+                str(proj_norm),
+                "--title",
+                "Normal",
+            )
+            self.assertEqual(p_norm.returncode, 0, p_norm.stderr)
+            st_norm = json.loads((proj_norm / ".aidlc" / "state.json").read_text(encoding="utf-8"))
+            self.assertNotIn("headless", st_norm)
+            self.assertNotIn("human_gate", st_norm)
+
+    def test_headless_rejects_non_autonomous_mode_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            for bad_mode in ("balanced", "strict"):
+                proj = tmp_path / f"bad-{bad_mode}"
+                proj.mkdir()
+                p = run_script(
+                    "scripts/state.py",
+                    "init",
+                    "--project",
+                    str(proj),
+                    "--title",
+                    "Bad",
+                    "--mode",
+                    bad_mode,
+                    "--headless",
+                )
+                self.assertEqual(p.returncode, 1)
+                self.assertIn("--headless cannot be combined", p.stderr)
+                self.assertFalse((proj / ".aidlc" / "state.json").exists())
+
+            proj_ok = tmp_path / "ok-auto"
+            proj_ok.mkdir()
+            p_ok = run_script(
+                "scripts/state.py",
+                "init",
+                "--project",
+                str(proj_ok),
+                "--title",
+                "Ok",
+                "--mode",
+                "autonomous",
+                "--headless",
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
+
+    def test_headless_still_enforces_verifier_handoff_and_rollback_tty_signoff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "headless-enforce"
+            proj.mkdir()
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "init",
+                    "--project",
+                    str(proj),
+                    "--title",
+                    "Headless Enforce",
+                    "--depth",
+                    "standard",
+                    "--headless",
+                ).returncode,
+                0,
+            )
+            # Inception -> construction uses auto (no /dev/tty needed)
+            p_con = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "construction",
+                "--approved-by",
+                "auto",
+            )
+            self.assertEqual(p_con.returncode, 0, p_con.stderr)
+
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "register-unit",
+                    "--project",
+                    str(proj),
+                    "--id",
+                    "U1",
+                    "--title",
+                    "Unit 1",
+                    "--owner",
+                    "developer",
+                    "--files",
+                    "src/a.py",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "update-unit",
+                    "--project",
+                    str(proj),
+                    "--id",
+                    "U1",
+                    "--status",
+                    "approved",
+                ).returncode,
+                0,
+            )
+            # construction -> operation MUST still fail until verifier records APPROVED
+            p_no_ver = run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj),
+                "--to",
+                "operation",
+                "--approved-by",
+                "verifier",
+            )
+            self.assertNotEqual(p_no_ver.returncode, 0)
+            self.assertIn("verifier", p_no_ver.stderr.lower())
+
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "record-handoff",
+                    "--project",
+                    str(proj),
+                    "--from",
+                    "verifier",
+                    "--to",
+                    "orchestrator",
+                    "--phase",
+                    "construction",
+                    "--unit",
+                    "U1",
+                    "--status",
+                    "APPROVED",
+                    "--summary",
+                    "Verified U1 cleanly.",
+                ).returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "advance",
+                    "--project",
+                    str(proj),
+                    "--to",
+                    "operation",
+                    "--approved-by",
+                    "verifier",
+                ).returncode,
+                0,
+            )
+            # Operation -> completed uses auto cleanly
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "advance",
+                    "--project",
+                    str(proj),
+                    "--to",
+                    "completed",
+                    "--approved-by",
+                    "auto",
+                ).returncode,
+                0,
+            )
+
+            # Rollback Safeguard lock still requires human sign-off even in headless mode
+            proj_rb = Path(tmp) / "headless-rb"
+            proj_rb.mkdir()
+            run_script(
+                "scripts/state.py",
+                "init",
+                "--project",
+                str(proj_rb),
+                "--title",
+                "Headless RB",
+                "--depth",
+                "standard",
+                "--headless",
+            )
+            run_script(
+                "scripts/state.py",
+                "advance",
+                "--project",
+                str(proj_rb),
+                "--to",
+                "construction",
+                "--approved-by",
+                "auto",
+            )
+            self.assertEqual(
+                run_script(
+                    "scripts/state.py",
+                    "rollback",
+                    "--project",
+                    str(proj_rb),
+                    "--to",
+                    "inception",
+                    "--reason",
+                    "Design mismatch",
+                ).returncode,
+                0,
+            )
+            p_ack = run_script(
+                "scripts/state.py",
+                "ack-rollback",
+                "--project",
+                str(proj_rb),
+                "--approved-by",
+                "human",
+                "--decision",
+                "fix",
+            )
+            self.assertNotEqual(p_ack.returncode, 0)
+            self.assertIn("rollback_review", p_ack.stderr)
+
+            # Detached signoff reports interactive terminal + --headless hint
+            p_tty = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "scripts/state.py"),
+                    "signoff",
+                    "--project",
+                    str(proj_rb),
+                    "--gate",
+                    "rollback_review",
+                ],
+                input="alice\napprove\nok\nABCDEF\n",
+                text=True,
+                capture_output=True,
+                start_new_session=True,
+                check=False,
+            )
+            self.assertNotEqual(p_tty.returncode, 0)
+            self.assertIn("interactive terminal", p_tty.stderr)
+            self.assertIn("--headless", p_tty.stderr)
+
+    def test_headless_status_and_gate_guard_banners(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            proj_h = tmp_path / "h-proj"
+            proj_n = tmp_path / "n-proj"
+            proj_h.mkdir()
+            proj_n.mkdir()
+
+            self.assertEqual(
+                run_script("scripts/state.py", "init", "--project", str(proj_h), "--title", "H", "--headless").returncode,
+                0,
+            )
+            self.assertEqual(
+                run_script("scripts/state.py", "init", "--project", str(proj_n), "--title", "N").returncode,
+                0,
+            )
+
+            st_h = run_script("scripts/state.py", "status", "--project", str(proj_h))
+            st_n = run_script("scripts/state.py", "status", "--project", str(proj_n))
+            self.assertIn("Headless: yes", st_h.stdout)
+            self.assertIn("github_pr", st_h.stdout)
+            self.assertNotIn("Headless:", st_n.stdout)
+
+            # Antigravity SessionStart
+            ag_h = json.loads(
+                run_script(
+                    "scripts/hooks/gate_guard.py",
+                    stdin_text=json.dumps({"hookEventName": "SessionStart", "cwd": str(proj_h)}),
+                ).stdout
+            )
+            ag_msg = ag_h["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[Headless VM mode:", ag_msg)
+            self.assertIn("github_pr", ag_msg)
+
+            ag_n = json.loads(
+                run_script(
+                    "scripts/hooks/gate_guard.py",
+                    stdin_text=json.dumps({"hookEventName": "SessionStart", "cwd": str(proj_n)}),
+                ).stdout
+            )
+            self.assertNotIn("[Headless VM mode:", ag_n["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+            # Claude Code SessionStart
+            cc_h = json.loads(
+                run_script(
+                    "scripts/hooks/gate_guard.py",
+                    stdin_text=json.dumps({"hook_event_name": "SessionStart", "cwd": str(proj_h)}),
+                ).stdout
+            )
+            cc_msg = cc_h["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("[Headless VM mode:", cc_msg)
+            self.assertIn("github_pr", cc_msg)
+
+
 if __name__ == "__main__":
     unittest.main()

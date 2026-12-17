@@ -70,11 +70,24 @@ In normal day-to-day use, the `orchestrator` drives [scripts/state.py](scripts/s
    - **Rollback Safeguard**: If verification uncovers a serious regression, `state.py rollback --to inception|construction --reason ... --triggered-by ...` (optionally `--git-revert <ref>`) sets a pending rollback lock that halts further transitions—and stops `workflows/pipeline.py` before Operation—until a human unlocks it with `state.py ack-rollback --approved-by human --decision ... --interactive`.
 5. **Step 4 — Operation & Release Sign-Off**: `operator` verifies the release checklist, documentation accuracy, and PR summary, recording a `READY` handoff. In `strict` or `balanced` mode, the human completes Gate 3 (`state.py signoff --gate operation_to_completed` + `state.py advance --to completed --approved-by human`), and `state.py audit --verify` confirms the full hash-chained audit trail is intact.
 
+### Headless VM Mode (No Local `/dev/tty`)
+
+When working inside a headless/cloud VM (such as phone, tablet, or CI sessions without a local `/dev/tty` for interactive `signoff`), pass `--headless` to `state.py init` (or `outcome.py prepare --headless` / `"headless": true` in [workflows/pipeline.py](workflows/pipeline.py)):
+
+```bash
+python3 scripts/state.py init --project /path/to/repo --title "Add feature" --intent "..." --headless --depth standard
+```
+
+- **Phase gates without TTY**: Enables `autonomous` phase transitions (`auto` after Inception and Operation) so the run does not stall waiting for `/dev/tty`, while keeping your requested depth (`standard` or `deep`) and project volume caps.
+- **Full verification intact**: Disjoint unit registration (`register-unit`), independent `verifier` `APPROVED` handoffs on `construction_to_operation`, `trace --strict`, hash-chained `audit.jsonl`, and mandatory Rollback Safeguard locks remain enforced (`human_gate: "github_pr"`).
+- **PR as human gate**: The `orchestrator` pushes the feature branch and opens a Pull Request for your review and merge on GitHub — never push or merge directly to `main`.
+
 ### Day-to-Day Usage Recipes
 
 | Scenario | Recommended Setup / Command |
 | :--- | :--- |
 | **Quick low-risk bug fix** | State the task in chat or initialize with `--depth fast-track`: `python3 scripts/state.py init --project /path/to/repo --title "Fix token bug" --intent "..." --depth fast-track` |
+| **Headless / cloud VM (no local `/dev/tty`)** | Full depth + `verifier` gate with GitHub PR review as the human gate: `python3 scripts/state.py init --project /path/to/repo --title "Add feature" --intent "..." --headless --depth standard` |
 | **Standard feature work** | Install user-wide once, set volume `2` (`balanced`), and give the task to `orchestrator`: `python3 scripts/state.py volume --project /path/to/repo 2` |
 | **High-risk or security-critical change** | Set project volume to `3` (`strict`) or `4` (`max` — deep depth + mandatory `security` audit): `python3 scripts/state.py volume --project /path/to/repo 4` |
 | **Disable AI-DLC on a scratch repo** | Set volume to `0` (`off`; confirms lowering with `--yes`): `python3 scripts/state.py volume --project /path/to/repo 0 --yes` |
@@ -187,6 +200,7 @@ python3 skills/outcome-intake/scripts/outcome.py new --out /path/to/outcome.md -
 python3 skills/outcome-intake/scripts/outcome.py check /path/to/outcome.md
 
 # 3. Write the intake: <project>/.aidlc/intake/{outcome.md,intake.json,intent.md,kickoff.md}
+#    (pass --headless when running inside a headless VM without a local /dev/tty)
 python3 skills/outcome-intake/scripts/outcome.py prepare /path/to/outcome.md --project /path/to/project --harness both
 ```
 
@@ -218,9 +232,9 @@ python3 scripts/state.py trace --project /path/to/project --write --strict
 python3 scripts/state.py audit --project /path/to/project --verify
 ```
 
-With `governance.approvals.require_signoff` on (the default), `advance` refuses a `human` gate until a valid `signoff` exists (and `construction_to_operation` enforces an independent post-rollback `verifier` `APPROVED` handoff when `require_verifier_for_code_changes` is enabled). `init --force` archives existing `.aidlc/state.json` and non-empty run subdirectories under `.aidlc/archive/<YYYYMMDDTHHMMSSZ>/` while keeping `profile.json`, `tuning.json`, and `intake/`. Other subcommands (`register-unit`, `update-unit`, `record-handoff`, `rollback`, `ack-rollback`) are listed by `python3 scripts/state.py --help`.
+With `governance.approvals.require_signoff` on (the default), `advance` refuses a `human` gate until a valid `signoff` exists (and `construction_to_operation` enforces an independent post-rollback `verifier` `APPROVED` handoff when `require_verifier_for_code_changes` is enabled). For headless/cloud VMs without a local `/dev/tty`, pass `--headless` to `init` to use `autonomous` phase gates while preserving depth and `verifier`/`trace --strict` checks with GitHub PR review as the human gate (`human_gate: "github_pr"`). `init --force` archives existing `.aidlc/state.json` and non-empty run subdirectories under `.aidlc/archive/<YYYYMMDDTHHMMSSZ>/` while keeping `profile.json`, `tuning.json`, and `intake/`. Other subcommands (`register-unit`, `update-unit`, `record-handoff`, `rollback`, `ack-rollback`) are listed by `python3 scripts/state.py --help`.
 
-To execute the scripted pipeline via Antigravity's `run_workflow` tool, pass [workflows/pipeline.py](workflows/pipeline.py) with `{"intent": "...", "depth": "standard"}` (optional args `max_parallel_subagents`, `task_branch`, and `units` are documented at the top of the file). The pipeline checks `.aidlc/state.json` rollback locks and `profile.json` volume `0` pre-flight, batches parallel unit waves by `max_parallel_subagents`, and halts before Operation if verification fails.
+To execute the scripted pipeline via Antigravity's `run_workflow` tool, pass [workflows/pipeline.py](workflows/pipeline.py) with `{"intent": "...", "depth": "standard"}` (optional args `max_parallel_subagents`, `task_branch`, `units`, and `headless` are documented at the top of the file). The pipeline checks `.aidlc/state.json` rollback locks and `profile.json` volume `0` pre-flight, batches parallel unit waves by `max_parallel_subagents`, and halts before Operation if verification fails.
 
 ### 3. Validate & run skill evals
 

@@ -10,7 +10,8 @@ Invoke via Antigravity's `run_workflow` tool, optionally passing Args:
     "units": null,                   # optional pre-scoped unit list for fast-track runs
     "run_security": true,            # true -> run security alongside verifier
     "max_review_rounds": 3,          # max verifier/fix iterations
-    "rollback_on_failure": true      # true -> revert integrated commits and prepare user review on unapproved failure
+    "rollback_on_failure": true,     # true -> revert integrated commits and prepare user review on unapproved failure
+    "headless": null                 # true -> headless VM mode (no local /dev/tty): autonomous gates + GitHub PR review as human gate (null reads .aidlc/state.json)
   }
 """
 
@@ -25,6 +26,7 @@ task_branch = str(args.get("task_branch", "")).strip()
 run_security = bool(args.get("run_security", True))
 max_review_rounds = int(args.get("max_review_rounds", 3))
 rollback_on_failure = bool(args.get("rollback_on_failure", True))
+headless_arg = args.get("headless", None)
 workspace_root = WORKSPACES[0] if WORKSPACES else "."
 branch_target = (
     f"task branch `{task_branch}`"
@@ -59,6 +61,13 @@ if _profile_file.is_file():
                 "AI-DLC volume is 0 (off) for this workspace; "
                 "raise volume via scripts/state.py volume before running pipeline.py."
             )
+headless = bool(headless_arg) if headless_arg is not None else bool(_preflight_state.get("headless", False))
+headless_guardrail = (
+    "- Headless VM mode (no local /dev/tty): human gate is GitHub PR review. Prepare the "
+    "complete release checklist and PR summary on the feature branch; never push or merge directly to main/master.\n"
+    if headless
+    else ""
+)
 
 UNIT_ITEM_SCHEMA = {
     "type": "object",
@@ -626,6 +635,7 @@ else:
             "for .aidlc/operation/release-checklist.md) and verified documentation/changelog/runbook files; "
             "never modify production source code or tests.\n"
             "- Never run git push, git tag, live deployments, or state.py advance --to completed --approved-by human.\n"
+            f"{headless_guardrail}"
             "- If Approved is False or any test/validator check fails, set release_ready=False and list every blocker."
         ),
         schema=OPERATION_RESULT_SCHEMA,

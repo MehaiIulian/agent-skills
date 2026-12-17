@@ -269,7 +269,18 @@ def cmd_init(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 1
-        mode = args.mode or level_settings.get("mode") or gov.get("mode", "balanced")
+        headless = bool(getattr(args, "headless", False))
+        if headless:
+            if args.mode and args.mode != "autonomous":
+                print(
+                    f"Error: --headless cannot be combined with --mode '{args.mode}'; "
+                    "headless VM mode uses mode='autonomous' (with GitHub PR review as the human gate).",
+                    file=sys.stderr,
+                )
+                return 1
+            mode = "autonomous"
+        else:
+            mode = args.mode or level_settings.get("mode") or gov.get("mode", "balanced")
         depth = args.depth or level_settings.get("default_depth") or gov.get("default_depth", "auto")
         try:
             tuning_record = _tuning_record(project, cfg, level_settings)
@@ -340,14 +351,20 @@ def cmd_init(args: argparse.Namespace) -> int:
             state["volume"] = vol[0]
             state["volume_settings"] = level_settings
             init_data["volume"] = vol[0]
+        if headless:
+            state["headless"] = True
+            state["human_gate"] = "github_pr"
+            init_data["headless"] = True
+            init_data["human_gate"] = "github_pr"
         if tuning_record is not None:
             state["tuning"] = tuning_record
             init_data["tuning"] = tuning_record["digest"]
         _record_audit(project, state, "init", init_data)
         save_state(project, state)
+    extra = ", headless=true, human_gate=github_pr" if headless else ""
     print(
         f"Initialized AI-DLC workspace at {base} "
-        f"(mode={mode}, depth={depth}, phase={initial_phase})."
+        f"(mode={mode}, depth={depth}, phase={initial_phase}{extra})."
     )
     return 0
 
@@ -455,6 +472,11 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     print(f"Title  : {state['title']}")
     print(f"Phase  : {state['phase']} (mode={state['mode']}, depth={state['depth']})")
+    if state.get("headless"):
+        print(
+            f"Headless: yes (no local /dev/tty; human_gate={state.get('human_gate', 'github_pr')} "
+            "— deliver via feature branch + PR, never push/merge directly to main)"
+        )
     _print_run_volume(project, state)
     _print_run_tuning(project, state)
     if state.get("triage_rationale"):
@@ -1990,6 +2012,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--depth", choices=list(VALID_DEPTHS))
     p_init.add_argument("--mode", choices=list(VALID_MODES))
     p_init.add_argument("--force", action="store_true")
+    p_init.add_argument(
+        "--headless",
+        action="store_true",
+        help=(
+            "Headless VM mode (no local /dev/tty): uses autonomous phase gates while preserving "
+            "full depth and verifier/traceability rigor, with GitHub PR review as the human gate."
+        ),
+    )
 
     p_vol = sub.add_parser(
         "volume",

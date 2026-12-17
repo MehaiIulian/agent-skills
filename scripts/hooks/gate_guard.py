@@ -665,6 +665,13 @@ def _evaluate(payload: dict[str, Any], event: str, terms: dict[str, str]) -> dic
         run_tuning = _tuning_line(project_root, state)
         if run_tuning:
             summary += " " + run_tuning
+        if state.get("headless") is True:
+            human_gate = state.get("human_gate", "github_pr")
+            summary += (
+                f" [Headless VM mode: no local /dev/tty; autonomous phase gates active, "
+                f"verifier APPROVED + trace --strict enforced; human gate={human_gate} — "
+                "deliver via feature branch + Pull Request, never push/merge directly to main.]"
+            )
         if isinstance(pending_rb, dict) and pending_rb:
             summary += (
                 f" [ROLLBACK REVIEW REQUIRED: {pending_rb.get('id', 'rollback')}] "

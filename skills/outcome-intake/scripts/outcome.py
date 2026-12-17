@@ -627,13 +627,18 @@ def build_intent(title: str, outcome: str, count: int) -> str:
     return head + tail
 
 
-def build_init_command(state_cli: str, project: Path, title: str, intent: str) -> str:
-    return " ".join([
+def build_init_command(
+    state_cli: str, project: Path, title: str, intent: str, *, headless: bool = False
+) -> str:
+    argv = [
         "python3", shlex.quote(state_cli), "init",
         "--project", shlex.quote(str(project)),
         "--title", shlex.quote(title),
         "--intent", shlex.quote(intent),
-    ])
+    ]
+    if headless:
+        argv.append("--headless")
+    return " ".join(argv)
 
 
 def build_verify_command(project: Path) -> str:
@@ -658,6 +663,7 @@ class Intake:
     profiles: list[Profile]
     state_cli: str
     created_at: str
+    headless: bool = False
 
     @property
     def sha256(self) -> str:
@@ -669,7 +675,9 @@ class Intake:
 
     @property
     def init_command(self) -> str:
-        return build_init_command(self.state_cli, self.project, self.title, self.intent)
+        return build_init_command(
+            self.state_cli, self.project, self.title, self.intent, headless=self.headless
+        )
 
     @property
     def verify_command(self) -> str:
@@ -783,6 +791,15 @@ def render_kickoff(intake: Intake) -> str:
         f"`{INTAKE_REL}/intent.md` under *Intake notes (suggestions only)*. After `init`, the orchestrator may copy "
         f"`{INTAKE_REL}/intent.md` to `.aidlc/inception/intent.md`.",
         "",
+    ]
+    if intake.headless:
+        lines += [
+            "Headless VM mode (`--headless`): autonomous phase gates are enabled (no local `/dev/tty`), "
+            "independent `verifier` `APPROVED` + `trace --strict` remain enforced, and GitHub PR "
+            "review/merge is the human gate — never push or merge directly to `main`.",
+            "",
+        ]
+    lines += [
         "## 3. Rules for this run",
         "",
         f"1. `{COPY_REL}` is the authoritative outcome for this run.",
@@ -1016,6 +1033,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
         profiles=profiles,
         state_cli=args.state_cli,
         created_at=_now_utc(),
+        headless=bool(args.headless),
     )
     kickoff = render_kickoff(intake).encode("utf-8")
     rendered = {
@@ -1150,6 +1168,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_prep.add_argument("--state-cli", default=DEFAULT_STATE_CLI,
                         help=f"state CLI path printed in the init command (default: {DEFAULT_STATE_CLI})")
     p_prep.add_argument("--force", action="store_true", help="replace an existing intake")
+    p_prep.add_argument(
+        "--headless",
+        action="store_true",
+        help="include --headless in the generated state.py init command for headless VMs without a local /dev/tty",
+    )
     p_prep.set_defaults(func=cmd_prepare)
 
     p_ver = sub.add_parser("verify", help="detect scope drift of a prepared intake",
