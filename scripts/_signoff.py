@@ -93,7 +93,9 @@ def open_tty() -> TTY:
     except OSError as exc:
         raise TTYUnavailable(
             "Human sign-off requires an interactive terminal (no controlling TTY available). "
-            "Ask the user to run this command themselves in their own terminal."
+            "Ask the user to run this command themselves in their own terminal, or for headless VMs "
+            "without a local TTY start the run with 'state.py init --headless' (autonomous phase gates "
+            "+ GitHub PR review as the human gate)."
         ) from exc
 
 

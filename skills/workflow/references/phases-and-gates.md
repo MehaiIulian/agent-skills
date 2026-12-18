@@ -9,6 +9,14 @@
 | `construction -> operation` | `human` approval + verifier pass | `verifier` (`verifier` sign-off; `human` optional) | `verifier` (`verifier` sign-off required) |
 | `operation -> completed` | `human` approval required | `human` approval required | `auto` (if zero blockers; pauses only on blockers) |
 
+## Headless VM Mode (`--headless`, No Local `/dev/tty`)
+
+When running in a headless/cloud VM without a local controlling terminal (e.g., mobile/tablet clients or CI), initialize the run with `python3 scripts/state.py init --project <dir> --title "..." --intent "..." --headless [--depth standard|deep]` (or pass `"headless": true` to `workflows/pipeline.py`).
+
+- **Phase gates**: Selects `autonomous` phase transitions so the workflow does not block on local `/dev/tty` `signoff`, while preserving your chosen depth (`auto`, `standard`, or `deep`) and project volume settings (`max_parallel_subagents`, `always_security_audit`).
+- **Enforced rigor**: Full `researcher` -> `architect` -> `developer` -> `verifier` -> `security` -> `operator` phases, disjoint file ownership (`register-unit`), independent `verifier` `APPROVED` handoff before Operation, `trace --strict`, hash-chained `audit.jsonl`, and mandatory Rollback Safeguard pauses still apply.
+- **Human gate**: Recorded in `.aidlc/state.json` as `human_gate: "github_pr"`. Deliver finished work on a feature branch and open a Pull Request for human review/merge on GitHub — never push or merge directly to `main`/`master`.
+
 ## Required Artifacts by Depth
 
 | Depth | `.aidlc/inception/` | `.aidlc/construction/` | `.aidlc/operation/` |

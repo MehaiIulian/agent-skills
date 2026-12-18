@@ -1424,6 +1424,18 @@ class TestRound3(IntakeCase):
             self.assertEqual(code[0], "E" if severity == "error" else "W", msg=code)
         self.assertTrue({"E-TITLE-LENGTH", "E-CONTROL-CHAR", "W-FORMAT-CHAR"} <= set(table))
 
+    def test_fr_7_headless_flag_updates_init_command_and_kickoff(self) -> None:
+        self.assertEqual(self.prepare("--headless").returncode, 0)
+        data = json.loads((self.intake / "intake.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(data["suggested"]), {"title", "intent", "init_command"})
+        self.assertTrue(data["suggested"]["init_command"].endswith(" --headless"))
+        kickoff_text = self.kickoff()
+        self.assertIn(" --headless", kickoff_text)
+        self.assertIn("Headless VM mode (`--headless`)", kickoff_text)
+        ver = run_cli("verify", "--project", str(self.project))
+        self.assertEqual(ver.returncode, 0, msg=ver.stdout + ver.stderr)
+        self.assertIn("INTACT:", ver.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

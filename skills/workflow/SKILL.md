@@ -28,6 +28,8 @@ The **AI-Driven Development Life Cycle (AI-DLC)** turns user intent into verifie
    `python3 scripts/state.py status --project <project>`
    Otherwise initialize a run:
    `python3 scripts/state.py init --project <project> --title "<title>" --intent "<intent>"`
+   Or in a headless/remote VM without a local `/dev/tty` (autonomous phase gates + full depth + `verifier` `APPROVED`, using GitHub PR review as the human gate):
+   `python3 scripts/state.py init --project <project> --title "<title>" --intent "<intent>" --headless [--depth standard|deep]`
 
 See [phases-and-gates.md](references/phases-and-gates.md) for the complete governance matrix and rollback triggers.
 

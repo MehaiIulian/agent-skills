@@ -49,7 +49,7 @@ Prepare everything the AI-DLC orchestrator needs to start from the user's outcom
 python3 <skill>/scripts/outcome.py prepare <path> --project <project> --harness <claude-code|antigravity|both>
 ```
 
-- Pick `--harness` for the harness the user will start the orchestrator in (default `both`). Pass `--state-cli <path>` when `scripts/state.py` is not at the default relative path from the AI-DLC plugin root.
+- Pick `--harness` for the harness the user will start the orchestrator in (default `both`). Pass `--state-cli <path>` when `scripts/state.py` is not at the default relative path from the AI-DLC plugin root, and pass `--headless` when the orchestrator will run in a headless/cloud VM without a local `/dev/tty` so `kickoff.md` emits `state.py init ... --headless`.
 - It writes exactly four files to `<project>/.aidlc/intake/`: `outcome.md` (byte-identical copy), `intake.json`, `intent.md`, `kickoff.md`. Nothing else.
 - `.aidlc/intake/` is machine-local: `kickoff.md` and `intake.json` hold absolute paths (home directory, user name), so it should not be committed.
 - On refusal (exit `1`/`2`), report the `error:` line verbatim and stop:

@@ -25,7 +25,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/agents/orchestrator.md": {
-          "sha256": "bb2a40df0f7635a4b1e64b6021b711f961ff3dee65a0a3461728824fd67dc4cc",
+          "sha256": "c03e532d9a34c7a67ea495287fe0b8581603a78a4d0450c1a5369cb0e321547e",
           "type": "file"
         },
         "<PROJECT>/.claude/agents/researcher.md": {
@@ -141,7 +141,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/outcome-intake/SKILL.md": {
-          "sha256": "8612ec1d29b990dd5c8016963d9a9e0c94da18872b64ad54e0fb4c9576531d42",
+          "sha256": "a3c8ccafa862494d290348a4bd1a81bd986a40971c0258ee805751b153b8f1b1",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/outcome-intake/assets/outcome-template.md": {
@@ -181,7 +181,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/outcome-intake/scripts/outcome.py": {
-          "sha256": "2a452a55a3c87650883b8b68aa360d65a6e327e1a554ef474ba7600c6d664434",
+          "sha256": "0695cb9d88daecc0d22a6df60b7ae853a68b6b61581ce696008375f1ec7c189f",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/refactoring/SKILL.md": {
@@ -385,7 +385,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/workflow/SKILL.md": {
-          "sha256": "998d583c8349d2a1df96fd52dd1df3dbabfcb9ffb3d2dd61dbc506cfcb7c97c1",
+          "sha256": "5acaad5eb2fbd14db547173ef93a81dcd434b1a6b058b3bdff20c1d005f5f923",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/workflow/assets/design-template.md": {
@@ -417,7 +417,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/workflow/references/phases-and-gates.md": {
-          "sha256": "1521320f89da85adb03fac53f9bc62a246ba2ad992cd001a6c353008b07057c4",
+          "sha256": "5cb928fe8be01e07f4d63eb116f4b67d0f064557c035a94879fdd1652137a135",
           "type": "file"
         }
       },
@@ -445,7 +445,7 @@
           "type": "file"
         },
         "<HOME>/.claude/agents/orchestrator.md": {
-          "sha256": "bb2a40df0f7635a4b1e64b6021b711f961ff3dee65a0a3461728824fd67dc4cc",
+          "sha256": "c03e532d9a34c7a67ea495287fe0b8581603a78a4d0450c1a5369cb0e321547e",
           "type": "file"
         },
         "<HOME>/.claude/agents/researcher.md": {
@@ -557,7 +557,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/outcome-intake/SKILL.md": {
-          "sha256": "8612ec1d29b990dd5c8016963d9a9e0c94da18872b64ad54e0fb4c9576531d42",
+          "sha256": "a3c8ccafa862494d290348a4bd1a81bd986a40971c0258ee805751b153b8f1b1",
           "type": "file"
         },
         "<HOME>/.claude/skills/outcome-intake/assets/outcome-template.md": {
@@ -597,7 +597,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/outcome-intake/scripts/outcome.py": {
-          "sha256": "2a452a55a3c87650883b8b68aa360d65a6e327e1a554ef474ba7600c6d664434",
+          "sha256": "0695cb9d88daecc0d22a6df60b7ae853a68b6b61581ce696008375f1ec7c189f",
           "type": "file"
         },
         "<HOME>/.claude/skills/refactoring/SKILL.md": {
@@ -801,7 +801,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/workflow/SKILL.md": {
-          "sha256": "998d583c8349d2a1df96fd52dd1df3dbabfcb9ffb3d2dd61dbc506cfcb7c97c1",
+          "sha256": "5acaad5eb2fbd14db547173ef93a81dcd434b1a6b058b3bdff20c1d005f5f923",
           "type": "file"
         },
         "<HOME>/.claude/skills/workflow/assets/design-template.md": {
@@ -833,7 +833,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/workflow/references/phases-and-gates.md": {
-          "sha256": "1521320f89da85adb03fac53f9bc62a246ba2ad992cd001a6c353008b07057c4",
+          "sha256": "5cb928fe8be01e07f4d63eb116f4b67d0f064557c035a94879fdd1652137a135",
           "type": "file"
         }
       },

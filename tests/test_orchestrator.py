@@ -1409,6 +1409,12 @@ class TestOrchestratorPipelineWiring(unittest.TestCase):
             )
         )
 
+    def test_pipeline_supports_headless_vm_guardrail(self) -> None:
+        self.assertIn('args.get("headless", None)', self.source)
+        self.assertIn('_preflight_state.get("headless", False)', self.source)
+        self.assertIn("Headless VM mode (no local /dev/tty)", self.source)
+        self.assertIn("headless_guardrail", self.source)
+
 
 if __name__ == "__main__":
     unittest.main()
