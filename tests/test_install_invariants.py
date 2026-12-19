@@ -659,7 +659,16 @@ class InstalledOutputInvariantsTest(unittest.TestCase):
         for spec in base["agents"].values():
             for key in _tuning.RUNTIME_AGENT_FIELDS:
                 spec.pop(key, None)
-        self.assertEqual(base, json.loads((ROOT / "config" / "config.json").read_text(encoding="utf-8")))
+        # Intentional post-Phase-1 skill addition: brownfield reverse-engineering bound to Inception mappers.
+        for agent_name in ("researcher", "architect"):
+            skills = base["agents"][agent_name]["skills"]
+            if "reverse-engineering" not in skills:
+                idx = skills.index("requirements-discovery") + 1
+                skills.insert(idx, "reverse-engineering")
+        cfg = json.loads((ROOT / "config" / "config.json").read_text(encoding="utf-8"))
+        defaults = json.loads((ROOT / "config" / "defaults.json").read_text(encoding="utf-8"))
+        self.assertEqual(base, cfg)
+        self.assertEqual(cfg, defaults)
 
 
 # ---------------------------------------------------------------------------

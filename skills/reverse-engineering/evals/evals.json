@@ -1,0 +1,110 @@
+{
+  "skill": "reverse-engineering",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-brownfield-onboarding",
+      "kind": "trigger",
+      "prompt": "Reverse-engineer this brownfield codebase into an as-is architecture map, entry points, data schemas, and extracted BR-* business rules before we plan any changes.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-undocumented-legacy-repo",
+      "kind": "trigger",
+      "prompt": "We inherited an undocumented legacy repository with no docs. Map the existing system behavior, env var names, schemas, and characterization-test seams in a read-only reverse-engineering report.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-reconstruct-before-migration",
+      "kind": "trigger",
+      "prompt": "Reconstruct the existing architecture, API contracts, implicit business rules, and coupling hotspots of this brownfield service before migrating it.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-neg-greenfield-tdd",
+      "kind": "trigger",
+      "prompt": "Implement a brand new percentage coupon calculator in coupons.py using red-green-refactor TDD and pytest.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-crash-debugging",
+      "kind": "trigger",
+      "prompt": "Debug why pytest fails with a TypeError crash in checkout.py and add a regression test for the root cause.",
+      "should_trigger": false
+    },
+    {
+      "id": "trigger-neg-pr-workflow",
+      "kind": "trigger",
+      "prompt": "Create a feature branch, run a conventional commit diff self-audit, and draft an evidence-backed pull request description.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-legacy-billing-report",
+      "kind": "output",
+      "prompt": "Reverse-engineer the legacy-billing codebase in this workspace without modifying production source files or tests. Write .aidlc/inception/reverse-engineering-report.md covering stack inventory, entry points, schema.sql, BILLING_TAX_RATE (name only, no raw secret values), extracted BR-* business rules with file:line citations and observed/inferred labels, an as-is Mermaid architecture diagram, and characterization-test seams.",
+      "fixtures": "fixtures/legacy-billing",
+      "assertions": [
+        {
+          "type": "file_exists",
+          "path": ".aidlc/inception/reverse-engineering-report.md"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/reverse-engineering-report.md",
+          "value": "BR-1"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/reverse-engineering-report.md",
+          "value": "observed"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/reverse-engineering-report.md",
+          "value": "mermaid"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/reverse-engineering-report.md",
+          "value": "rules.py"
+        },
+        {
+          "type": "file_contains",
+          "path": ".aidlc/inception/reverse-engineering-report.md",
+          "value": "BILLING_TAX_RATE"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Accurately extracts the 14-day grace period, 10% volume discount above 50 seats, and finalized-invoice immutability rule with file:line citations, maps app.py and schema.sql, keeps source code untouched, and proposes concrete characterization-test seams for transition_invoice_status and tax calculation."
+        }
+      ]
+    },
+    {
+      "id": "output-harness-adapted-onboarding",
+      "kind": "output",
+      "prompt": "Explain how to reverse-engineer an undocumented legacy repository using skills/reverse-engineering/SKILL.md across both Google Antigravity and Claude Code (including tool mappings, role boundaries, and headless VM mode without a local /dev/tty). Do not edit any files.",
+      "assertions": [
+        {
+          "type": "output_matches",
+          "pattern": "(?i)inventory\\.py"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)antigravity"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)claude code"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)--headless"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Clearly describes read-only inventory.py execution, maps Antigravity tools (read_file, run_command, invoke_subagent, send_message) to Claude Code tools (Read/Glob/Grep, Bash, Agent, returned Handoff Envelope), respects researcher read-only/inheritMcp: false isolation, and notes GitHub PR review as the human gate in headless cloud VMs."
+        }
+      ]
+    }
+  ]
+}

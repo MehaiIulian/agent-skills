@@ -12,7 +12,7 @@
       ],
       "files": {
         "<PROJECT>/.agents/plugins/agent-skills/agents/architect.md": {
-          "sha256": "cf0b90f95c68a7d0afc87200afdbdd5d35ba5cf1a3e0c6f347e1026d94628402",
+          "sha256": "cfd7482ec1dcacf558c97579d72d4735864f85e427cde282c4f75f42eee2552b",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/developer.md": {
@@ -28,7 +28,7 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/researcher.md": {
-          "sha256": "863273fa78a5b9aacf6fba89ca586d88ad1d28fb5f991c7921f0c5afaa1a5252",
+          "sha256": "9903e48b05634d4e03e564738b5f7ae30f8cd06aec0e6afda64eaa322f023579",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/security.md": {
@@ -255,6 +255,46 @@
           "sha256": "7883c9283dc00ea7d85f50a5a7d57c020436838bf20edf602e1ded0066c51c00",
           "type": "file"
         },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/reverse-engineering/SKILL.md": {
+          "sha256": "f16ebefc4663039556526d760e3a44b37154ee36f75f426aa8a058d6e620fd32",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/reverse-engineering/assets/reverse-engineering-template.md": {
+          "sha256": "c0ff4157bc666f62dce02e03954377f56fa1cbe27a47c12d3710c150091a8530",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/reverse-engineering/evals/evals.json": {
+          "sha256": "4e490f2e50f49593db3e3edcc902460c2de752addaa2da54ab8a619b7ad1ce3e",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/reverse-engineering/evals/fixtures/legacy-billing/.env.example": {
+          "sha256": "d6f349883605caad28926075766a35a873ff2ddeefa415fc820e41f50aa644a0",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/reverse-engineering/evals/fixtures/legacy-billing/app.py": {
+          "sha256": "6930c4a7880fff6ed079c85858a40b300b2a50df26de8388adc66ec6a81d2d82",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/reverse-engineering/evals/fixtures/legacy-billing/rules.py": {
+          "sha256": "f94ffeebbcc726da28f52c048b8913e99a2d746e565dc4114542d6ee184226e5",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/reverse-engineering/evals/fixtures/legacy-billing/schema.sql": {
+          "sha256": "31048f1a3c3bc68f5511fa3deb9a55b17c4d9e009f7997108ded2fa0bfbe2d52",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/reverse-engineering/references/brownfield-checklist.md": {
+          "sha256": "b22cd41c9d15a2536608d9bfdb4659cff3a8a8f1f2671b85309ac878ad8cfe4e",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/reverse-engineering/references/harness-adapters.md": {
+          "sha256": "848235953ce4706fdeac632f59b51cc5b99efc9cb19e8b0abba274912e6a841e",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/reverse-engineering/scripts/inventory.py": {
+          "sha256": "bfe67292f99939b68d0a6265fcd2927913af45a3c3e7f2c9d3f6687bb5c07197",
+          "type": "file"
+        },
         "<PROJECT>/.agents/plugins/agent-skills/skills/security-audit/SKILL.md": {
           "sha256": "7161403aac9df3882b58876804e44aedf75ef0b754adf703dbcdec67d43b5cf7",
           "type": "file"
@@ -428,7 +468,7 @@
       ],
       "files": {
         "<HOME>/.gemini/config/plugins/agent-skills/agents/architect.md": {
-          "sha256": "cf0b90f95c68a7d0afc87200afdbdd5d35ba5cf1a3e0c6f347e1026d94628402",
+          "sha256": "cfd7482ec1dcacf558c97579d72d4735864f85e427cde282c4f75f42eee2552b",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/developer.md": {
@@ -444,7 +484,7 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/researcher.md": {
-          "sha256": "863273fa78a5b9aacf6fba89ca586d88ad1d28fb5f991c7921f0c5afaa1a5252",
+          "sha256": "9903e48b05634d4e03e564738b5f7ae30f8cd06aec0e6afda64eaa322f023579",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/security.md": {
@@ -669,6 +709,46 @@
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/requirements-discovery/evals/fixtures/coupons/coupons.py": {
           "sha256": "7883c9283dc00ea7d85f50a5a7d57c020436838bf20edf602e1ded0066c51c00",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/reverse-engineering/SKILL.md": {
+          "sha256": "f16ebefc4663039556526d760e3a44b37154ee36f75f426aa8a058d6e620fd32",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/reverse-engineering/assets/reverse-engineering-template.md": {
+          "sha256": "c0ff4157bc666f62dce02e03954377f56fa1cbe27a47c12d3710c150091a8530",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/reverse-engineering/evals/evals.json": {
+          "sha256": "4e490f2e50f49593db3e3edcc902460c2de752addaa2da54ab8a619b7ad1ce3e",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/reverse-engineering/evals/fixtures/legacy-billing/.env.example": {
+          "sha256": "d6f349883605caad28926075766a35a873ff2ddeefa415fc820e41f50aa644a0",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/reverse-engineering/evals/fixtures/legacy-billing/app.py": {
+          "sha256": "6930c4a7880fff6ed079c85858a40b300b2a50df26de8388adc66ec6a81d2d82",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/reverse-engineering/evals/fixtures/legacy-billing/rules.py": {
+          "sha256": "f94ffeebbcc726da28f52c048b8913e99a2d746e565dc4114542d6ee184226e5",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/reverse-engineering/evals/fixtures/legacy-billing/schema.sql": {
+          "sha256": "31048f1a3c3bc68f5511fa3deb9a55b17c4d9e009f7997108ded2fa0bfbe2d52",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/reverse-engineering/references/brownfield-checklist.md": {
+          "sha256": "b22cd41c9d15a2536608d9bfdb4659cff3a8a8f1f2671b85309ac878ad8cfe4e",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/reverse-engineering/references/harness-adapters.md": {
+          "sha256": "848235953ce4706fdeac632f59b51cc5b99efc9cb19e8b0abba274912e6a841e",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/reverse-engineering/scripts/inventory.py": {
+          "sha256": "bfe67292f99939b68d0a6265fcd2927913af45a3c3e7f2c9d3f6687bb5c07197",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/security-audit/SKILL.md": {

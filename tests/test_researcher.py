@@ -75,7 +75,7 @@ REQUIRED_TOOLS = {
     "search_web",
     "send_message",
 }
-REQUIRED_SKILLS = ("requirements-discovery",)
+REQUIRED_SKILLS = ("requirements-discovery", "reverse-engineering")
 COLLABORATORS = ("architect", "orchestrator")
 
 

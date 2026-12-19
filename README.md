@@ -12,7 +12,7 @@ A **plugin** and **portable Agent Skills (`SKILL.md`) suite** built to ease day-
 - **Core / adapter isolation and safe installs**: One shared core defines the lifecycle and security policy floors while thin harness adapters handle tool and frontmatter differences ([docs/architecture.md](docs/architecture.md)). Read-only roles (`researcher`, `verifier`, `security`) cannot receive write/spawn tools, are restricted to `sandbox`/`off` execution policies, and default to `inheritMcp: false` with `inheritCustomizations: true` in Antigravity. State writes are atomic and `fsync`-backed while preserving file modes, `tune.py` rolls back failed multi-file writes, [scripts/install.py](scripts/install.py) rejects symlink/git-path hazards, golden install parity is verified (`scripts/check_install_parity.py`), and governance-critical paths are protected by [.github/CODEOWNERS](.github/CODEOWNERS).
 - **Zero-dependency portability**: Scripts use only the Python 3.12 standard library, and every skill follows the portable `agentskills.io` `SKILL.md` format — ready out of the box in Antigravity and Claude Code or portable to any Markdown-capable coding agent.
 - **Adaptive rigor**: Match ceremony to risk using per-task triage (`fast-track`, `standard`, `deep`), governance modes (`strict`, `balanced`, `autonomous`), per-project volume (`0`–`4`), and sparse `.aidlc/tuning.json` overrides.
-- **17 skills with 132 behavioral evals**: Full SDLC coverage backed by trigger and output cases in `skills/*/evals/evals.json`, offline lexical trigger scoring (`scripts/evals.py`), and core + harness isolation tests.
+- **18 skills with 140 behavioral evals**: Full SDLC coverage backed by trigger and output cases in `skills/*/evals/evals.json`, offline lexical trigger scoring (`scripts/evals.py`), and core + harness isolation tests.
 
 ## About This Repository
 
@@ -21,7 +21,7 @@ This repository packages the **AI-DLC** methodology as a reusable plugin. It con
 | Path | Contents |
 | :--- | :--- |
 | `agents/` | 7 specialist agents, one per lifecycle role |
-| `skills/` | 17 portable `SKILL.md` runbooks, each with behavioral evals in `evals/evals.json` |
+| `skills/` | 18 portable `SKILL.md` runbooks, each with behavioral evals in `evals/evals.json` |
 | `rules/` | Core operating principles (`AGENTS.md`) and the generated gate policy (`gates.md`) |
 | `scripts/hooks/gate_guard.py` | The `gate-guard` lifecycle hook (core): always on for Antigravity (`harnesses/antigravity/hooks.json`), wired for Claude Code in `.claude/settings.json` |
 | `config/` | One JSON config (with schema and factory defaults) driving agent models, skills, gate strictness and per-project volume levels |
@@ -248,7 +248,7 @@ python3 -m unittest discover -s tests -v       # unit tests
 
 python3 scripts/evals.py list
 python3 scripts/evals.py run --mode dry-run    # or --mode lexical; --skill / --kind / --case to filter
-python3 scripts/evals.py run --mode lexical --kind trigger  # fast offline trigger suite across all 94 trigger cases
+python3 scripts/evals.py run --mode lexical --kind trigger  # fast offline trigger suite across all 100 trigger cases
 python3 scripts/evals.py run --runner-cmd "<your-agent-runner-cmd>" --judge-cmd "<optional-judge-cmd>"
 ```
 
@@ -319,8 +319,8 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 | Agent | Phase | Default Model | Roles | Default Bound Skills |
 | :--- | :--- | :--- | :--- | :--- |
 | [orchestrator](agents/orchestrator.md) | All | `inherit` | `main` + `sub` | `workflow`, `subagent-orchestration`, `agent-tuning`, `task-decomposition`, `git-pr-workflow` |
-| [researcher](agents/researcher.md) | Inception | `flash` | `sub` (read-only) | `requirements-discovery` |
-| [architect](agents/architect.md) | Inception | `pro` | `main` + `sub` | `requirements-discovery`, `architecture-ddd`, `task-decomposition`, `subagent-orchestration` |
+| [researcher](agents/researcher.md) | Inception | `flash` | `sub` (read-only) | `requirements-discovery`, `reverse-engineering` |
+| [architect](agents/architect.md) | Inception | `pro` | `main` + `sub` | `requirements-discovery`, `reverse-engineering`, `architecture-ddd`, `task-decomposition`, `subagent-orchestration` |
 | [developer](agents/developer.md) | Construction | `inherit` | `main` + `sub` | `tdd-implementation`, `systematic-debugging`, `refactoring`, `git-pr-workflow`, `subagent-orchestration` |
 | [verifier](agents/verifier.md) | Construction | `inherit` | `sub` (read + test) | `code-review`, `systematic-debugging` |
 | [security](agents/security.md) | All | `pro` | `sub` (read + audit) | `security-audit`, `code-review` |
@@ -340,7 +340,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 
 ---
 
-## 17-Skill Catalog (`skills/`)
+## 18-Skill Catalog (`skills/`)
 
 ### Orchestration & Meta Skills
 | Skill | Purpose |
@@ -355,6 +355,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 | :--- | :--- |
 | [outcome-intake](skills/outcome-intake/SKILL.md) | Before any run: author and lint a strict outcome file (`READY` / `NOT READY`), write `.aidlc/intake/` kickoff files with a start prompt per harness, then stop (Claude Code + Antigravity only) |
 | [requirements-discovery](skills/requirements-discovery/SKILL.md) | Problem framing, clarifying questions, NFRs, non-goals, and Given/When/Then acceptance criteria |
+| [reverse-engineering](skills/reverse-engineering/SKILL.md) | Brownfield/legacy codebase reverse engineering: read-only `scripts/inventory.py` scanner, entry points, schemas, extracted `BR-*` rules, as-is Mermaid C4 diagrams, characterization-test seams, and Antigravity/Claude Code adapter guide |
 | [architecture-ddd](skills/architecture-ddd/SKILL.md) | Bounded contexts, ubiquitous language, C4 diagrams, interface contracts, failure modes, and ADRs |
 | [task-decomposition](skills/task-decomposition/SKILL.md) | Split designs into disjoint-file Units of Work verified against collisions via `state.py register-unit` |
 
@@ -461,7 +462,7 @@ python3 scripts/tune.py set-orchestration --project /path/to/project --max-paral
 
 # Skill allow-list (every skill bound to an enabled agent must be listed); --all clears it
 python3 scripts/tune.py set-skills --project /path/to/project \
-  --skills workflow,subagent-orchestration,agent-tuning,task-decomposition,requirements-discovery,architecture-ddd,tdd-implementation,systematic-debugging,refactoring,git-pr-workflow,code-review,security-audit
+  --skills workflow,subagent-orchestration,agent-tuning,task-decomposition,requirements-discovery,reverse-engineering,architecture-ddd,tdd-implementation,systematic-debugging,refactoring,git-pr-workflow,code-review,security-audit
 python3 scripts/tune.py set-skills --project /path/to/project --all
 
 # Install the project's Claude Code files from the effective config and check them for drift
