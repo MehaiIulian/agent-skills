@@ -163,7 +163,8 @@
         "send_message"
       ],
       "skills": [
-        "requirements-discovery"
+        "requirements-discovery",
+        "reverse-engineering"
       ],
       "can_spawn_subagents": false,
       "max_subagents": 0,
@@ -189,6 +190,7 @@
       ],
       "skills": [
         "requirements-discovery",
+        "reverse-engineering",
         "architecture-ddd",
         "task-decomposition",
         "subagent-orchestration"

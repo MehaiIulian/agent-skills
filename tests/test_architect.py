@@ -72,6 +72,7 @@ REQUIRED_TOOLS = {
 }
 REQUIRED_SKILLS = (
     "requirements-discovery",
+    "reverse-engineering",
     "architecture-ddd",
     "task-decomposition",
     "subagent-orchestration",
