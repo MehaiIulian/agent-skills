@@ -1,12 +1,113 @@
 # AI-DLC Agent Skills (`agent-skills`)
 
-A **plugin** and **portable Agent Skills (`SKILL.md`) suite** built to ease day-to-day software development with AI coding agents, implementing the **AI-Driven Development Life Cycle (AI-DLC)** — complete with tunable specialist agents, automatic dynamic subagent spawning, peer-to-peer handoffs, Swarm & `run_workflow` orchestration, adaptive human verification gates, and installers for Antigravity and Claude Code.
+**A ready-made team of AI helpers that builds software the careful way.** Instead of one AI assistant doing everything at once, this plugin gives your coding agent seven specialists (a researcher, an architect, a developer, a reviewer, a security auditor, an operator and a coordinator) and a clear process they all follow: understand the problem, design it, build it with tests, check it, and only then release it. You stay in charge: nothing important moves forward without your approval.
+
+It works with **Claude Code** and **Google Antigravity**, and its skills are plain Markdown files that you can also copy into other AI coding tools. The method behind it is called **AI-DLC (AI-Driven Development Life Cycle)**.
+
+## What Is This, in Plain Words?
+
+AI coding assistants are fast, but left alone they tend to skip steps: they start coding before the problem is clear, forget to test, and mark their own homework as correct. This repository adds the missing structure:
+
+- **A team, not a lone assistant.** Each specialist has one job and only the tools it needs. The reviewer can read code and run checks but is not allowed to edit it; the security auditor can only look.
+- **A process that scales with the task.** A one-line bug fix does not need a design document; a payment feature does. The coordinator decides how much ceremony each task gets.
+- **Checkpoints you control.** At the key moments (before building, before releasing) the work stops and waits for you. Approvals cannot be faked by the AI: the sign-off must be typed by you in a real terminal.
+- **A paper trail.** Every decision, handoff and approval is written to a `.aidlc/` folder inside your project, in a log that shows if anyone tampered with it.
+- **Skills it can lean on.** 19 short how-to guides (test-driven development, code review, debugging, security audits, release checks, commit messages and more) that the specialists read before they act.
+
+## Meet the Team
+
+| Who | What they do, in one sentence |
+| :--- | :--- |
+| **Orchestrator** | The coordinator you talk to. Sizes up the task, picks how careful to be, and hands work to the others. |
+| **Researcher** | Reads your codebase and reports what is already there. Never changes anything. |
+| **Architect** | Turns your request into a clear design and splits the work into separate pieces. |
+| **Developer** | Writes the code, test first, one piece at a time. |
+| **Verifier** | Reviews and tests the result like a skeptical colleague, then says approved or "please fix". |
+| **Security** | Looks for vulnerabilities and risky dependencies. Read-only. |
+| **Operator** | Handles the last mile: documentation, release checklist, pull request. |
+
+## How a Task Flows
+
+1. **Size it up (Triage).** The orchestrator labels the task *fast-track* (tiny and low-risk), *standard*, or *deep* (risky, touches security or data).
+2. **Understand and design (Inception).** The researcher and architect work out what is needed and how to build it. For standard and deep tasks you review and approve this before any code is written.
+3. **Build and check (Construction).** The developer builds each piece with tests; the verifier (and security, for risky changes) reviews it. If something is wrong, it goes back for fixes. If it keeps going wrong, everything stops and asks you.
+4. **Release (Operation).** The operator prepares docs and the pull request, and you give the final sign-off.
+
+```text
+Task -> Size it up -> Design (you approve) -> Build + review -> Release (you approve)
+```
+
+A tiny fix skips the design step. A risky change adds security reviews. The detailed diagram is in [Lifecycle Overview](#lifecycle-overview).
+
+## How Much Process Do You Want?
+
+Each project has a **volume dial** from 0 to 4, like a volume knob for process:
+
+| Dial | Name | In everyday terms |
+| :--- | :--- | :--- |
+| `0` | off | AI-DLC stays out of the way. |
+| `1` | light | Small tasks, minimal ceremony; low-risk checkpoints pass automatically, but code is still independently reviewed. |
+| `2` | balanced | A sensible middle: you approve the design and the release. |
+| `3` | strict | You approve at every checkpoint, and the design step is never skipped. |
+| `4` | max | Strict, plus a security audit on every change. |
+
+Projects with no setting keep the repository's global default (`balanced`). See [Per-Project Volume](#per-project-volume-statepy-volume) for the details.
+
+## Get Started in Four Steps
+
+1. **Get the code.**
+   ```bash
+   git clone https://github.com/MehaiIulian/agent-skills.git
+   cd agent-skills
+   ```
+2. **Install it once for your machine** (pick your tool; both can be installed):
+   ```bash
+   # Claude Code
+   python3 scripts/install.py claude-code --scope user --method symlink --with-hooks
+
+   # Antigravity
+   python3 scripts/install.py antigravity --scope user --method symlink
+   ```
+3. **Turn it on in a project** by choosing a volume:
+   ```bash
+   python3 scripts/state.py volume --project /path/to/your/project 2
+   ```
+4. **Give the task to the orchestrator** in plain language, for example "add password reset by email". In Claude Code, just talk to the main session. In Antigravity, select the `orchestrator` agent first.
+
+You only need Python 3 (the standard library is enough). Prefer not to install anything yet? Add `--dry-run` to any install command to see what it would do. More options, including a project-only install and a manual setup for other AI tools, are in [Quickstart](#quickstart).
+
+## A Few Words You Will See
+
+| Word | Meaning |
+| :--- | :--- |
+| **Harness** | The AI coding tool you use (Claude Code or Antigravity). |
+| **Agent** | One of the seven specialists. |
+| **Skill** | A short how-to guide (`SKILL.md`) an agent reads before doing a kind of work. |
+| **Gate** | A checkpoint where the work stops until it is approved. |
+| **Handoff** | The short report one specialist passes to the next. |
+| **Unit** | One separate piece of work, owned by one developer so pieces never collide. |
+| **`.aidlc/`** | The folder in your project where the run's state, handoffs and audit log live. |
+
+## Where to Go Next
+
+- **Just want to try it?** Follow [Get Started](#get-started-in-four-steps), then read [End-to-End Workflow Guide](#end-to-end-workflow-guide).
+- **Want to adjust it?** See [Manual Tuning](#manual-tuning-scriptstunepy) and [Per-Project Tuning](#per-project-tuning-tunepy---project).
+- **Want to know how it is built?** See [Core and Harness Adapters](#core-and-harness-adapters) and [docs/architecture.md](docs/architecture.md).
+- **Curious about the specialists and skills?** See the [Specialist Agent Roster](#specialist-agent-roster-agents) and the [19-Skill Catalog](#19-skill-catalog-skills).
+
+---
+
+# Technical Reference
+
+Everything below is the detailed reference: exact commands, enforced rules and design notes.
+
+## Technical Highlights
 
 - **Install once, use everywhere**: a user-wide install puts the skills, roles and rules in your home directory, so every project on the machine can use them; the `gate_guard` hook is always on for Antigravity (`"enabled": true` is part of the core hook floor in [harnesses/antigravity/hooks.json](harnesses/antigravity/hooks.json)) and opt-in for Claude Code (`--with-hooks`); it stays silent in projects with no `.aidlc/` (no state, volume profile or project tuning), emits a `SessionStart` system message reporting the run, volume and project tuning (`.aidlc/tuning.json`) plus an unconditional hash-chain integrity check of `.aidlc/audit.jsonl`, shows only a one-line "off" notice (and any tuning line) at volume 0 with no active run, and emits debounced `PreInvocation` context-rotation reminders (per conversation and threshold bucket) only for an active run or a volume of 1 or more ([Workspace-Wide Install](#workspace-wide-install-every-project-on-this-machine)).
 - **Turn it up or down per project**: a volume from `0` (off) to `4` (max) sets how much process each project gets ([Per-Project Volume](#per-project-volume-statepy-volume)).
 - **Same flow on both harnesses**: canonical tool names are translated for Claude Code (Antigravity uses them natively), and the same guard hook runs in Antigravity and Claude Code once enabled. One shared core holds the flow; each harness is a small adapter under `harnesses/` ([Core and Harness Adapters](#core-and-harness-adapters)).
 
-## Why Use This Repository (Key Strengths)
+### Key Strengths
 
 - **Enforced, tamper-evident governance**: Phase transitions and approvals are backed by [scripts/state.py](scripts/state.py), not just prompt conventions. Human gates require an interactive `/dev/tty` random challenge-code `signoff` (or SSH/FIDO signature), with policy (`require_signoff`, `signing`, `ssh_allowed_signers`) read exclusively from [config/config.json](config/config.json) rather than project-writable state. `audit.jsonl` is hash-chained and verified unconditionally at `SessionStart`, `signoff`, `advance`, and `ack-rollback`. Construction commits are protected by disjoint file-ownership registration (`register-unit`), strict requirements-to-tests traceability (`trace --strict`), mandatory post-rollback `verifier` `APPROVED` handoffs on `construction_to_operation` (when `require_verifier_for_code_changes` is enabled), a Rollback Safeguard (`rollback` + `--git-revert` and human `ack-rollback` lock), and the cross-harness [gate_guard](scripts/hooks/gate_guard.py) hook.
 - **Core / adapter isolation and safe installs**: One shared core defines the lifecycle and security policy floors while thin harness adapters handle tool and frontmatter differences ([docs/architecture.md](docs/architecture.md)). Read-only roles (`researcher`, `verifier`, `security`) cannot receive write/spawn tools, are restricted to `sandbox`/`off` execution policies, and default to `inheritMcp: false` with `inheritCustomizations: true` in Antigravity. State writes are atomic and `fsync`-backed while preserving file modes, `tune.py` rolls back failed multi-file writes, [scripts/install.py](scripts/install.py) rejects symlink/git-path hazards, golden install parity is verified (`scripts/check_install_parity.py`), and governance-critical paths are protected by [.github/CODEOWNERS](.github/CODEOWNERS).
