@@ -41,7 +41,7 @@ Naming rules:
 
 ## Step 3: Atomic Conventional Commits
 
-- Format (Conventional Commits): `<type>(<scope>): <imperative summary>` (≤ 72 chars), with a body explaining *why* when not obvious. Scope is the component or agent (`feat(installer): ...`, `fix(orchestrator): ...`).
+- Format (Conventional Commits): `<type>(<scope>): <imperative summary>` (≤ 72 chars), with a human-readable body following [commit-message](../commit-message/SKILL.md) (`skills/commit-message/SKILL.md`) that answers **Why**, **What**, **How**, and **Impact** in order. Scope is the component or agent (`feat(installer): ...`, `fix(orchestrator): ...`).
 - Group only cohesive changes; generated files (`rules/gates.md`, agent tuning blocks, `.claude/agents/`) go in the same commit as the config change that produced them.
 - During multi-unit Construction, commit units one by one: each unit branch contains **only** that unit's changes and yields an alignment line for `orchestrator`:
   `<branch> (<sha>) | <unit-id> | <BR/FR IDs> | <1-line summary> | <docs & app-context alignment>`

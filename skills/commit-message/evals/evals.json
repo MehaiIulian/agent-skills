@@ -1,0 +1,126 @@
+{
+  "skill": "commit-message",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-human-readable-why-what-how-impact",
+      "kind": "trigger",
+      "prompt": "Draft a human-readable commit message for my staged changes following our Why, What, How, and Impact commit template.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-rewrite-cryptic-commit-draft",
+      "kind": "trigger",
+      "prompt": "Rewrite this cryptic 'fix cache bug' commit draft so teammates can easily understand why it was needed, what changed, how it works, and the impact.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-lint-commit-template",
+      "kind": "trigger",
+      "prompt": "Lint my commit message draft against the Why/What/How/Impact template and check line wrapping and Conventional Commit header length.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-branch-strategy",
+      "kind": "trigger",
+      "prompt": "I'm on main and starting a standard-depth run with three units. Which unit branches and worktrees should I create before editing?",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-adversarial-code-review",
+      "kind": "trigger",
+      "prompt": "Run an adversarial code review on payments.py against .aidlc/inception/requirements.md and return APPROVED or CHANGES_REQUESTED.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-incident-postmortem",
+      "kind": "trigger",
+      "prompt": "Reconstruct the UTC outage timeline and write a blameless postmortem in .aidlc/operation/postmortem-2026-12-20.md.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-cache-stampede-commit",
+      "kind": "output",
+      "prompt": "Using staged.diff and test-summary.txt, generate a human-readable commit message answering Why, What, How, and Impact in order.",
+      "fixtures": "fixtures/cache-stampede",
+      "assertions": [
+        {
+          "type": "output_matches",
+          "pattern": "(?m)^(feat|fix|refactor|perf)\\([a-z0-9._/-]+\\)!?: \\S+"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?s)Why:.*What:.*How:.*Impact:"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)(single-flight|jitter|lock)"
+        },
+        {
+          "type": "output_contains",
+          "value": "18",
+          "ignore_case": false
+        },
+        {
+          "type": "rubric",
+          "criteria": "Produces a clear Conventional Commit message answering Why (DB overload during hot key expiry), What (single refresh + spread expirations), How (per-key lock + TTL jitter), and Impact (no API/config break, verified by 18 passing tests)."
+        }
+      ]
+    },
+    {
+      "id": "output-rewrite-vague-commit",
+      "kind": "output",
+      "prompt": "Lint and rewrite draft-commit.txt using changes.diff and notes.txt into our human-readable Why, What, How, and Impact commit template.",
+      "fixtures": "fixtures/vague-draft",
+      "assertions": [
+        {
+          "type": "output_matches",
+          "pattern": "(?s)Why:.*What:.*How:.*Impact:"
+        },
+        {
+          "type": "output_not_contains",
+          "value": "update auth.py",
+          "ignore_case": true
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)(clock[- ]skew|leeway)"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Replaces the vague 'fix: update auth.py' subject with a specific plain-language summary about JWT clock-skew leeway, explains Why/What/How/Impact clearly, and cites the test verification from notes.txt."
+        }
+      ]
+    },
+    {
+      "id": "output-breaking-config-impact",
+      "kind": "output",
+      "prompt": "Draft a human-readable commit message from migration.diff using the Why, What, How, and Impact template, clearly calling out the breaking configuration impact.",
+      "fixtures": "fixtures/breaking-timeout",
+      "assertions": [
+        {
+          "type": "output_matches",
+          "pattern": "(?m)^(feat|fix|refactor)(\\([a-z0-9._/-]+\\))?!: |BREAKING CHANGE:"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?s)Why:.*What:.*How:.*Impact:"
+        },
+        {
+          "type": "output_contains",
+          "value": "HTTP_TIMEOUT_MS",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "HTTP_TIMEOUT_SEC",
+          "ignore_case": false
+        },
+        {
+          "type": "rubric",
+          "criteria": "Marks the breaking change clearly in the header or trailer, explains why millisecond precision is needed, what env var changed, how parsing works, and the exact deployment migration impact."
+        }
+      ]
+    }
+  ]
+}

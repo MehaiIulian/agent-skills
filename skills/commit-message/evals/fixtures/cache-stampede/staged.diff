@@ -1,0 +1,31 @@
+diff --git a/src/session_cache.py b/src/session_cache.py
+index 1111111..2222222 100644
+--- a/src/session_cache.py
++++ b/src/session_cache.py
+@@ -1,12 +1,28 @@
++import random
++import threading
+ import time
+ 
++_inflight_locks: dict[str, threading.Lock] = {}
++_guard = threading.Lock()
++
++def _key_lock(key: str) -> threading.Lock:
++    with _guard:
++        return _inflight_locks.setdefault(key, threading.Lock())
++
+ def get_or_load(cache: dict, key: str, loader, ttl: float):
+     entry = cache.get(key)
+     if entry and entry["expires_at"] > time.monotonic():
+         return entry["value"]
+-    value = loader(key)
+-    cache[key] = {"value": value, "expires_at": time.monotonic() + ttl}
+-    return value
++    with _key_lock(key):
++        entry = cache.get(key)
++        if entry and entry["expires_at"] > time.monotonic():
++            return entry["value"]
++        value = loader(key)
++        jittered_ttl = ttl * random.uniform(0.9, 1.1)
++        cache[key] = {"value": value, "expires_at": time.monotonic() + jittered_ttl}
++        return value

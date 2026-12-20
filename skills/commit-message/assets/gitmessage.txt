@@ -1,0 +1,24 @@
+<type>(<scope>): <imperative summary in plain human language (<= 72 chars)>
+
+Why:
+<1-3 plain-language sentences explaining the problem, user pain, bug, or business motivation that made this change necessary.>
+
+What:
+- <Concrete behavioral or functional change from a reader's perspective, not a raw filename list.>
+
+How:
+- <Key design choice, mechanism, or trade-off used to solve it without narrating the diff line-by-line.>
+
+Impact:
+- <User/runtime/API/operational effect, compatibility or migration notes, rollback safety, and verification evidence.>
+
+# --- Commit Authoring Checklist (lines starting with '# ' are stripped by git) ---
+# 1. Header types: feat | fix | refactor | perf | docs | test | build | ci | chore | revert
+# 2. Header length <= 72 chars, imperative mood, lowercase start, no trailing period.
+# 3. Explain motivation (Why) before behavior (What), approach (How), and effect (Impact).
+# 4. Never write "N/A", "None", or "see diff" for Impact; state low-risk scope and test evidence.
+# 5. Optional trailers below a blank line after Impact:
+#    BREAKING CHANGE: <what breaks and how callers migrate>
+#    Refs: <BR-*/FR-*/#issue>
+# 6. Wrap body lines at ~72 characters. Never include secrets or local /Users/ or /home/ paths.
+# 7. Lint before committing: python3 skills/commit-message/scripts/commit_msg.py check <msg-file>

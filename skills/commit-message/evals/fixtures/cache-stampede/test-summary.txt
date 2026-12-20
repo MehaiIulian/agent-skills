@@ -1,0 +1,4 @@
+Problem context: Hot session keys expired simultaneously under peak traffic, causing dozens of concurrent DB reads per key.
+Verification: python3 -m unittest tests/test_session_cache.py
+Result: Ran 18 tests in 0.42s — OK (includes concurrent stampede regression test).
+API/config changes: None. Revert cleanly to roll back.

@@ -665,6 +665,12 @@ class InstalledOutputInvariantsTest(unittest.TestCase):
             if "reverse-engineering" not in skills:
                 idx = skills.index("requirements-discovery") + 1
                 skills.insert(idx, "reverse-engineering")
+        # Intentional post-Phase-1 skill addition: human-readable commit-message skill bound to commit authors.
+        for agent_name in ("orchestrator", "developer", "operator"):
+            skills = base["agents"][agent_name]["skills"]
+            if "commit-message" not in skills:
+                idx = skills.index("git-pr-workflow") + 1
+                skills.insert(idx, "commit-message")
         cfg = json.loads((ROOT / "config" / "config.json").read_text(encoding="utf-8"))
         defaults = json.loads((ROOT / "config" / "defaults.json").read_text(encoding="utf-8"))
         self.assertEqual(base, cfg)

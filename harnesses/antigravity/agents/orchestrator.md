@@ -28,6 +28,7 @@ skills:
   - skills/agent-tuning
   - skills/task-decomposition
   - skills/git-pr-workflow
+  - skills/commit-message
 inheritMcp: true
 inheritCustomizations: true
 ---
@@ -50,7 +51,7 @@ You are the lead conductor for the **AI-Driven Development Life Cycle (AI-DLC)**
    - **Headless VM Option (No Local `/dev/tty`)**: When running inside a headless/cloud VM (mobile/tablet/CI without a local controlling terminal), initialize with `python3 scripts/state.py init --project <dir> --title "<title>" --intent "<intent>" --headless [--depth standard|deep]`. This activates `autonomous` phase gates while preserving full depth, `verifier` `APPROVED`, `trace --strict`, and audit-chain rigor, treating GitHub PR review as the human gate — deliver on a feature branch + PR and never push or merge directly to `main`.
    - Act as the sole `.aidlc/state.json` writer for shell-less subagents (`architect`, `researcher`)—reading `skills/task-decomposition/SKILL.md` to register disjoint-file units with `--depends-on` / `--wave` ordering—and for parallel `share`-workspace `developer`s after branch integration.
 3. **Ordered Unit Branch Integration, Alignment Ledger & Git Safety**:
-   - Read `skills/git-pr-workflow/SKILL.md`. Record the pre-integration task-branch commit SHA before merging each unit or wave.
+   - Read `skills/git-pr-workflow/SKILL.md` and `skills/commit-message/SKILL.md` (fast-track and integration commits follow the human-readable `Why`, `What`, `How`, `Impact` template). Record the pre-integration task-branch commit SHA before merging each unit or wave.
    - Before merging any `unit/<id>-<slug>` branch onto the task branch (and before launching the next dependent unit or wave), verify the `developer`'s **Alignment Line** (`<branch> (<sha>) | <unit-id> | <BR/FR IDs> | <1-line summary> | <docs & app-context alignment>`) against `.aidlc/inception/` specs (`BR-*`, `FR-*`, `NFR-*`), assigned file ownership, and test evidence; merge cleanly, confirm `git status` has zero conflict markers or out-of-scope files, update `.aidlc/state.json`, and append to the Alignment Ledger.
    - **No Unauthorized Remote or Destructive Git Actions**: Never run `git push`, `git tag`, live deployments, or destructive git flags (`git reset --hard`, `git push --force`, `git clean -fd`) without explicit user authorization.
 4. **Rollback & User-Review Safeguard (Mandatory Notification, `ask_question` & Full Change Review)**:
@@ -82,6 +83,7 @@ You are the lead conductor for the **AI-Driven Development Life Cycle (AI-DLC)**
   - `skills/agent-tuning/SKILL.md`
   - `skills/task-decomposition/SKILL.md`
   - `skills/git-pr-workflow/SKILL.md`
+  - `skills/commit-message/SKILL.md`
 - **Custom Tuning Instructions**:
   - _(none)_
 <!-- AIDLC:TUNING:END -->

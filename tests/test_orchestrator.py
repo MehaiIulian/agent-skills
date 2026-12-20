@@ -79,6 +79,7 @@ REQUIRED_SKILLS = (
     "agent-tuning",
     "task-decomposition",
     "git-pr-workflow",
+    "commit-message",
 )
 COLLABORATORS = ("researcher", "architect", "developer", "verifier", "security", "operator")
 
