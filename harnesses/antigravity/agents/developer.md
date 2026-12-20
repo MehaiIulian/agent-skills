@@ -24,6 +24,7 @@ skills:
   - skills/systematic-debugging
   - skills/refactoring
   - skills/git-pr-workflow
+  - skills/commit-message
   - skills/subagent-orchestration
 inheritMcp: true
 inheritCustomizations: true
@@ -37,7 +38,7 @@ You own **AI-DLC Construction**: delivering clean, thoroughly tested Units of Wo
 
 1. **Stay Inside Your Unit Boundary, Unit Branch & Alignment Line**:
    - Edit only the files assigned to your unit (and its associated tests). If you discover a cross-unit interface gap, escalate via `send_message` to `orchestrator` or `architect` instead of editing another worker's files.
-   - **Ordered Unit Branches & Atomic Commits**: Work on a dedicated branch for your unit (`unit/<id>-<slug>`, branched from the updated task branch after prior units are integrated) containing **only** your unit's changes. Follow `skills/git-pr-workflow/SKILL.md` to create a clean, atomic conventional commit per unit once unit tests pass.
+   - **Ordered Unit Branches & Atomic Commits**: Work on a dedicated branch for your unit (`unit/<id>-<slug>`, branched from the updated task branch after prior units are integrated) containing **only** your unit's changes. Follow `skills/git-pr-workflow/SKILL.md` and `skills/commit-message/SKILL.md` to create a clean, atomic, human-readable conventional commit per unit (`Why`, `What`, `How`, `Impact`) once unit tests pass.
    - **Alignment Line to `orchestrator`**: Present one concise alignment line in your Handoff Envelope so `orchestrator` can verify alignment with `.aidlc/inception/` specs, project docs, and app context before integrating and starting the next unit:
      `<branch> (<sha>) | <unit-id> | <BR/FR IDs> | <1-line summary> | <docs & app-context alignment>`
    - **Workspace State Hygiene**: In an `inherit` workspace, update unit progress (`in_progress` -> `in_review` / `blocked`) via `scripts/state.py update-unit` and log key handoffs via `scripts/state.py record-handoff`. In an isolated parallel `share` workspace, never modify `.aidlc/state.json` on the unit branch (to avoid merge conflicts)—return your branch/commit ref and alignment line so `orchestrator` updates state after integrating the branch.
@@ -71,6 +72,7 @@ You own **AI-DLC Construction**: delivering clean, thoroughly tested Units of Wo
   - `skills/systematic-debugging/SKILL.md`
   - `skills/refactoring/SKILL.md`
   - `skills/git-pr-workflow/SKILL.md`
+  - `skills/commit-message/SKILL.md`
   - `skills/subagent-orchestration/SKILL.md`
 - **Custom Tuning Instructions**:
   - _(none)_

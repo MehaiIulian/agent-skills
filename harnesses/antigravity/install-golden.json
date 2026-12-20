@@ -16,15 +16,15 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/developer.md": {
-          "sha256": "cc6320b14bf3e2db48b4c4080030fb2dc15f9467aa438a93f47a10ed37a31bea",
+          "sha256": "60e941ccb41a15b605f4dd0ab4b58d4c76f31ebcd71e5242d8831ce104b2c5d9",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/operator.md": {
-          "sha256": "ea3a59b194618bf7445b6a81efc2bb9ccee126080ec100514ca1ecab91d31f76",
+          "sha256": "2602b3ae2a5834003009a8b4c7148512e1e0c026af923daf7af7f1488db67bd9",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/orchestrator.md": {
-          "sha256": "20d3677d1c9bfc915abe2989bc1f7496426599153a5f77362b67b4159b565660",
+          "sha256": "10aa6791ac11bb3fdded778fa3c8832c66684ff28519aa10f199a025a785abe7",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/agents/researcher.md": {
@@ -139,8 +139,60 @@
           "sha256": "42399e374dd66c8daaa01795d73cf5550aeab5b96239a7016729e577e8e6500c",
           "type": "file"
         },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/SKILL.md": {
+          "sha256": "f69c30632166f18f7aef94b5d24fe5512d46fe07792ef80590691378e751fd9d",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/assets/commit-template.md": {
+          "sha256": "e6c34ee7954e4207bb0ce4329e8f4ca23e45192669005eeed8734751ae000a2e",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/assets/gitmessage.txt": {
+          "sha256": "4a6e2a0ab225c81cbcacc0f8ea90a7e7c331a6b6e78ffa38b713197b2cd0395b",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/evals/evals.json": {
+          "sha256": "25b235f04b8f59e8f449388e26cc16f142e3812a02c729ec3e0211cde41343f0",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/evals/fixtures/breaking-timeout/migration.diff": {
+          "sha256": "c552cc0494ee5dd4fcd7bc51e85ffe338454e27d2c007ad7e3a0a488ae2a20cc",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/evals/fixtures/cache-stampede/staged.diff": {
+          "sha256": "7b7f89aebedf716ab05dd9b19b0ca60b3c43eb8c4b520c7a3ee5e3fc707b7875",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/evals/fixtures/cache-stampede/test-summary.txt": {
+          "sha256": "127da2cf57886f4453c09f81c9416ddc483e8b509fb573cd3c93a28f5fc7ba1b",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/evals/fixtures/vague-draft/changes.diff": {
+          "sha256": "406c7fa4e006995c3971e8359d4ce2d3e26f8fef68f79e2939f5f0e7809375e8",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/evals/fixtures/vague-draft/draft-commit.txt": {
+          "sha256": "c32014987342092617368c7c090cca4215092100e1e5d2f85d667b870097df70",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/evals/fixtures/vague-draft/notes.txt": {
+          "sha256": "fd57024d0b99113cdbb8ebd277cf6551fb1a4c8d607dc998ec8025584cb109f2",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/references/commit-writing-guide.md": {
+          "sha256": "fa948b5a4e48555e3e415a2b9179206f88344fc6ce09732dbf6c28e085268856",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/references/harness-adapters.md": {
+          "sha256": "bc4ca06803cc89b24a4bab855c370fb1412f9fef9896eda880b32e399c173ad2",
+          "type": "file"
+        },
+        "<PROJECT>/.agents/plugins/agent-skills/skills/commit-message/scripts/commit_msg.py": {
+          "sha256": "5ad7576c9a394eaf4a71d7c0c783eefffbeef09e349cb3d80fc84833d5066156",
+          "type": "file"
+        },
         "<PROJECT>/.agents/plugins/agent-skills/skills/git-pr-workflow/SKILL.md": {
-          "sha256": "5978cd999513df101c83ab2b856a428f33d857516ac2843924ea81d68b923d3d",
+          "sha256": "cbd4a2f78d623ddff2dce3d353f175c7b6f385c349afc0ae629fb1ca9dc6d7bd",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/git-pr-workflow/evals/evals.json": {
@@ -344,7 +396,7 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/subagent-orchestration/references/dynamic-subagent-templates.md": {
-          "sha256": "6fa7fbd0506859f6ab2c2bdfaba0fb091bca62df19dc4054cf551e72402ba00b",
+          "sha256": "b87a3a9effe9e36b3eaee39bd2bc88c6f30f0e02026679513abc15d8a7be3ade",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/subagent-orchestration/references/handoff-protocol.md": {
@@ -472,15 +524,15 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/developer.md": {
-          "sha256": "cc6320b14bf3e2db48b4c4080030fb2dc15f9467aa438a93f47a10ed37a31bea",
+          "sha256": "60e941ccb41a15b605f4dd0ab4b58d4c76f31ebcd71e5242d8831ce104b2c5d9",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/operator.md": {
-          "sha256": "ea3a59b194618bf7445b6a81efc2bb9ccee126080ec100514ca1ecab91d31f76",
+          "sha256": "2602b3ae2a5834003009a8b4c7148512e1e0c026af923daf7af7f1488db67bd9",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/orchestrator.md": {
-          "sha256": "20d3677d1c9bfc915abe2989bc1f7496426599153a5f77362b67b4159b565660",
+          "sha256": "10aa6791ac11bb3fdded778fa3c8832c66684ff28519aa10f199a025a785abe7",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/agents/researcher.md": {
@@ -595,8 +647,60 @@
           "sha256": "42399e374dd66c8daaa01795d73cf5550aeab5b96239a7016729e577e8e6500c",
           "type": "file"
         },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/SKILL.md": {
+          "sha256": "f69c30632166f18f7aef94b5d24fe5512d46fe07792ef80590691378e751fd9d",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/assets/commit-template.md": {
+          "sha256": "e6c34ee7954e4207bb0ce4329e8f4ca23e45192669005eeed8734751ae000a2e",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/assets/gitmessage.txt": {
+          "sha256": "4a6e2a0ab225c81cbcacc0f8ea90a7e7c331a6b6e78ffa38b713197b2cd0395b",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/evals/evals.json": {
+          "sha256": "25b235f04b8f59e8f449388e26cc16f142e3812a02c729ec3e0211cde41343f0",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/evals/fixtures/breaking-timeout/migration.diff": {
+          "sha256": "c552cc0494ee5dd4fcd7bc51e85ffe338454e27d2c007ad7e3a0a488ae2a20cc",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/evals/fixtures/cache-stampede/staged.diff": {
+          "sha256": "7b7f89aebedf716ab05dd9b19b0ca60b3c43eb8c4b520c7a3ee5e3fc707b7875",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/evals/fixtures/cache-stampede/test-summary.txt": {
+          "sha256": "127da2cf57886f4453c09f81c9416ddc483e8b509fb573cd3c93a28f5fc7ba1b",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/evals/fixtures/vague-draft/changes.diff": {
+          "sha256": "406c7fa4e006995c3971e8359d4ce2d3e26f8fef68f79e2939f5f0e7809375e8",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/evals/fixtures/vague-draft/draft-commit.txt": {
+          "sha256": "c32014987342092617368c7c090cca4215092100e1e5d2f85d667b870097df70",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/evals/fixtures/vague-draft/notes.txt": {
+          "sha256": "fd57024d0b99113cdbb8ebd277cf6551fb1a4c8d607dc998ec8025584cb109f2",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/references/commit-writing-guide.md": {
+          "sha256": "fa948b5a4e48555e3e415a2b9179206f88344fc6ce09732dbf6c28e085268856",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/references/harness-adapters.md": {
+          "sha256": "bc4ca06803cc89b24a4bab855c370fb1412f9fef9896eda880b32e399c173ad2",
+          "type": "file"
+        },
+        "<HOME>/.gemini/config/plugins/agent-skills/skills/commit-message/scripts/commit_msg.py": {
+          "sha256": "5ad7576c9a394eaf4a71d7c0c783eefffbeef09e349cb3d80fc84833d5066156",
+          "type": "file"
+        },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/git-pr-workflow/SKILL.md": {
-          "sha256": "5978cd999513df101c83ab2b856a428f33d857516ac2843924ea81d68b923d3d",
+          "sha256": "cbd4a2f78d623ddff2dce3d353f175c7b6f385c349afc0ae629fb1ca9dc6d7bd",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/git-pr-workflow/evals/evals.json": {
@@ -800,7 +904,7 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/subagent-orchestration/references/dynamic-subagent-templates.md": {
-          "sha256": "6fa7fbd0506859f6ab2c2bdfaba0fb091bca62df19dc4054cf551e72402ba00b",
+          "sha256": "b87a3a9effe9e36b3eaee39bd2bc88c6f30f0e02026679513abc15d8a7be3ade",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/subagent-orchestration/references/handoff-protocol.md": {

@@ -1,0 +1,11 @@
+diff --git a/src/auth.py b/src/auth.py
+index 3333333..4444444 100644
+--- a/src/auth.py
++++ b/src/auth.py
+@@ -14,4 +14,5 @@ def verify_token(token: str, secret: str) -> dict:
+     return jwt.decode(
+         token,
+         secret,
+         algorithms=["HS256"],
++        leeway=30,
+     )

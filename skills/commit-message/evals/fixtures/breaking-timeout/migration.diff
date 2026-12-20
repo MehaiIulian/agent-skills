@@ -1,0 +1,14 @@
+diff --git a/src/http_config.py b/src/http_config.py
+index 5555555..6666666 100644
+--- a/src/http_config.py
++++ b/src/http_config.py
+@@ -1,6 +1,11 @@
+ import os
+ 
+ def load_timeout_ms() -> int:
+-    raw = os.environ.get("HTTP_TIMEOUT_SEC", "5")
+-    return int(raw) * 1000
++    raw = os.environ.get("HTTP_TIMEOUT_MS")
++    if raw is None or not raw.isdigit() or int(raw) <= 0:
++        raise ValueError("HTTP_TIMEOUT_MS must be set to a positive integer (milliseconds)")
++    return int(raw)

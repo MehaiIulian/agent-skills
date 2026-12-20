@@ -80,6 +80,7 @@ REQUIRED_SKILLS = (
     "release-operations",
     "technical-documentation",
     "git-pr-workflow",
+    "commit-message",
     "incident-postmortem",
 )
 COLLABORATORS = ("orchestrator", "developer", "architect", "verifier", "security")

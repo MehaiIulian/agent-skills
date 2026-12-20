@@ -76,6 +76,7 @@ REQUIRED_SKILLS = (
     "systematic-debugging",
     "refactoring",
     "git-pr-workflow",
+    "commit-message",
     "subagent-orchestration",
 )
 COLLABORATORS = ("orchestrator", "architect", "verifier", "security")

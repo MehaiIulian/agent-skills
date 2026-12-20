@@ -12,7 +12,7 @@ A **plugin** and **portable Agent Skills (`SKILL.md`) suite** built to ease day-
 - **Core / adapter isolation and safe installs**: One shared core defines the lifecycle and security policy floors while thin harness adapters handle tool and frontmatter differences ([docs/architecture.md](docs/architecture.md)). Read-only roles (`researcher`, `verifier`, `security`) cannot receive write/spawn tools, are restricted to `sandbox`/`off` execution policies, and default to `inheritMcp: false` with `inheritCustomizations: true` in Antigravity. State writes are atomic and `fsync`-backed while preserving file modes, `tune.py` rolls back failed multi-file writes, [scripts/install.py](scripts/install.py) rejects symlink/git-path hazards, golden install parity is verified (`scripts/check_install_parity.py`), and governance-critical paths are protected by [.github/CODEOWNERS](.github/CODEOWNERS).
 - **Zero-dependency portability**: Scripts use only the Python 3.12 standard library, and every skill follows the portable `agentskills.io` `SKILL.md` format — ready out of the box in Antigravity and Claude Code or portable to any Markdown-capable coding agent.
 - **Adaptive rigor**: Match ceremony to risk using per-task triage (`fast-track`, `standard`, `deep`), governance modes (`strict`, `balanced`, `autonomous`), per-project volume (`0`–`4`), and sparse `.aidlc/tuning.json` overrides.
-- **18 skills with 140 behavioral evals**: Full SDLC coverage backed by trigger and output cases in `skills/*/evals/evals.json`, offline lexical trigger scoring (`scripts/evals.py`), and core + harness isolation tests.
+- **19 skills with 149 behavioral evals**: Full SDLC coverage backed by trigger and output cases in `skills/*/evals/evals.json`, offline lexical trigger scoring (`scripts/evals.py`), and core + harness isolation tests.
 
 ## About This Repository
 
@@ -21,7 +21,7 @@ This repository packages the **AI-DLC** methodology as a reusable plugin. It con
 | Path | Contents |
 | :--- | :--- |
 | `agents/` | 7 specialist agents, one per lifecycle role |
-| `skills/` | 18 portable `SKILL.md` runbooks, each with behavioral evals in `evals/evals.json` |
+| `skills/` | 19 portable `SKILL.md` runbooks, each with behavioral evals in `evals/evals.json` |
 | `rules/` | Core operating principles (`AGENTS.md`) and the generated gate policy (`gates.md`) |
 | `scripts/hooks/gate_guard.py` | The `gate-guard` lifecycle hook (core): always on for Antigravity (`harnesses/antigravity/hooks.json`), wired for Claude Code in `.claude/settings.json` |
 | `config/` | One JSON config (with schema and factory defaults) driving agent models, skills, gate strictness and per-project volume levels |
@@ -248,7 +248,7 @@ python3 -m unittest discover -s tests -v       # unit tests
 
 python3 scripts/evals.py list
 python3 scripts/evals.py run --mode dry-run    # or --mode lexical; --skill / --kind / --case to filter
-python3 scripts/evals.py run --mode lexical --kind trigger  # fast offline trigger suite across all 100 trigger cases
+python3 scripts/evals.py run --mode lexical --kind trigger  # fast offline trigger suite across all 106 trigger cases
 python3 scripts/evals.py run --runner-cmd "<your-agent-runner-cmd>" --judge-cmd "<optional-judge-cmd>"
 ```
 
@@ -318,13 +318,13 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 
 | Agent | Phase | Default Model | Roles | Default Bound Skills |
 | :--- | :--- | :--- | :--- | :--- |
-| [orchestrator](agents/orchestrator.md) | All | `inherit` | `main` + `sub` | `workflow`, `subagent-orchestration`, `agent-tuning`, `task-decomposition`, `git-pr-workflow` |
+| [orchestrator](agents/orchestrator.md) | All | `inherit` | `main` + `sub` | `workflow`, `subagent-orchestration`, `agent-tuning`, `task-decomposition`, `git-pr-workflow`, `commit-message` |
 | [researcher](agents/researcher.md) | Inception | `flash` | `sub` (read-only) | `requirements-discovery`, `reverse-engineering` |
 | [architect](agents/architect.md) | Inception | `pro` | `main` + `sub` | `requirements-discovery`, `reverse-engineering`, `architecture-ddd`, `task-decomposition`, `subagent-orchestration` |
-| [developer](agents/developer.md) | Construction | `inherit` | `main` + `sub` | `tdd-implementation`, `systematic-debugging`, `refactoring`, `git-pr-workflow`, `subagent-orchestration` |
+| [developer](agents/developer.md) | Construction | `inherit` | `main` + `sub` | `tdd-implementation`, `systematic-debugging`, `refactoring`, `git-pr-workflow`, `commit-message`, `subagent-orchestration` |
 | [verifier](agents/verifier.md) | Construction | `inherit` | `sub` (read + test) | `code-review`, `systematic-debugging` |
 | [security](agents/security.md) | All | `pro` | `sub` (read + audit) | `security-audit`, `code-review` |
-| [operator](agents/operator.md) | Operation | `inherit` | `main` + `sub` | `release-operations`, `technical-documentation`, `git-pr-workflow`, `incident-postmortem` |
+| [operator](agents/operator.md) | Operation | `inherit` | `main` + `sub` | `release-operations`, `technical-documentation`, `git-pr-workflow`, `commit-message`, `incident-postmortem` |
 
 `outcome-intake` and `skill-authoring` are bound to no agent: they are invoked on request.
 
@@ -340,7 +340,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 
 ---
 
-## 18-Skill Catalog (`skills/`)
+## 19-Skill Catalog (`skills/`)
 
 ### Orchestration & Meta Skills
 | Skill | Purpose |
@@ -372,6 +372,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 | Skill | Purpose |
 | :--- | :--- |
 | [git-pr-workflow](skills/git-pr-workflow/SKILL.md) | Branch strategy by depth (`<type>/<slug>` task branches, `unit/<id>-<slug>` unit branches, never on `main`), conventional commits, secret/diff self-audits, base syncing, evidence-backed PR summaries, and post-merge cleanup |
+| [commit-message](skills/commit-message/SKILL.md) | Human-readable Conventional Commit authoring & linting (`scripts/commit_msg.py`) using the structured `Why`, `What`, `How`, and `Impact` template across Antigravity and Claude Code |
 | [technical-documentation](skills/technical-documentation/SKILL.md) | Keep READMEs, API docs, architecture diagrams, and runbooks truthful to verified code & commands |
 | [release-operations](skills/release-operations/SKILL.md) | Pre-release gate verification, migration/rollback safety, observability checks, and release checklists |
 | [incident-postmortem](skills/incident-postmortem/SKILL.md) | Mitigation-first incident triage, timeline reconstruction, blameless analysis, and Inception follow-ups |
@@ -462,7 +463,7 @@ python3 scripts/tune.py set-orchestration --project /path/to/project --max-paral
 
 # Skill allow-list (every skill bound to an enabled agent must be listed); --all clears it
 python3 scripts/tune.py set-skills --project /path/to/project \
-  --skills workflow,subagent-orchestration,agent-tuning,task-decomposition,requirements-discovery,reverse-engineering,architecture-ddd,tdd-implementation,systematic-debugging,refactoring,git-pr-workflow,code-review,security-audit
+  --skills workflow,subagent-orchestration,agent-tuning,task-decomposition,requirements-discovery,reverse-engineering,architecture-ddd,tdd-implementation,systematic-debugging,refactoring,git-pr-workflow,commit-message,code-review,security-audit
 python3 scripts/tune.py set-skills --project /path/to/project --all
 
 # Install the project's Claude Code files from the effective config and check them for drift
