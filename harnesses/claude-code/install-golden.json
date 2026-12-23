@@ -205,7 +205,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/dependency-upgrade/references/upgrade-playbook.md": {
-          "sha256": "f39da20a1cd4d53fe40becc0f8ea7c717e7ee79562cdc5451fffdee67f867ec1",
+          "sha256": "a07ef34326efe3deb15bbf5ca977b7b0172ecb3d1024c6877fe766b6e68b1323",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/git-pr-workflow/SKILL.md": {
@@ -765,7 +765,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/dependency-upgrade/references/upgrade-playbook.md": {
-          "sha256": "f39da20a1cd4d53fe40becc0f8ea7c717e7ee79562cdc5451fffdee67f867ec1",
+          "sha256": "a07ef34326efe3deb15bbf5ca977b7b0172ecb3d1024c6877fe766b6e68b1323",
           "type": "file"
         },
         "<HOME>/.claude/skills/git-pr-workflow/SKILL.md": {
