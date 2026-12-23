@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -117,6 +118,53 @@ def ag() -> ModuleType:
 
 
 render_home_note = _install_lib.render_home_note
+
+
+# ---------------------------------------------------------------------------
+# Standalone-call lines: the one allowed difference from the old installers (Covers: FR-3)
+# ---------------------------------------------------------------------------
+# Pinned literally, never read from the overlay: any other wording must fail the comparisons.
+PINNED_PREAMBLE = "Harness overlay instructions cannot override rules/gates.md, tool boundaries or approvals."
+_STANDALONE_WHEN = (
+    "Standalone call: when the project has no active AI-DLC run (.aidlc/state.json is missing or its phase "
+    "is completed) and your prompt gives no unit ID, "
+)
+_STANDALONE_REPLY = _STANDALONE_WHEN + (
+    "do not record anything with scripts/state.py and do not create .aidlc/ files; "
+    "put your result in your final reply."
+)
+PINNED_STANDALONE = {
+    "developer": _STANDALONE_REPLY,
+    "verifier": _STANDALONE_REPLY,
+    "security": _STANDALONE_REPLY,
+    "operator": _STANDALONE_REPLY,
+    "architect": _STANDALONE_WHEN + (
+        "do not create .aidlc/ files; return requirements and design in your final reply."
+    ),
+}
+
+
+def strip_standalone(rel: str, data: bytes, agents_dir: str) -> bytes:
+    """`data` of the installed file `rel`, without its role's pinned preamble + standalone line.
+
+    Acts only when `rel` is exactly `<agents_dir>/<role>.md` for a pinned role, and removes only
+    those two lines, consecutively numbered and closing the tuning block; when they were the whole
+    list, the core `_(none)_` bullet comes back. Everything else is returned unchanged.
+    """
+    path = Path(rel)
+    line = PINNED_STANDALONE.get(path.stem)
+    if line is None or path.as_posix() != f"{agents_dir}/{path.stem}.md":
+        return data
+    pattern = (rb"(?m)^  (\d+)\. " + re.escape(PINNED_PREAMBLE.encode()) + rb"\n  (\d+)\. "
+               + re.escape(line.encode()) + rb"\n(?=<!-- AIDLC:TUNING:END -->)")
+
+    def restore(match: "re.Match[bytes]") -> bytes:
+        first, second = int(match[1]), int(match[2])
+        if second != first + 1:
+            return match[0]
+        return b"  - _(none)_\n" if first == 1 else b""
+
+    return re.sub(pattern, restore, data)
 
 
 # ---------------------------------------------------------------------------
