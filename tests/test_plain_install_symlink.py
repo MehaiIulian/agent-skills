@@ -41,11 +41,15 @@ OLD_SCRIPTS = ("install.py", "_frontmatter.py", "_tuning.py")
 MODES = [(u, h, d) for u in (False, True) for h in (False, True) for d in (False, True)]
 
 
-def snapshot(root: Path, rebase: tuple[Path, Path] | None = None) -> dict[str, tuple[str, str]]:
+def snapshot(root: Path, rebase: tuple[Path, Path] | None = None,
+             standalone_dir: str | None = None) -> dict[str, tuple[str, str]]:
     """Every entry under `root` (symlinks recorded by target, never followed) -> (kind, data).
 
     `rebase=(old, new)` rewrites path `old` to `new` in file bytes before hashing (legacy runs
-    read a PHASE1-format repo copy, ADR-007)."""
+    read a PHASE1-format repo copy, ADR-007).
+
+    `standalone_dir` (an agents dir relative to `root`) drops the pinned standalone lines from the
+    role files there before hashing (`H.strip_standalone`); only for the current installer's side."""
     out: dict[str, tuple[str, str]] = {}
     if not os.path.lexists(root):
         return out
@@ -61,6 +65,8 @@ def snapshot(root: Path, rebase: tuple[Path, Path] | None = None) -> dict[str, t
                 walk(p)
             else:
                 data = p.read_bytes() if rebase is None else H.rebase_paths(p.read_bytes(), *rebase)
+                if standalone_dir is not None:
+                    data = H.strip_standalone(rel, data, standalone_dir)
                 out[rel] = ("file", hashlib.sha256(data).hexdigest())
 
     if root.is_symlink():
@@ -429,6 +435,7 @@ class TestNormalInstallUnchanged(_Case):
 
     def test_nfr_1_project_install_and_uninstall_match_pre_guard_installer(self) -> None:
         # Covers: NFR-1 — install, reinstall, dry-run and uninstall (+/- hooks): same files and output.
+        # Covers: FR-3 — only the pinned standalone lines are ignored, on the current installer's side.
         old_script = self._old_scripts() / "install.py"
         new_script = SCRIPTS_DIR / "install.py"
         legacy_repo = self._legacy_repo()
@@ -448,15 +455,17 @@ class TestNormalInstallUnchanged(_Case):
                 repo = legacy_repo if label == "old" else REPO_ROOT
                 proc = self._run(script, cli_args(root / "proj", uninstall, hooks, dry), root / "home", repo)
                 self.assertEqual(proc.returncode, 0, msg=f"{label} step {step}: {proc.stderr}")
+                agents = ".claude/agents" if label == "new" else None
                 results[label] = H.rebase_paths((
                     proc.stdout.replace(str(root), "R"),
-                    snapshot(root / "proj", (repo, REPO_ROOT)),
-                    snapshot(root / "home", (repo, REPO_ROOT)),
+                    snapshot(root / "proj", (repo, REPO_ROOT), agents),
+                    snapshot(root / "home", (repo, REPO_ROOT), agents),
                 ), repo, REPO_ROOT)
             self.assertEqual(results["new"], results["old"], msg=f"step {step}: {sequence[step]}")
 
     def test_nfr_1_user_scope_matches_pre_guard_installer(self) -> None:
         # Covers: NFR-1 — user scope (temp HOME) and --target-dir without --project are unchanged.
+        # Covers: FR-3 — only the pinned standalone lines are ignored, on the current installer's side.
         old_script = self._old_scripts() / "install.py"
         new_script = SCRIPTS_DIR / "install.py"
         legacy_repo = self._legacy_repo()
@@ -472,8 +481,10 @@ class TestNormalInstallUnchanged(_Case):
                         repo = legacy_repo if label == "old" else REPO_ROOT
                         proc = self._run(script, cli_args(None, uninstall, True, False, *args), home, repo)
                         self.assertEqual(proc.returncode, 0, msg=f"{label}: {proc.stderr}")
+                        agents = ("td/agents" if extra else "home/.claude/agents") if label == "new" else None
                         results[label] = H.rebase_paths(
-                            (proc.stdout.replace(str(root), "R"), snapshot(root, (repo, REPO_ROOT))), repo, REPO_ROOT)
+                            (proc.stdout.replace(str(root), "R"), snapshot(root, (repo, REPO_ROOT), agents)),
+                            repo, REPO_ROOT)
                     self.assertEqual(results["new"], results["old"])
 
 
