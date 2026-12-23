@@ -671,6 +671,10 @@ class InstalledOutputInvariantsTest(unittest.TestCase):
             if "commit-message" not in skills:
                 idx = skills.index("git-pr-workflow") + 1
                 skills.insert(idx, "commit-message")
+        # Intentional post-Phase-1 skill addition: dependency-upgrade runbook bound to the developer (appended last).
+        developer_skills = base["agents"]["developer"]["skills"]
+        if "dependency-upgrade" not in developer_skills:
+            developer_skills.append("dependency-upgrade")
         cfg = json.loads((ROOT / "config" / "config.json").read_text(encoding="utf-8"))
         defaults = json.loads((ROOT / "config" / "defaults.json").read_text(encoding="utf-8"))
         self.assertEqual(base, cfg)

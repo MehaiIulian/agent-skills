@@ -1,0 +1,51 @@
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "tiny-yaml": {
+      "name": "tiny-yaml",
+      "severity": "high",
+      "isDirect": false,
+      "via": [
+        {
+          "source": "GHSA-xxxx-0000-demo",
+          "name": "tiny-yaml",
+          "title": "Fictional demo advisory: unbounded alias expansion in tiny-yaml parser",
+          "url": "https://example.invalid/advisories/GHSA-xxxx-0000-demo",
+          "severity": "high",
+          "range": "<1.2.4"
+        }
+      ],
+      "effects": ["config-loader"],
+      "range": "<1.2.4",
+      "nodes": ["node_modules/tiny-yaml"],
+      "fixAvailable": {
+        "name": "config-loader",
+        "version": "3.2.0",
+        "isSemVerMajor": false
+      }
+    },
+    "config-loader": {
+      "name": "config-loader",
+      "severity": "high",
+      "isDirect": true,
+      "via": ["tiny-yaml"],
+      "effects": [],
+      "range": "3.0.0 - 3.1.x",
+      "nodes": ["node_modules/config-loader"],
+      "fixAvailable": {
+        "name": "config-loader",
+        "version": "3.2.0",
+        "isSemVerMajor": false
+      }
+    }
+  },
+  "resolved": {
+    "config-loader": "3.1.0",
+    "tiny-yaml": "1.2.0"
+  },
+  "notes": "config-loader@3.2.0 depends on tiny-yaml@^1.2.4 (fixed version). Fixed in tiny-yaml@1.2.4.",
+  "metadata": {
+    "vulnerabilities": { "info": 0, "low": 0, "moderate": 0, "high": 2, "critical": 0, "total": 2 },
+    "dependencies": { "prod": 6, "dev": 0, "optional": 0, "peer": 0, "total": 6 }
+  }
+}

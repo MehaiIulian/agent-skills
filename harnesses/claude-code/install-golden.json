@@ -17,7 +17,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/agents/developer.md": {
-          "sha256": "61521adec1cdcc357d5f8a5da559037a9aee76fbf187ac5977d0f6e1131eeffc",
+          "sha256": "26985d1c349fe19fe571516865af34df7cc59d05966acff42a28a08f9c76c4db",
           "type": "file"
         },
         "<PROJECT>/.claude/agents/operator.md": {
@@ -158,6 +158,54 @@
         },
         "<PROJECT>/.claude/skills/commit-message/scripts/commit_msg.py": {
           "sha256": "5ad7576c9a394eaf4a71d7c0c783eefffbeef09e349cb3d80fc84833d5066156",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/dependency-upgrade/SKILL.md": {
+          "sha256": "b9e5647263bdcfbcda0b8673d975a99b168f96df047508b64aa9a0d1343f4581",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/dependency-upgrade/assets/upgrade-plan-template.md": {
+          "sha256": "ee06815d776eb57790ab157705e2c226f60a71cc9ce6380762061701046a54f2",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/dependency-upgrade/evals/evals.json": {
+          "sha256": "41c2cb18af64c505631a68d02878824e2179972841d6339560d5fd012e611a4c",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/dependency-upgrade/evals/fixtures/breaking-major/CHANGELOG-fastjsonx.md": {
+          "sha256": "6196705feb22ac994a79026d62d1fb332344a574866c3c24d6414015c593ca34",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/dependency-upgrade/evals/fixtures/breaking-major/app/parse.py": {
+          "sha256": "b563f70026eb668d7ecf0d59f8b59692d6a452c31e8d878cb16f0cf7cecafcca",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/dependency-upgrade/evals/fixtures/breaking-major/requirements.txt": {
+          "sha256": "eb5acbe7951ed84bfcd693fb1cabe4d79c563422c98dd08cb091a47521501b40",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/dependency-upgrade/evals/fixtures/npm-outdated/npm-outdated.txt": {
+          "sha256": "86651613ac1fd3b54259b1369f02049498e91305d8482c5fffc028f4fd70a9cb",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/dependency-upgrade/evals/fixtures/npm-outdated/package-lock.json": {
+          "sha256": "155f50ab76bd41d2336a7d100ea9a6310b8c703f1617a2b19f16f873c5a9b146",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/dependency-upgrade/evals/fixtures/npm-outdated/package.json": {
+          "sha256": "ebeae4ae8462b54abf72c16c8f1bf289bfd102a5621b8b55de48a6ba62b399d5",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/dependency-upgrade/evals/fixtures/transitive-advisory/audit.json": {
+          "sha256": "8fa944cd84d9ddbeb3e7958f0f8b1ee65c566f9e3cfed7e56899a69fb2fd4c31",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/dependency-upgrade/evals/fixtures/transitive-advisory/package.json": {
+          "sha256": "2a3eacf77a566f7eaaeda097c168cd3999b82e884072d8b5588441f1c59ee223",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/dependency-upgrade/references/upgrade-playbook.md": {
+          "sha256": "a07ef34326efe3deb15bbf5ca977b7b0172ecb3d1024c6877fe766b6e68b1323",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/git-pr-workflow/SKILL.md": {
@@ -533,7 +581,7 @@
           "type": "file"
         },
         "<HOME>/.claude/agents/developer.md": {
-          "sha256": "61521adec1cdcc357d5f8a5da559037a9aee76fbf187ac5977d0f6e1131eeffc",
+          "sha256": "26985d1c349fe19fe571516865af34df7cc59d05966acff42a28a08f9c76c4db",
           "type": "file"
         },
         "<HOME>/.claude/agents/operator.md": {
@@ -670,6 +718,54 @@
         },
         "<HOME>/.claude/skills/commit-message/scripts/commit_msg.py": {
           "sha256": "5ad7576c9a394eaf4a71d7c0c783eefffbeef09e349cb3d80fc84833d5066156",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/dependency-upgrade/SKILL.md": {
+          "sha256": "b9e5647263bdcfbcda0b8673d975a99b168f96df047508b64aa9a0d1343f4581",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/dependency-upgrade/assets/upgrade-plan-template.md": {
+          "sha256": "ee06815d776eb57790ab157705e2c226f60a71cc9ce6380762061701046a54f2",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/dependency-upgrade/evals/evals.json": {
+          "sha256": "41c2cb18af64c505631a68d02878824e2179972841d6339560d5fd012e611a4c",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/dependency-upgrade/evals/fixtures/breaking-major/CHANGELOG-fastjsonx.md": {
+          "sha256": "6196705feb22ac994a79026d62d1fb332344a574866c3c24d6414015c593ca34",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/dependency-upgrade/evals/fixtures/breaking-major/app/parse.py": {
+          "sha256": "b563f70026eb668d7ecf0d59f8b59692d6a452c31e8d878cb16f0cf7cecafcca",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/dependency-upgrade/evals/fixtures/breaking-major/requirements.txt": {
+          "sha256": "eb5acbe7951ed84bfcd693fb1cabe4d79c563422c98dd08cb091a47521501b40",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/dependency-upgrade/evals/fixtures/npm-outdated/npm-outdated.txt": {
+          "sha256": "86651613ac1fd3b54259b1369f02049498e91305d8482c5fffc028f4fd70a9cb",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/dependency-upgrade/evals/fixtures/npm-outdated/package-lock.json": {
+          "sha256": "155f50ab76bd41d2336a7d100ea9a6310b8c703f1617a2b19f16f873c5a9b146",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/dependency-upgrade/evals/fixtures/npm-outdated/package.json": {
+          "sha256": "ebeae4ae8462b54abf72c16c8f1bf289bfd102a5621b8b55de48a6ba62b399d5",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/dependency-upgrade/evals/fixtures/transitive-advisory/audit.json": {
+          "sha256": "8fa944cd84d9ddbeb3e7958f0f8b1ee65c566f9e3cfed7e56899a69fb2fd4c31",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/dependency-upgrade/evals/fixtures/transitive-advisory/package.json": {
+          "sha256": "2a3eacf77a566f7eaaeda097c168cd3999b82e884072d8b5588441f1c59ee223",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/dependency-upgrade/references/upgrade-playbook.md": {
+          "sha256": "a07ef34326efe3deb15bbf5ca977b7b0172ecb3d1024c6877fe766b6e68b1323",
           "type": "file"
         },
         "<HOME>/.claude/skills/git-pr-workflow/SKILL.md": {

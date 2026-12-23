@@ -12,7 +12,7 @@ AI coding assistants are fast, but left alone they tend to skip steps: they star
 - **A process that scales with the task.** A one-line bug fix does not need a design document; a payment feature does. The coordinator decides how much ceremony each task gets.
 - **Checkpoints you control.** At the key moments (before building, before releasing) the work stops and waits for you. Approvals cannot be faked by the AI: the sign-off must be typed by you in a real terminal.
 - **A paper trail.** Every decision, handoff and approval is written to a `.aidlc/` folder inside your project, in a log that shows if anyone tampered with it.
-- **Skills it can lean on.** 19 short how-to guides (test-driven development, code review, debugging, security audits, release checks, commit messages and more) that the specialists read before they act.
+- **Skills it can lean on.** 20 short how-to guides (test-driven development, code review, debugging, dependency upgrades, security audits, release checks, commit messages and more) that the specialists read before they act.
 
 ## Meet the Team
 
@@ -93,7 +93,7 @@ You only need Python 3 (the standard library is enough). Prefer not to install a
 - **Just want to try it?** Follow [Get Started](#get-started-in-four-steps), then read [End-to-End Workflow Guide](#end-to-end-workflow-guide).
 - **Want to adjust it?** See [Manual Tuning](#manual-tuning-scriptstunepy) and [Per-Project Tuning](#per-project-tuning-tunepy---project).
 - **Want to know how it is built?** See [Core and Harness Adapters](#core-and-harness-adapters) and [docs/architecture.md](docs/architecture.md).
-- **Curious about the specialists and skills?** See the [Specialist Agent Roster](#specialist-agent-roster-agents) and the [19-Skill Catalog](#19-skill-catalog-skills).
+- **Curious about the specialists and skills?** See the [Specialist Agent Roster](#specialist-agent-roster-agents) and the [20-Skill Catalog](#20-skill-catalog-skills).
 
 ---
 
@@ -113,7 +113,7 @@ Everything below is the detailed reference: exact commands, enforced rules and d
 - **Core / adapter isolation and safe installs**: One shared core defines the lifecycle and security policy floors while thin harness adapters handle tool and frontmatter differences ([docs/architecture.md](docs/architecture.md)). Read-only roles (`researcher`, `verifier`, `security`) cannot receive write/spawn tools, are restricted to `sandbox`/`off` execution policies, and default to `inheritMcp: false` with `inheritCustomizations: true` in Antigravity. State writes are atomic and `fsync`-backed while preserving file modes, `tune.py` rolls back failed multi-file writes, [scripts/install.py](scripts/install.py) rejects symlink/git-path hazards, golden install parity is verified (`scripts/check_install_parity.py`), and governance-critical paths are protected by [.github/CODEOWNERS](.github/CODEOWNERS).
 - **Zero-dependency portability**: Scripts use only the Python 3.12 standard library, and every skill follows the portable `agentskills.io` `SKILL.md` format — ready out of the box in Antigravity and Claude Code or portable to any Markdown-capable coding agent.
 - **Adaptive rigor**: Match ceremony to risk using per-task triage (`fast-track`, `standard`, `deep`), governance modes (`strict`, `balanced`, `autonomous`), per-project volume (`0`–`4`), and sparse `.aidlc/tuning.json` overrides.
-- **19 skills with 149 behavioral evals**: Full SDLC coverage backed by trigger and output cases in `skills/*/evals/evals.json`, offline lexical trigger scoring (`scripts/evals.py`), and core + harness isolation tests.
+- **20 skills with 159 behavioral evals**: Full SDLC coverage backed by trigger and output cases in `skills/*/evals/evals.json`, offline lexical trigger scoring (`scripts/evals.py`), and core + harness isolation tests.
 
 ## About This Repository
 
@@ -122,7 +122,7 @@ This repository packages the **AI-DLC** methodology as a reusable plugin. It con
 | Path | Contents |
 | :--- | :--- |
 | `agents/` | 7 specialist agents, one per lifecycle role |
-| `skills/` | 19 portable `SKILL.md` runbooks, each with behavioral evals in `evals/evals.json` |
+| `skills/` | 20 portable `SKILL.md` runbooks, each with behavioral evals in `evals/evals.json` |
 | `rules/` | Core operating principles (`AGENTS.md`) and the generated gate policy (`gates.md`) |
 | `scripts/hooks/gate_guard.py` | The `gate-guard` lifecycle hook (core): always on for Antigravity (`harnesses/antigravity/hooks.json`), wired for Claude Code in `.claude/settings.json` |
 | `config/` | One JSON config (with schema and factory defaults) driving agent models, skills, gate strictness and per-project volume levels |
@@ -349,7 +349,7 @@ python3 -m unittest discover -s tests -v       # unit tests
 
 python3 scripts/evals.py list
 python3 scripts/evals.py run --mode dry-run    # or --mode lexical; --skill / --kind / --case to filter
-python3 scripts/evals.py run --mode lexical --kind trigger  # fast offline trigger suite across all 106 trigger cases
+python3 scripts/evals.py run --mode lexical --kind trigger  # fast offline trigger suite across all 113 trigger cases
 python3 scripts/evals.py run --runner-cmd "<your-agent-runner-cmd>" --judge-cmd "<optional-judge-cmd>"
 ```
 
@@ -422,7 +422,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 | [orchestrator](agents/orchestrator.md) | All | `inherit` | `main` + `sub` | `workflow`, `subagent-orchestration`, `agent-tuning`, `task-decomposition`, `git-pr-workflow`, `commit-message` |
 | [researcher](agents/researcher.md) | Inception | `flash` | `sub` (read-only) | `requirements-discovery`, `reverse-engineering` |
 | [architect](agents/architect.md) | Inception | `pro` | `main` + `sub` | `requirements-discovery`, `reverse-engineering`, `architecture-ddd`, `task-decomposition`, `subagent-orchestration` |
-| [developer](agents/developer.md) | Construction | `inherit` | `main` + `sub` | `tdd-implementation`, `systematic-debugging`, `refactoring`, `git-pr-workflow`, `commit-message`, `subagent-orchestration` |
+| [developer](agents/developer.md) | Construction | `inherit` | `main` + `sub` | `tdd-implementation`, `systematic-debugging`, `refactoring`, `git-pr-workflow`, `commit-message`, `subagent-orchestration`, `dependency-upgrade` |
 | [verifier](agents/verifier.md) | Construction | `inherit` | `sub` (read + test) | `code-review`, `systematic-debugging` |
 | [security](agents/security.md) | All | `pro` | `sub` (read + audit) | `security-audit`, `code-review` |
 | [operator](agents/operator.md) | Operation | `inherit` | `main` + `sub` | `release-operations`, `technical-documentation`, `git-pr-workflow`, `commit-message`, `incident-postmortem` |
@@ -434,14 +434,14 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 - **orchestrator** – Entry point. Triages the task, picks the depth, drives the phases and delegates to the others.
 - **researcher** – Read-only explorer. Gathers context and produces a structured discovery brief.
 - **architect** – Turns requirements into a design: bounded contexts, contracts, ADRs and units of work.
-- **developer** – Implements units with TDD, debugging and refactoring; can spawn subagents for parallel work.
+- **developer** – Implements units with TDD, debugging, refactoring and safe dependency upgrades; can spawn subagents for parallel work.
 - **verifier** – Reviews and tests the code, returning `APPROVED` or `CHANGES_REQUESTED`.
 - **security** – Read-only security auditor (threat modeling, OWASP, supply chain), in any phase.
 - **operator** – Handles docs, release checks, PRs and incident postmortems.
 
 ---
 
-## 19-Skill Catalog (`skills/`)
+## 20-Skill Catalog (`skills/`)
 
 ### Orchestration & Meta Skills
 | Skill | Purpose |
@@ -466,6 +466,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 | [tdd-implementation](skills/tdd-implementation/SKILL.md) | Strict Red -> Green -> Refactor implementation tied to unit acceptance criteria |
 | [systematic-debugging](skills/systematic-debugging/SKILL.md) | Reproduce -> Isolate -> Hypothesize -> Regression Test -> Fix & Verify with 2-attempt anti-thrashing guardrail |
 | [refactoring](skills/refactoring/SKILL.md) | Behavior-preserving structural refactoring backed by characterization tests |
+| [dependency-upgrade](skills/dependency-upgrade/SKILL.md) | Safe third-party dependency upgrades: inventory, changelogs & breaking changes, characterization tests, small revertible batches (≤ 1 major each), manifest + lockfile together, advisory triage (verdict stays with `security`), and rollback by revert |
 | [code-review](skills/code-review/SKILL.md) | Adversarial evidence-based review (`CRITICAL`/`HIGH`/`MEDIUM`/`LOW`) returning `APPROVED` or `CHANGES_REQUESTED` |
 | [security-audit](skills/security-audit/SKILL.md) | STRIDE-lite threat modeling and OWASP/supply-chain audit (deep Inception design review or Construction security gate) |
 
@@ -564,7 +565,7 @@ python3 scripts/tune.py set-orchestration --project /path/to/project --max-paral
 
 # Skill allow-list (every skill bound to an enabled agent must be listed); --all clears it
 python3 scripts/tune.py set-skills --project /path/to/project \
-  --skills workflow,subagent-orchestration,agent-tuning,task-decomposition,requirements-discovery,reverse-engineering,architecture-ddd,tdd-implementation,systematic-debugging,refactoring,git-pr-workflow,commit-message,code-review,security-audit
+  --skills workflow,subagent-orchestration,agent-tuning,task-decomposition,requirements-discovery,reverse-engineering,architecture-ddd,tdd-implementation,systematic-debugging,refactoring,git-pr-workflow,commit-message,dependency-upgrade,code-review,security-audit
 python3 scripts/tune.py set-skills --project /path/to/project --all
 
 # Install the project's Claude Code files from the effective config and check them for drift

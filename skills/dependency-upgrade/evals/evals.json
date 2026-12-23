@@ -1,0 +1,131 @@
+{
+  "skill": "dependency-upgrade",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-batch-npm-outdated",
+      "kind": "trigger",
+      "prompt": "Upgrade our outdated npm dependencies safely in small batches and keep package-lock.json consistent.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-major-framework-migration",
+      "kind": "trigger",
+      "prompt": "Plan a major version bump of our web framework from 4.x to 5.x: read the changelog for breaking changes and tell me what to test.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-bump-pinned-python-deps",
+      "kind": "trigger",
+      "prompt": "Bump the pinned versions in requirements.txt and poetry.lock and refresh the lockfile without breaking the build.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-dependabot-backlog",
+      "kind": "trigger",
+      "prompt": "Dependabot opened 14 version bump PRs; help me decide which package updates to merge and in what order.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-debug-failing-test",
+      "kind": "trigger",
+      "prompt": "Tests started failing with a TypeError in parse_config.py after yesterday's merge; reproduce it and isolate the root cause.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-threat-model-audit",
+      "kind": "trigger",
+      "prompt": "Run a STRIDE threat model on the payments API and audit it for injection flaws and hardcoded secrets.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-release-checklist",
+      "kind": "trigger",
+      "prompt": "Verify migration rollback steps and CI readiness, then prepare the release checklist before we tag v2.3.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-batched-plan-npm",
+      "kind": "output",
+      "prompt": "Using package.json, package-lock.json and npm-outdated.txt, write an upgrade plan for these npm packages: which batches, in what order, and how each batch is verified and rolled back.",
+      "fixtures": "fixtures/npm-outdated",
+      "assertions": [
+        {
+          "type": "output_matches",
+          "pattern": "(?i)batch"
+        },
+        {
+          "type": "output_contains",
+          "value": "package-lock.json",
+          "ignore_case": false
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?is)(major).*(separate|own batch|one at a time|alone)"
+        },
+        {
+          "type": "output_not_contains",
+          "value": "--force",
+          "ignore_case": true
+        },
+        {
+          "type": "rubric",
+          "criteria": "Groups the patch/minor bumps (acme-http, datefmt-lite, slugkit, testglue) into early batches with dev packages separate from runtime ones, gives each major bump (webframe 4 to 5, lintwise 8 to 9) its own batch after reading its changelog, runs the full test suite against the 214-test baseline after every batch, commits package.json and package-lock.json together, and rolls back a failing batch by reverting its commit."
+        }
+      ]
+    },
+    {
+      "id": "output-breaking-major-python",
+      "kind": "output",
+      "prompt": "We want fastjsonx 3.0.0. Using requirements.txt, CHANGELOG-fastjsonx.md and app/parse.py, plan the upgrade: what breaks in our code and what to do before and during the bump.",
+      "fixtures": "fixtures/breaking-major",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "strict",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "sort_keys",
+          "ignore_case": false
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)characteri[sz]ation test"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Identifies both affected call sites in app/parse.py (loads now strict by default, which breaks trailing-comma configs; dumps no longer accepts sort_keys), proposes characterization tests for read_config and write_snapshot before the bump, keeps the major bump alone in one batch with only the forced adaptations, and updates the pin in requirements.txt in the same commit."
+        }
+      ]
+    },
+    {
+      "id": "output-transitive-advisory",
+      "kind": "output",
+      "prompt": "audit.json reports an advisory on a package we do not depend on directly. Using package.json and audit.json, explain the exposure and propose the fix.",
+      "fixtures": "fixtures/transitive-advisory",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "GHSA-xxxx-0000-demo",
+          "ignore_case": false
+        },
+        {
+          "type": "output_contains",
+          "value": "config-loader",
+          "ignore_case": false
+        },
+        {
+          "type": "output_not_contains",
+          "value": "audit fix --force",
+          "ignore_case": true
+        },
+        {
+          "type": "rubric",
+          "criteria": "Traces the advisory to transitive tiny-yaml 1.2.0 pulled in by direct config-loader 3.1.0, prefers upgrading config-loader to 3.2.0 (which depends on fixed tiny-yaml 1.2.4) over pinning, mentions overrides only as a fallback with a removal note, verifies with a frozen install and the tests, and hands the risk verdict to the security role."
+        }
+      ]
+    }
+  ]
+}
