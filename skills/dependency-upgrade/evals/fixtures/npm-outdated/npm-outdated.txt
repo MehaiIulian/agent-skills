@@ -1,0 +1,13 @@
+$ npm outdated
+Package       Current  Wanted   Latest  Location                   Depended by
+acme-http       2.3.1   2.3.4    2.3.4  node_modules/acme-http     demo-storefront
+datefmt-lite    1.8.0   1.8.2    1.8.2  node_modules/datefmt-lite  demo-storefront
+slugkit         0.9.4   0.9.6    0.9.6  node_modules/slugkit       demo-storefront
+testglue        3.1.0   3.4.0    3.4.0  node_modules/testglue      demo-storefront
+webframe       4.17.2  4.19.1    5.0.0  node_modules/webframe      demo-storefront
+lintwise        8.2.0   8.9.0    9.1.0  node_modules/lintwise      demo-storefront
+
+Notes:
+- runtime: acme-http, datefmt-lite, slugkit, webframe
+- dev: lintwise, testglue
+- current test baseline: 214 passed, 0 failed (npm test)

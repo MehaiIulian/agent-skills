@@ -1,0 +1,19 @@
+{
+  "name": "demo-storefront",
+  "version": "1.4.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test",
+    "build": "node build.js"
+  },
+  "dependencies": {
+    "acme-http": "^2.3.1",
+    "datefmt-lite": "^1.8.0",
+    "slugkit": "~0.9.4",
+    "webframe": "^4.17.2"
+  },
+  "devDependencies": {
+    "lintwise": "^8.2.0",
+    "testglue": "^3.1.0"
+  }
+}
