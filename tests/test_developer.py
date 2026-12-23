@@ -78,6 +78,7 @@ REQUIRED_SKILLS = (
     "git-pr-workflow",
     "commit-message",
     "subagent-orchestration",
+    "dependency-upgrade",
 )
 COLLABORATORS = ("orchestrator", "architect", "verifier", "security")
 
