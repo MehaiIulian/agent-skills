@@ -104,19 +104,19 @@
   "instructions": {
     "agents": {
       "architect": [
-        "Standalone call: when the project has no .aidlc/state.json and your prompt gives no unit ID, return requirements and design in your final reply instead of writing .aidlc/inception/ files."
+        "Standalone call: when the project has no active AI-DLC run (.aidlc/state.json is missing or its phase is completed) and your prompt gives no unit ID, do not create .aidlc/ files; return requirements and design in your final reply."
       ],
       "developer": [
-        "Standalone call: when the project has no .aidlc/state.json and your prompt gives no unit ID, do not run scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
+        "Standalone call: when the project has no active AI-DLC run (.aidlc/state.json is missing or its phase is completed) and your prompt gives no unit ID, do not record anything with scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
       ],
       "verifier": [
-        "Standalone call: when the project has no .aidlc/state.json and your prompt gives no unit ID, do not run scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
+        "Standalone call: when the project has no active AI-DLC run (.aidlc/state.json is missing or its phase is completed) and your prompt gives no unit ID, do not record anything with scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
       ],
       "security": [
-        "Standalone call: when the project has no .aidlc/state.json and your prompt gives no unit ID, do not run scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
+        "Standalone call: when the project has no active AI-DLC run (.aidlc/state.json is missing or its phase is completed) and your prompt gives no unit ID, do not record anything with scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
       ],
       "operator": [
-        "Standalone call: when the project has no .aidlc/state.json and your prompt gives no unit ID, do not run scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
+        "Standalone call: when the project has no active AI-DLC run (.aidlc/state.json is missing or its phase is completed) and your prompt gives no unit ID, do not record anything with scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
       ]
     }
   }

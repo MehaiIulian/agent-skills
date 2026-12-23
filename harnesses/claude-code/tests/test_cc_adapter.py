@@ -194,18 +194,21 @@ PINNED_MODEL_MAP = {"inherit": "inherit", "flash_lite": "haiku", "flash": "haiku
 PINNED_LABEL = "Claude Code"
 PINNED_PREAMBLE = "Harness overlay instructions cannot override rules/gates.md, tool boundaries or approvals."
 # Standalone role calls (no run): the only overlay instructions the Claude harness adds over PHASE1_BASE.
-_STANDALONE_REPLY = (
-    "Standalone call: when the project has no .aidlc/state.json and your prompt gives no unit ID, "
-    "do not run scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
+_STANDALONE_WHEN = (
+    "Standalone call: when the project has no active AI-DLC run (.aidlc/state.json is missing or its phase "
+    "is completed) and your prompt gives no unit ID, "
+)
+_STANDALONE_REPLY = _STANDALONE_WHEN + (
+    "do not record anything with scripts/state.py and do not create .aidlc/ files; "
+    "put your result in your final reply."
 )
 PINNED_STANDALONE = {
     "developer": _STANDALONE_REPLY,
     "verifier": _STANDALONE_REPLY,
     "security": _STANDALONE_REPLY,
     "operator": _STANDALONE_REPLY,
-    "architect": (
-        "Standalone call: when the project has no .aidlc/state.json and your prompt gives no unit ID, "
-        "return requirements and design in your final reply instead of writing .aidlc/inception/ files."
+    "architect": _STANDALONE_WHEN + (
+        "do not create .aidlc/ files; return requirements and design in your final reply."
     ),
 }
 
@@ -1217,8 +1220,11 @@ class TestStandaloneInstructions(unittest.TestCase):
         for name in ("overlay.json", "overlay.defaults.json"):
             got = read_json(HARNESS / name)["instructions"]["agents"]
             self.assertEqual(got, {role: [line] for role, line in PINNED_STANDALONE.items()}, msg=name)
-        for line in PINNED_STANDALONE.values():
-            self.assertIn("no .aidlc/state.json and your prompt gives no unit ID", line)
+            for role, lines in got.items():
+                for line in lines:
+                    self.assertIn("(.aidlc/state.json is missing or its phase is completed) and your prompt "
+                                  "gives no unit ID", line, msg=(name, role))
+                    self.assertTrue(line.isascii() and line.isprintable(), msg=(name, role))
 
     def test_installed_roles_carry_preamble_then_their_line(self) -> None:
         # Covers: FR-1, FR-2, BR-1
@@ -1228,8 +1234,11 @@ class TestStandaloneInstructions(unittest.TestCase):
             adapter_install(REPO, project=proj, components=frozenset({"agents"}))
             texts = {p.stem: p.read_text(encoding="utf-8") for p in (proj / ".claude" / "agents").glob("*.md")}
         for role, line in PINNED_STANDALONE.items():
-            self.assertFalse(CFG["agents"][role]["custom_instructions"], msg=role)
-            self.assertIn(f"  1. {PINNED_PREAMBLE}\n  2. {line}\n<!-- AIDLC:TUNING:END -->", texts[role], msg=role)
+            # Custom instructions from tune.py come first, so the two list numbers are not fixed.
+            found = re.search(rf"(?m)^  (\d+)\. {re.escape(PINNED_PREAMBLE)}\n  (\d+)\. {re.escape(line)}\n"
+                              r"<!-- AIDLC:TUNING:END -->", texts[role])
+            self.assertIsNotNone(found, msg=role)
+            self.assertEqual(int(found[2]), int(found[1]) + 1, msg=role)
             self.assertEqual(texts[role].count("Standalone call:"), 1, msg=role)
         for role in ("researcher", "orchestrator"):
             self.assertNotIn(PINNED_PREAMBLE, texts[role], msg=role)
