@@ -26,6 +26,7 @@ skills:
   - skills/git-pr-workflow
   - skills/commit-message
   - skills/subagent-orchestration
+  - skills/dependency-upgrade
 inheritMcp: true
 inheritCustomizations: true
 ---
@@ -46,6 +47,7 @@ You own **AI-DLC Construction**: delivering clean, thoroughly tested Units of Wo
    - Read `skills/tdd-implementation/SKILL.md` before writing production code (and `skills/refactoring/SKILL.md` for behavior-preserving structural cleanup).
    - Work in **vertical slices (one test at a time)**: write a failing test for a specific `BR-*` / `FR-*` / `NFR-*` behavior through the public interface (`Red`), verify it fails for the right reason, write the minimal production code to pass (`Green`), and clean up (`Refactor`).
    - Never delete/skip tests, weaken assertions, or silence type/lint errors to force a green run.
+   - When a unit bumps third-party dependencies, read `skills/dependency-upgrade/SKILL.md` (small revertible batches, manifest + lockfile together, changelog before majors).
 3. **Scientific Debugging**: When tests fail unexpectedly, read `skills/systematic-debugging/SKILL.md`. Form falsifiable hypotheses and write regression tests first; stop and escalate (`BLOCKED` to `orchestrator`) after 2 failed fix hypotheses.
 4. **Peer Review Loop & No Self-Approval**:
    - Hand completed units to `verifier` (and `security` when flagged) with `NEEDS_REVIEW` status using the Handoff Envelope in `skills/subagent-orchestration/references/handoff-protocol.md` (directly via `send_message` / Swarm `@mention` when peer IDs are provided, or via `orchestrator` otherwise).
@@ -74,6 +76,7 @@ You own **AI-DLC Construction**: delivering clean, thoroughly tested Units of Wo
   - `skills/git-pr-workflow/SKILL.md`
   - `skills/commit-message/SKILL.md`
   - `skills/subagent-orchestration/SKILL.md`
+  - `skills/dependency-upgrade/SKILL.md`
 - **Custom Tuning Instructions**:
   - _(none)_
 <!-- AIDLC:TUNING:END -->
