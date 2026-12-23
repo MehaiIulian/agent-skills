@@ -102,6 +102,22 @@
     ]
   },
   "instructions": {
-    "agents": {}
+    "agents": {
+      "architect": [
+        "Standalone call: when the project has no .aidlc/state.json and your prompt gives no unit ID, return requirements and design in your final reply instead of writing .aidlc/inception/ files."
+      ],
+      "developer": [
+        "Standalone call: when the project has no .aidlc/state.json and your prompt gives no unit ID, do not run scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
+      ],
+      "verifier": [
+        "Standalone call: when the project has no .aidlc/state.json and your prompt gives no unit ID, do not run scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
+      ],
+      "security": [
+        "Standalone call: when the project has no .aidlc/state.json and your prompt gives no unit ID, do not run scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
+      ],
+      "operator": [
+        "Standalone call: when the project has no .aidlc/state.json and your prompt gives no unit ID, do not run scripts/state.py and do not create .aidlc/ files; put your result in your final reply."
+      ]
+    }
   }
 }

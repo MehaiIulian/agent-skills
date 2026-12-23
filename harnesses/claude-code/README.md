@@ -81,3 +81,4 @@ The threat is **accidental weakening** by a harness PR, not a malicious adapter.
 
 | ID | Optimization | Verification command or test |
 | :--- | :--- | :--- |
+| CC-1 | Standalone role calls: developer, verifier, security, operator and architect carry an overlay instruction for a call with no `.aidlc/state.json` and no unit ID (no `state.py`, no `.aidlc/` files, result in the reply) | `python3 -m unittest discover -s harnesses/claude-code/tests -t harnesses/claude-code/tests -k TestStandaloneInstructions` |
