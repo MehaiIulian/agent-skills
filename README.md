@@ -1,6 +1,6 @@
 # AI-DLC Agent Skills (`agent-skills`)
 
-**A ready-made team of AI helpers that builds software the careful way.** Instead of one AI assistant doing everything at once, this plugin gives your coding agent seven specialists (a researcher, an architect, a developer, a reviewer, a security auditor, an operator and a coordinator) and a clear process they all follow: understand the problem, design it, build it with tests, check it, and only then release it. You stay in charge: nothing important moves forward without your approval.
+**A ready-made team of AI helpers that builds software the careful way.** Instead of one AI assistant doing everything at once, this plugin gives your coding agent seven specialists (a researcher, an architect, a developer, a reviewer, a security auditor, an operator and a coordinator) and a clear process they all follow: understand the problem, design it, build it with tests, check it, and only then release it. You stay in charge: with the default settings it stops for your approval at the key moments.
 
 It works with **Claude Code** and **Google Antigravity**, and its skills are plain Markdown files that you can also copy into other AI coding tools. The method behind it is called **AI-DLC (AI-Driven Development Life Cycle)**.
 
@@ -10,8 +10,8 @@ AI coding assistants are fast, but left alone they tend to skip steps: they star
 
 - **A team, not a lone assistant.** Each specialist has one job and only the tools it needs. The reviewer can read code and run checks but is not allowed to edit it; the security auditor can only look.
 - **A process that scales with the task.** A one-line bug fix does not need a design document; a payment feature does. The coordinator decides how much ceremony each task gets.
-- **Checkpoints you control.** At the key moments (before building, before releasing) the work stops and waits for you. Approvals cannot be faked by the AI: the sign-off must be typed by you in a real terminal.
-- **A paper trail.** Every decision, handoff and approval is written to a `.aidlc/` folder inside your project, in a log that shows if anyone tampered with it.
+- **Checkpoints you control.** With the default settings the work stops and waits for you after the design (small fixes skip that step) and again before the task is closed, and you sign off by typing a code in a terminal. Autonomous mode (which includes the "light" volume below) and headless mode, which the AI is told to use when it has no local terminal (such as cloud or phone sessions), skip these two stops; unlocking after a rollback still needs your sign-off. In headless mode, review the pull request yourself: the tool does not force one. These checks are guard rails, not a lock: an AI that can edit files and run commands can get around them. For a stronger barrier, protect your main branch on GitHub and do not give the AI permission to merge or to change that protection.
+- **A paper trail.** Decisions, handoffs and approvals are written to a `.aidlc/` folder inside your project. The log links each entry to the one before it, so checking it reveals an entry that was edited or removed. It does not protect the other files in that folder, and anyone who can edit these files can also hide a change.
 - **Skills it can lean on.** 20 short how-to guides (test-driven development, code review, debugging, dependency upgrades, security audits, release checks, commit messages and more) that the specialists read before they act.
 
 ## Meet the Team
@@ -46,7 +46,7 @@ Each project has a **volume dial** from 0 to 4, like a volume knob for process:
 | Dial | Name | In everyday terms |
 | :--- | :--- | :--- |
 | `0` | off | AI-DLC stays out of the way. |
-| `1` | light | Small tasks, minimal ceremony; low-risk checkpoints pass automatically, but code is still independently reviewed. |
+| `1` | light | Small tasks, minimal ceremony; checkpoints pass automatically, but code is still independently reviewed. |
 | `2` | balanced | A sensible middle: you approve the design and the release. |
 | `3` | strict | You approve at every checkpoint, and the design step is never skipped. |
 | `4` | max | Strict, plus a security audit on every change. |
