@@ -92,7 +92,7 @@ class TestHarnessToolMapping(unittest.TestCase):
                 method="copy", dry_run=False, uninstall=False, force=True,
             )
             expected_models = {"security": "opus", "architect": "opus", "researcher": "haiku"}
-            for agent in ("orchestrator", "developer", "verifier", "operator", "security", "architect", "researcher"):
+            for agent in ("orchestrator", "designer", "developer", "verifier", "operator", "security", "architect", "researcher"):
                 fm, body = parse_frontmatter((dst / "agents" / f"{agent}.md").read_text(encoding="utf-8"))
                 self.assertEqual(fm.get("model"), expected_models.get(agent), msg=agent)
                 self.assertIn("## Harness Tool Mapping (Claude Code)", body)

@@ -675,6 +675,44 @@ class InstalledOutputInvariantsTest(unittest.TestCase):
         developer_skills = base["agents"]["developer"]["skills"]
         if "dependency-upgrade" not in developer_skills:
             developer_skills.append("dependency-upgrade")
+        # Intentional post-Phase-1 agent addition: dedicated frontend UI/UX designer (Variant B).
+        if "designer" not in base["agents"]:
+            base["agents"]["designer"] = {
+                "enabled": True,
+                "phase": "all",
+                "description": (
+                    "AI-DLC frontend UI/UX design specialist. Creates user flows, wireframes, design tokens, "
+                    "and responsive prototypes in Inception, authors accessible CSS/frontend UI components on "
+                    "disjoint units alongside developer, and performs WCAG 2.2 and visual responsive reviews."
+                ),
+                "model": "inherit",
+                "mainAgent": True,
+                "subagent": True,
+                "tools": [
+                    "read_file",
+                    "edit_file",
+                    "write_file",
+                    "run_command",
+                    "manage_task",
+                    "search_web",
+                    "ask_question",
+                    "define_subagent",
+                    "invoke_subagent",
+                    "send_message",
+                    "manage_subagents",
+                ],
+                "skills": [
+                    "ui-ux-design",
+                    "frontend-ui-implementation",
+                    "ui-visual-a11y-review",
+                    "git-pr-workflow",
+                    "commit-message",
+                    "subagent-orchestration",
+                ],
+                "can_spawn_subagents": True,
+                "max_subagents": 2,
+                "custom_instructions": [],
+            }
         cfg = json.loads((ROOT / "config" / "config.json").read_text(encoding="utf-8"))
         defaults = json.loads((ROOT / "config" / "defaults.json").read_text(encoding="utf-8"))
         self.assertEqual(base, cfg)

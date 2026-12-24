@@ -38,7 +38,7 @@ The flow uses canonical tool names (`invoke_subagent`, `ask_question`, ...). In 
 
 ## 3. Spawning a role
 
-The seven roles are installed as Claude Code agent types in `.claude/agents/` — **generated files**: never hand-edit them. They are **not tracked** in git (gitignored, D8): a fresh clone has none until I run the bootstrap command once from the repo root:
+The eight roles are installed as Claude Code agent types in `.claude/agents/` — **generated files**: never hand-edit them. They are **not tracked** in git (gitignored, D8): a fresh clone has none until I run the bootstrap command once from the repo root:
 
 ```bash
 python3 scripts/install.py claude-code --scope project --project . --only agents
@@ -100,4 +100,4 @@ python3 -m unittest discover -s harnesses/antigravity/tests -t harnesses/antigra
 
 On this repo, `state.py trace --project . --strict` reports the orphan ref `FR-99` from existing tests; scope it to the run's own tests with `--test-paths <files>` (e.g. `tests/test_outcome_intake.py` for the outcome-intake run).
 
-Baseline on 2026-12-15: 17 skills / 7 agents, 0 errors, 0 warnings; 132 eval cases, 0 errors; config in sync; install-parity golden in sync; core suite 1190 tests OK, 0 skipped (the SSH sign-off test is skipped when `ssh-keygen` is not installed, so a local run may show 1 skipped); Claude Code harness suite 41 tests OK; Antigravity harness suite 45 tests OK. Never claim "passing" without running these after the final change.
+Baseline on 2026-12-24: 23 skills / 8 agents, 0 errors, 0 warnings; 186 eval cases, 0 errors; config in sync; install-parity golden in sync; core suite 1266 tests OK, 0 skipped (the SSH sign-off test is skipped when `ssh-keygen` is not installed, so a local run may show 1 skipped); Claude Code harness suite 41 tests OK; Antigravity harness suite 73 tests OK. Never claim "passing" without running these after the final change.

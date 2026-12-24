@@ -595,7 +595,7 @@ class ReadOnlyRuntimeIsolationTest(unittest.TestCase):
     """
 
     ISOLATED_READ_ONLY_AGENTS = frozenset({"researcher", "security", "verifier"})
-    STANDARD_RUNTIME_AGENTS = frozenset({"orchestrator", "architect", "developer", "operator"})
+    STANDARD_RUNTIME_AGENTS = frozenset({"orchestrator", "architect", "designer", "developer", "operator"})
     EXPECTED_TIERS = ("inherit", "flash_lite", "flash", "pro")
 
     def test_br_202_overlay_and_defaults_byte_identical_valid_and_empty_phase2_overrides(self) -> None:

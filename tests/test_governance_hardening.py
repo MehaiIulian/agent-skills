@@ -593,7 +593,7 @@ class TestStateJsonParallelLock(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             aidlc_dir = Path(tmp) / ".aidlc"
             aidlc_dir.mkdir()
-            holder = subprocess.Popen(
+            with subprocess.Popen(
                 [
                     sys.executable,
                     "-c",
@@ -607,17 +607,17 @@ class TestStateJsonParallelLock(unittest.TestCase):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
-            )
-            try:
-                assert holder.stdout is not None
-                line = holder.stdout.readline().strip()
-                self.assertEqual(line, "LOCKED")
-                with self.assertRaises(StateLockTimeout):
-                    with state_lock(aidlc_dir, timeout=0.25):
-                        pass
-            finally:
-                holder.terminate()
-                holder.wait(timeout=5)
+            ) as holder:
+                try:
+                    assert holder.stdout is not None
+                    line = holder.stdout.readline().strip()
+                    self.assertEqual(line, "LOCKED")
+                    with self.assertRaises(StateLockTimeout):
+                        with state_lock(aidlc_dir, timeout=0.25):
+                            pass
+                finally:
+                    holder.terminate()
+                    holder.wait(timeout=5)
 
 
 class TestSkillBehavioralEvals(unittest.TestCase):
@@ -625,7 +625,7 @@ class TestSkillBehavioralEvals(unittest.TestCase):
         p_val = run_script("scripts/evals.py", "validate", "--json")
         self.assertEqual(p_val.returncode, 0, msg=p_val.stdout + p_val.stderr)
         data = json.loads(p_val.stdout)
-        self.assertEqual(data["skills"], 20)
+        self.assertEqual(data["skills"], 23)
         self.assertEqual(data["errors"], [])
         self.assertGreaterEqual(data["total_cases"], 96)
 

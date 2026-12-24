@@ -1,0 +1,105 @@
+{
+  "skill": "ui-ux-design",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-wireframe-and-user-flows",
+      "kind": "trigger",
+      "prompt": "Design the user flows, low-fidelity wireframes, and interactive states for our new onboarding screens before frontend coding begins.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-design-tokens-and-themes",
+      "kind": "trigger",
+      "prompt": "Define our design system tokens for color, typography, spacing, elevation, and light/dark themes in a UI specification.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-clickable-prototype-mockup",
+      "kind": "trigger",
+      "prompt": "Create a mockup and clickable prototype specification for a mobile-first checkout journey across 320px to 1440px breakpoints.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-responsive-screen-spec",
+      "kind": "trigger",
+      "prompt": "Write a responsive UI specification covering loading, empty, error, hover, and focus-visible states for the settings screen.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-ddd-c4-architecture",
+      "kind": "trigger",
+      "prompt": "Produce a DDD bounded context model, C4 Container diagram, and ADRs for the billing microservice inside .aidlc/inception/design.md.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-requirements-elicitation",
+      "kind": "trigger",
+      "prompt": "Conduct requirements discovery, resolve functional ambiguities, and write Given/When/Then acceptance criteria for export jobs.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-tdd-backend-unit",
+      "kind": "trigger",
+      "prompt": "Implement the invoice tax calculation unit using strict Red-Green-Refactor TDD against the unit acceptance criteria.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-checkout-flow-spec",
+      "kind": "output",
+      "prompt": "Using requirements.md, write a mobile-first UI/UX specification (.aidlc/inception/ui-spec.md) for the checkout flow including user flows, wireframes, responsive breakpoints, all 8 interactive states, and component contracts for developer.",
+      "fixtures": "fixtures/checkout-flow",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "320px",
+          "ignore_case": true
+        },
+        {
+          "type": "output_contains",
+          "value": "loading",
+          "ignore_case": true
+        },
+        {
+          "type": "output_contains",
+          "value": "empty",
+          "ignore_case": true
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)(BR-1|BR-2)"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Covers both BR-1 (guest checkout email required before payment) and BR-2 (shipping total recalculation warning on postal change), provides mobile-first wireframes and breakpoints from 320px through 1440px, defines all 8 interactive states, and includes a Component Contract table separating UI props/events from developer business logic."
+        }
+      ]
+    },
+    {
+      "id": "output-token-system-spec",
+      "kind": "output",
+      "prompt": "Using brand-brief.md, define a two-tier design token system (primitive and semantic layers) supporting light and dark themes, fluid typography, spacing, motion with reduced-motion handling, and touch target rules.",
+      "fixtures": "fixtures/token-system",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "prefers-color-scheme",
+          "ignore_case": true
+        },
+        {
+          "type": "output_contains",
+          "value": "prefers-reduced-motion",
+          "ignore_case": true
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)(clamp\\(|44px|44x44)"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Separates primitive and semantic tokens for color, typography, spacing, radius, elevation, and motion; includes both light and dark themes respecting contrast requirements; specifies fluid typography with clamp(), reduced-motion fallback, and touch target sizing."
+        }
+      ]
+    }
+  ]
+}

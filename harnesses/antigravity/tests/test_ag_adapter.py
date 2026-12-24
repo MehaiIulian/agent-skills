@@ -220,7 +220,7 @@ class OverlayTest(unittest.TestCase):
     """BR-7, BR-11, FR-8: overlays validate with 0 findings and match the approved runtime policy."""
 
     ISOLATED_READ_ONLY_AGENTS = frozenset({"researcher", "security", "verifier"})
-    STANDARD_RUNTIME_AGENTS = frozenset({"orchestrator", "architect", "developer", "operator"})
+    STANDARD_RUNTIME_AGENTS = frozenset({"orchestrator", "architect", "designer", "developer", "operator"})
     ISOLATED_RUNTIME = {
         "commandExecutionPolicy": "sandbox",
         "inheritMcp": False,

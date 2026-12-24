@@ -1,0 +1,21 @@
+.shell {
+  height: 100vh;
+  overflow: hidden;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px;
+}
+
+.icon-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+}
+
+.metrics-panel {
+  width: 900px;
+  padding: 16px;
+}

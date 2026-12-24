@@ -8,7 +8,7 @@ Reference for [../SKILL.md](../SKILL.md). Commands are starting points: check th
 | :--- | :--- | :--- | :--- | :--- |
 | npm | `npm outdated` | `npm install <pkg>@<version>` | `npm ci` | `npm audit` (read-only; `npm audit fix` writes — run it only as a reviewed batch) |
 | pnpm | `pnpm outdated` | `pnpm update <pkg>@<version>` (or `pnpm add <pkg>@<version>` across a major) | `pnpm install --frozen-lockfile` | `pnpm audit` |
-| yarn 2+ (berry) | `yarn upgrade-interactive` (view only, then quit) | `yarn up <pkg>@<version>` | `yarn install --immutable` | `yarn npm audit` |
+| yarn 2+ (berry) | — / `yarn upgrade-interactive` (TTY only, requires `interactive-tools` plugin on 2/3) or `yarn npm info <pkg> --fields version` | `yarn up <pkg>@<version>` | `yarn install --immutable` | `yarn npm audit` |
 | yarn 1 (classic) | `yarn outdated` | `yarn upgrade <pkg>@<version>` | `yarn install --frozen-lockfile` | `yarn audit` |
 | pip + pip-tools | `pip list --outdated` | `pip-compile --upgrade-package <pkg>==<version>` then `pip-sync` | `pip-sync requirements.txt` (or `pip install --require-hashes -r requirements.txt`, which needs a lockfile compiled with `pip-compile --generate-hashes`) | — / use `pip-audit` |
 | uv | `uv tree --outdated` | `uv lock --upgrade-package <pkg>` (edit the `pyproject.toml` constraint first across a major) | `uv sync --locked` | — / use `pip-audit` |
@@ -17,7 +17,7 @@ Reference for [../SKILL.md](../SKILL.md). Commands are starting points: check th
 | Go modules | `go list -m -u all` | `go get <module>@<version>`, then `go mod tidy` | `go mod verify` + builds with `-mod=readonly` | — / use `govulncheck ./...` |
 | Maven | `mvn versions:display-dependency-updates` | `mvn versions:use-dep-version -Dincludes=<group>:<artifact> -DdepVersion=<version>` | — (no native lockfile: pin exact versions, review `mvn dependency:tree`) | — / use the OWASP dependency-check plugin |
 | Gradle | `./gradlew dependencyUpdates` (versions plugin) | edit the version in the build file or version catalog, then `./gradlew dependencies --write-locks` | dependency locking enabled (build fails on lock mismatch) | — / use the OWASP dependency-check plugin |
-| Bundler | `bundle outdated` | `bundle update --conservative <gem>` | `bundle config set frozen true`, then `bundle install` (or deployment mode) | — / use `bundle audit` (bundler-audit) |
+| Bundler | `bundle outdated` | `bundle update --conservative <gem>` | `BUNDLE_FROZEN=true bundle install` (or `bundle config set --local frozen true`, then `bundle install`) | — / use `bundle audit` (bundler-audit) |
 
 Never reach for these shortcuts to make an install pass: `npm audit fix --force`, `npm install --force`, `--legacy-peer-deps`, or deleting `node_modules` and the lockfile to regenerate everything (`rm -rf node_modules package-lock.json`). Do not use them without an explicit, recorded decision in the plan.
 

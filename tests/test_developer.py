@@ -80,7 +80,7 @@ REQUIRED_SKILLS = (
     "subagent-orchestration",
     "dependency-upgrade",
 )
-COLLABORATORS = ("orchestrator", "architect", "verifier", "security")
+COLLABORATORS = ("orchestrator", "architect", "designer", "verifier", "security")
 
 
 def load_json(path: Path) -> dict[str, Any]:

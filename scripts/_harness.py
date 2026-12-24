@@ -103,6 +103,7 @@ ROLE_TOOL_FLOOR: Mapping[str, frozenset[str]] = _freeze({
     "orchestrator": {"read_file", "run_command", "ask_question", "invoke_subagent"},
     "researcher": {"read_file"},
     "architect": {"read_file"},
+    "designer": {"read_file"},
     "developer": {"read_file"},
     "verifier": {"read_file", "run_command"},
     "security": {"read_file", "run_command"},
