@@ -1,6 +1,6 @@
 # CLAUDE.md — Working on `agent-skills` with Claude Code
 
-This repository is the **AI-DLC (AI-Driven Development Life Cycle)** plugin: 7 specialist agents (`agents/`), 17 portable skills (`skills/`), governance gates (`rules/`, `config/`), and stdlib-only Python CLIs (`scripts/`, `workflows/`). It is built to ease AI-assisted development work and runs on two harnesses (Claude Code and Antigravity). This file holds the core main-session governance sections (§0, §4, §5); the Claude-Code-specific working rules (§1–§3, §6–§8) live in [harnesses/claude-code/CLAUDE.md](harnesses/claude-code/CLAUDE.md) and are imported at the end. Neither file changes the flow: the flow is defined by the files below, and they always win over this file.
+This repository is the **AI-DLC (AI-Driven Development Life Cycle)** plugin: 7 specialist agents (`agents/`), 20 portable skills (`skills/`), governance gates (`rules/`, `config/`), and stdlib-only Python CLIs (`scripts/`, `workflows/`). It is built to ease AI-assisted development work and runs on two harnesses (Claude Code and Antigravity). This file holds the core main-session governance sections (§0, §4, §5); the Claude-Code-specific working rules (§1–§3, §6–§8) live in [harnesses/claude-code/CLAUDE.md](harnesses/claude-code/CLAUDE.md) and are imported at the end. Neither file changes the flow: the flow is defined by the files below, and they always win over this file.
 
 ## 0. Sources of truth (read before acting, never contradict)
 

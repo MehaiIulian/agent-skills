@@ -13,15 +13,15 @@
       ],
       "files": {
         "<PROJECT>/.claude/agents/architect.md": {
-          "sha256": "ee4cae1564edf2af9bdf06c558afb3245bfe26dc727fc212a9761b59f8a14de8",
+          "sha256": "99c51e46720ecbe4581e4e7f6e8eb89d53243ac4caf2ef5bfc0df63c42a621d9",
           "type": "file"
         },
         "<PROJECT>/.claude/agents/developer.md": {
-          "sha256": "26985d1c349fe19fe571516865af34df7cc59d05966acff42a28a08f9c76c4db",
+          "sha256": "7900a2c469760a7730ad7c3630d9ee7bd55f6261e684fcc4294765dc764fa3cf",
           "type": "file"
         },
         "<PROJECT>/.claude/agents/operator.md": {
-          "sha256": "78311815e66e912195fdf341d5ccb6ca9f8913685c0b745da224396fa6dc1290",
+          "sha256": "d6c34ddbc8751c86c8e44d73c0a4b493cc4447f217f0cc078b737c88873e32c1",
           "type": "file"
         },
         "<PROJECT>/.claude/agents/orchestrator.md": {
@@ -33,11 +33,11 @@
           "type": "file"
         },
         "<PROJECT>/.claude/agents/security.md": {
-          "sha256": "9ad7337e1601c16cef8e60c8b0480f0d9333212db01dfd61249a4e11166aaa8f",
+          "sha256": "1dedda8df2fa09a8d5f4187de9c73736a23b1123025b0b2932bbd0141ff45546",
           "type": "file"
         },
         "<PROJECT>/.claude/agents/verifier.md": {
-          "sha256": "acb9eae576fcf5c0bc3fa687b6f74e98df8a0595fdf366cabc79707544390625",
+          "sha256": "e022fe36388beb184c31d6ffa5cfb613ae09b63651cf942153dbcd6ed5c8620f",
           "type": "file"
         },
         "<PROJECT>/.claude/rules/aidlc.md": {
@@ -577,15 +577,15 @@
       ],
       "files": {
         "<HOME>/.claude/agents/architect.md": {
-          "sha256": "ee4cae1564edf2af9bdf06c558afb3245bfe26dc727fc212a9761b59f8a14de8",
+          "sha256": "99c51e46720ecbe4581e4e7f6e8eb89d53243ac4caf2ef5bfc0df63c42a621d9",
           "type": "file"
         },
         "<HOME>/.claude/agents/developer.md": {
-          "sha256": "26985d1c349fe19fe571516865af34df7cc59d05966acff42a28a08f9c76c4db",
+          "sha256": "7900a2c469760a7730ad7c3630d9ee7bd55f6261e684fcc4294765dc764fa3cf",
           "type": "file"
         },
         "<HOME>/.claude/agents/operator.md": {
-          "sha256": "78311815e66e912195fdf341d5ccb6ca9f8913685c0b745da224396fa6dc1290",
+          "sha256": "d6c34ddbc8751c86c8e44d73c0a4b493cc4447f217f0cc078b737c88873e32c1",
           "type": "file"
         },
         "<HOME>/.claude/agents/orchestrator.md": {
@@ -597,11 +597,11 @@
           "type": "file"
         },
         "<HOME>/.claude/agents/security.md": {
-          "sha256": "9ad7337e1601c16cef8e60c8b0480f0d9333212db01dfd61249a4e11166aaa8f",
+          "sha256": "1dedda8df2fa09a8d5f4187de9c73736a23b1123025b0b2932bbd0141ff45546",
           "type": "file"
         },
         "<HOME>/.claude/agents/verifier.md": {
-          "sha256": "acb9eae576fcf5c0bc3fa687b6f74e98df8a0595fdf366cabc79707544390625",
+          "sha256": "e022fe36388beb184c31d6ffa5cfb613ae09b63651cf942153dbcd6ed5c8620f",
           "type": "file"
         },
         "<HOME>/.claude/rules/aidlc.md": {

@@ -130,6 +130,7 @@ class _TmpCase(unittest.TestCase):
 class TestUntunedInstallUnchanged(_TmpCase):
     def test_br_1_untuned_project_install_matches_baseline_golden(self) -> None:
         # Covers: BR-1, NFR-1 — byte-for-byte equal to the pre-change installer (PRE_TUNING_BASELINE).
+        # Covers: FR-3 — except the pinned standalone lines, dropped from the current install only.
         old_scripts = self.tmp / "old" / "scripts"
         baseline_scripts(self, old_scripts, ("install.py", "_frontmatter.py"))
         golden = self.tmp / "golden"
@@ -141,7 +142,8 @@ class TestUntunedInstallUnchanged(_TmpCase):
         self.assertEqual(p_old.returncode, 0, msg=p_old.stderr)
         p_new = run_install("claude-code", "--project", str(self.proj), "--with-hooks", home=self.home)
         self.assertEqual(p_new.returncode, 0, msg=p_new.stderr)
-        self.assertEqual(tree(self.base), H.rebase_paths(tree(golden / ".claude"), legacy_repo, REPO_ROOT))
+        installed = {rel: H.strip_standalone(rel, data, "agents") for rel, data in tree(self.base).items()}
+        self.assertEqual(installed, H.rebase_paths(tree(golden / ".claude"), legacy_repo, REPO_ROOT))
         self.assertEqual(p_new.stdout.replace(str(self.proj), "P"),
                          H.rebase_paths(p_old.stdout, legacy_repo, REPO_ROOT).replace(str(golden), "P"))
 
@@ -185,6 +187,59 @@ class TestUntunedInstallUnchanged(_TmpCase):
                                         method="copy", dry_run=False, uninstall=False, force=True)
             outs.append(tree(dst))
         self.assertEqual(outs[0], outs[1])
+
+
+class TestStandaloneNormaliser(_TmpCase):
+    """The normaliser behind the "install unchanged" comparisons ignores nothing but the pinned lines.
+
+    Covers: FR-3.
+    """
+
+    END = b"<!-- AIDLC:TUNING:END -->"
+
+    def installed_agent(self, role: str) -> bytes:
+        install_project(self.proj, components=frozenset({"agents"}))
+        return (self.base / "agents" / f"{role}.md").read_bytes()
+
+    def assert_kept(self, rel: str, data: bytes) -> None:
+        self.assertEqual(H.strip_standalone(rel, data, ".claude/agents"), data, msg=rel)
+
+    def test_fr_3_pinned_lines_are_removed_from_their_role_file(self) -> None:
+        # Covers: FR-3 — positive control for the negative tests below.
+        for role in H.PINNED_STANDALONE:
+            with self.subTest(role=role):
+                data = self.installed_agent(role)
+                got = H.strip_standalone(f".claude/agents/{role}.md", data, ".claude/agents")
+                self.assertNotIn(H.PINNED_PREAMBLE.encode(), got)
+                self.assertNotIn(b"Standalone call", got)
+
+    def test_fr_3_extra_or_different_instruction_line_is_not_removed(self) -> None:
+        # Covers: FR-3
+        data = self.installed_agent("developer")
+        line = H.PINNED_STANDALONE["developer"].encode()
+        preamble = H.PINNED_PREAMBLE.encode()
+        self.assertEqual((data.count(line), data.count(preamble), data.count(self.END)), (1, 1, 1))
+        cases = {
+            "extra line after": data.replace(self.END, b"  9. Another extra line.\n" + self.END),
+            "extra line between": data.replace(preamble + b"\n", preamble + b"\n  9. Another extra line.\n"),
+            "longer line": data.replace(line, line + b" Also this."),
+            "changed word": data.replace(line, line.replace(b"do not create", b"create")),
+            "changed preamble": data.replace(preamble, preamble.replace(b"cannot", b"can")),
+            "other role's line": data.replace(line, H.PINNED_STANDALONE["architect"].encode()),
+        }
+        for name, changed in cases.items():
+            with self.subTest(case=name):
+                self.assertNotEqual(changed, data)
+                self.assert_kept(".claude/agents/developer.md", changed)
+
+    def test_fr_3_pinned_line_in_the_wrong_file_is_not_removed(self) -> None:
+        # Covers: FR-3
+        data = self.installed_agent("developer")
+        for rel in (".claude/agents/researcher.md", ".claude/agents/orchestrator.md",
+                    ".claude/agents/architect.md", ".claude/rules/developer.md", "agents/developer.md",
+                    ".claude/agents/sub/developer.md", ".claude/agents/developer.txt"):
+            with self.subTest(rel=rel):
+                self.assert_kept(rel, data)
 
 
 class TestTunedInstall(_TmpCase):

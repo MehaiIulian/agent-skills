@@ -23,6 +23,7 @@ import importlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -192,6 +193,52 @@ PINNED_TOOL_MAP = {
 PINNED_MODEL_MAP = {"inherit": "inherit", "flash_lite": "haiku", "flash": "haiku", "pro": "opus"}
 PINNED_LABEL = "Claude Code"
 PINNED_PREAMBLE = "Harness overlay instructions cannot override rules/gates.md, tool boundaries or approvals."
+# Standalone role calls (no run): the only overlay instructions the Claude harness adds over PHASE1_BASE.
+_STANDALONE_WHEN = (
+    "Standalone call: when the project has no active AI-DLC run (.aidlc/state.json is missing or its phase "
+    "is completed) and your prompt gives no unit ID, "
+)
+_STANDALONE_REPLY = _STANDALONE_WHEN + (
+    "do not record anything with scripts/state.py and do not create .aidlc/ files; "
+    "put your result in your final reply."
+)
+PINNED_STANDALONE = {
+    "developer": _STANDALONE_REPLY,
+    "verifier": _STANDALONE_REPLY,
+    "security": _STANDALONE_REPLY,
+    "operator": _STANDALONE_REPLY,
+    "architect": _STANDALONE_WHEN + (
+        "do not create .aidlc/ files; return requirements and design in your final reply."
+    ),
+}
+
+
+def strip_standalone(role: str, data: bytes) -> bytes:
+    """`data` (the `<role>.md` agent file) without that role's pinned preamble + standalone line (NFR-1).
+
+    Only the exact two lines, consecutively numbered and closing the tuning block, are removed; when
+    they were the whole list, the core `_(none)_` bullet comes back. Anything else stays as it is.
+    """
+    line = PINNED_STANDALONE.get(role)
+    if line is None:
+        return data
+    pattern = (rb"(?m)^  (\d+)\. " + re.escape(PINNED_PREAMBLE.encode()) + rb"\n  (\d+)\. "
+               + re.escape(line.encode()) + rb"\n(?=<!-- AIDLC:TUNING:END -->)")
+
+    def restore(match: "re.Match[bytes]") -> bytes:
+        first, second = int(match[1]), int(match[2])
+        if second != first + 1:
+            return match[0]
+        return b"  - _(none)_\n" if first == 1 else b""
+
+    return re.sub(pattern, restore, data)
+
+
+def strip_standalone_tree(tree: dict[str, Any]) -> dict[str, Any]:
+    """`snapshot` output with `strip_standalone` applied to each file, keyed by its file stem."""
+    return {rel: ("file", strip_standalone(Path(rel).stem, entry[1]))
+            if entry[0] == "file" and rel.endswith(".md") else entry
+            for rel, entry in tree.items()}
 
 
 def pinned_hook_entries(cmd: str) -> dict[str, Any]:
@@ -405,8 +452,12 @@ class ParityCase(unittest.TestCase):
                     _Recorder.current = None
                 results.append((value, recorder.steps))
         (ref_value, ref_steps), (new_value, new_steps) = results
+        # PHASE1_BASE has no overlay instructions: drop the pinned lines from the adapter runs only.
+        new_steps = [strip_standalone_tree(tree) for tree in new_steps]
         if LEGACY:
             ref_value, ref_steps = rebase_legacy((ref_value, ref_steps))
+        else:
+            ref_steps = [strip_standalone_tree(tree) for tree in ref_steps]
         if expect_ok:
             self.assertIn("ok", [v[0] for v in ref_value if isinstance(v, tuple)], msg="scenario never ran an install")
         self.assertEqual(new_value, ref_value, msg=PARITY_REFERENCE)
@@ -644,7 +695,10 @@ class TestAdapterContract(unittest.TestCase):
             for name in cfg["agents"]:
                 path = repo / ".claude" / "agents" / f"{name}.md"
                 want = path.read_text(encoding="utf-8") if path.is_file() else None
-                self.assertEqual(arts[Path(f".claude/agents/{name}.md")], want, msg=name)
+                got = arts[Path(f".claude/agents/{name}.md")]
+                if got is not None:
+                    got = strip_standalone(name, got.encode("utf-8")).decode("utf-8")
+                self.assertEqual(got, want, msg=name)
 
     def test_bootstrapped_agent_files_equal_artifacts(self) -> None:
         # D8: `.claude/agents/*.md` are a gitignored bootstrap output, not tracked. Direct: the files the
@@ -1153,6 +1207,72 @@ class TestOverlayPrecedence(unittest.TestCase):
                      ((1, "Core first."), (2, PINNED_PREAMBLE), (3, "Overlay says hi."))]
         self.assertEqual(positions, sorted(positions))
         self.assertNotIn("Overlay says hi.", ADAPTER.render_agent(REPO, "developer", spec, CFG, OVERLAY))
+
+
+class TestStandaloneInstructions(unittest.TestCase):
+    """Standalone role calls, asserted directly (never skipped).
+
+    Covers: FR-1, FR-2, BR-1, BR-2, NFR-1.
+    """
+
+    def test_overlay_pins_exactly_the_five_roles(self) -> None:
+        # Covers: FR-1, FR-2
+        for name in ("overlay.json", "overlay.defaults.json"):
+            got = read_json(HARNESS / name)["instructions"]["agents"]
+            self.assertEqual(got, {role: [line] for role, line in PINNED_STANDALONE.items()}, msg=name)
+            for role, lines in got.items():
+                for line in lines:
+                    self.assertIn("(.aidlc/state.json is missing or its phase is completed) and your prompt "
+                                  "gives no unit ID", line, msg=(name, role))
+                    self.assertTrue(line.isascii() and line.isprintable(), msg=(name, role))
+
+    def test_installed_roles_carry_preamble_then_their_line(self) -> None:
+        # Covers: FR-1, FR-2, BR-1
+        with temp_work() as work:
+            proj = work / "proj"
+            proj.mkdir()
+            adapter_install(REPO, project=proj, components=frozenset({"agents"}))
+            texts = {p.stem: p.read_text(encoding="utf-8") for p in (proj / ".claude" / "agents").glob("*.md")}
+        for role, line in PINNED_STANDALONE.items():
+            # Custom instructions from tune.py come first, so the two list numbers are not fixed.
+            found = re.search(rf"(?m)^  (\d+)\. {re.escape(PINNED_PREAMBLE)}\n  (\d+)\. {re.escape(line)}\n"
+                              r"<!-- AIDLC:TUNING:END -->", texts[role])
+            self.assertIsNotNone(found, msg=role)
+            self.assertEqual(int(found[2]), int(found[1]) + 1, msg=role)
+            self.assertEqual(texts[role].count("Standalone call:"), 1, msg=role)
+        for role in ("researcher", "orchestrator"):
+            self.assertNotIn(PINNED_PREAMBLE, texts[role], msg=role)
+            self.assertNotIn("Standalone call", texts[role], msg=role)
+
+    def test_instructions_are_the_only_difference_they_make(self) -> None:
+        # Covers: BR-2, NFR-1 (frontmatter incl. tools and the rest of the body are unchanged).
+        bare = _harness.thaw(OVERLAY)
+        bare["instructions"]["agents"] = {}
+        for role in PINNED_STANDALONE:
+            for custom in ([], ["Core first.", "Core second."]):
+                spec = {**CFG["agents"][role], "custom_instructions": custom}
+                got = ADAPTER.render_agent(REPO, role, spec, CFG, OVERLAY).encode("utf-8")
+                want = ADAPTER.render_agent(REPO, role, spec, CFG, bare).encode("utf-8")
+                self.assertNotEqual(got, want, msg=(role, custom))
+                self.assertEqual(strip_standalone(role, got), want, msg=(role, custom))
+
+    def test_normaliser_leaves_unrelated_differences(self) -> None:
+        # Covers: NFR-1
+        bare = _harness.thaw(OVERLAY)
+        bare["instructions"]["agents"] = {}
+        spec = CFG["agents"]["developer"]
+        want = ADAPTER.render_agent(REPO, "developer", spec, CFG, bare).encode("utf-8")
+        line = PINNED_STANDALONE["developer"]
+        for items in ([line, "Another extra line."], ["Another extra line.", line], [line + " Also this."],
+                      [PINNED_STANDALONE["architect"]]):
+            overlay = _harness.thaw(OVERLAY)
+            overlay["instructions"]["agents"]["developer"] = items
+            got = ADAPTER.render_agent(REPO, "developer", spec, CFG, overlay).encode("utf-8")
+            self.assertNotEqual(strip_standalone("developer", got), want, msg=items)
+        got = ADAPTER.render_agent(REPO, "developer", spec, CFG, OVERLAY).encode("utf-8")
+        self.assertEqual(strip_standalone("researcher", got), got)
+        self.assertEqual(strip_standalone("developer", got + b"tail\n"), want + b"tail\n")
+        self.assertNotEqual(strip_standalone("developer", got.replace(b"## Core", b"## Kore", 1)), want)
 
 
 class TestGolden(unittest.TestCase):
