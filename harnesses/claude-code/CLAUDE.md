@@ -98,6 +98,6 @@ python3 -m unittest discover -s harnesses/claude-code/tests -t harnesses/claude-
 python3 -m unittest discover -s harnesses/antigravity/tests -t harnesses/antigravity/tests
 ```
 
-On this repo, `state.py trace --project . --strict` reports the orphan ref `FR-99` from existing tests; scope it to the run's own tests with `--test-paths <files>` (e.g. `tests/test_outcome_intake.py` for the outcome-intake run).
+On this repo, `state.py trace --project . --strict` scans every test file, so requirement refs left by earlier runs show up as orphans and `--strict` fails. Scope it to the run's own tests with `--test-paths <files>` (e.g. `tests/test_outcome_intake.py` for the outcome-intake run).
 
-Baseline on 2026-12-24: 23 skills / 8 agents, 0 errors, 0 warnings; 186 eval cases, 0 errors; config in sync; install-parity golden in sync; core suite 1266 tests OK, 0 skipped (the SSH sign-off test is skipped when `ssh-keygen` is not installed, so a local run may show 1 skipped); Claude Code harness suite 41 tests OK; Antigravity harness suite 73 tests OK. Never claim "passing" without running these after the final change.
+Baseline on 2026-12-24: 23 skills / 8 agents, 0 errors, 0 warnings; 186 eval cases, 0 errors; config in sync; install-parity golden in sync; core suite 1269 tests OK, 0 skipped (the SSH sign-off test is skipped when `ssh-keygen` is not installed, so a local run may show 1 skipped); Claude Code harness suite 45 tests OK; Antigravity harness suite 73 tests OK. Never claim "passing" without running these after the final change.
