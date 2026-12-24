@@ -80,11 +80,11 @@ def claude_overlay_map() -> dict:
 
 
 class RenderByteEqualityTests(unittest.TestCase):
-    """BR-15 / N7: the moved renderers produce today's bytes for all 7 agents, gates and tool notes."""
+    """BR-15 / N7: the moved renderers produce today's bytes for all 8 agents, gates and tool notes."""
 
     def setUp(self) -> None:
         self.cfg = load_cfg()
-        self.assertEqual(len(self.cfg["agents"]), 7)
+        self.assertEqual(len(self.cfg["agents"]), 8)
 
     def existing(self, name: str) -> str:
         return (REPO_ROOT / "agents" / f"{name}.md").read_text(encoding="utf-8")

@@ -1,6 +1,6 @@
 # AI-DLC Agent Skills (`agent-skills`)
 
-**A ready-made team of AI helpers that builds software the careful way.** Instead of one AI assistant doing everything at once, this plugin gives your coding agent seven specialists (a researcher, an architect, a developer, a reviewer, a security auditor, an operator and a coordinator) and a clear process they all follow: understand the problem, design it, build it with tests, check it, and only then release it. You stay in charge: with the default settings it stops for your approval at the key moments.
+**A ready-made team of AI helpers that builds software the careful way.** Instead of one AI assistant doing everything at once, this plugin gives your coding agent eight specialists (a researcher, an architect, a designer, a developer, a reviewer, a security auditor, an operator and a coordinator) and a clear process they all follow: understand the problem, design it, build it with tests, check it, and only then release it. You stay in charge: with the default settings it stops for your approval at the key moments.
 
 It works with **Claude Code** and **Google Antigravity**, and its skills are plain Markdown files that you can also copy into other AI coding tools. The method behind it is called **AI-DLC (AI-Driven Development Life Cycle)**.
 
@@ -12,7 +12,7 @@ AI coding assistants are fast, but left alone they tend to skip steps: they star
 - **A process that scales with the task.** A one-line bug fix does not need a design document; a payment feature does. The coordinator decides how much ceremony each task gets.
 - **Checkpoints you control.** With the default settings the work stops and waits for you after the design (small fixes skip that step) and again before the task is closed, and you sign off by typing a code in a terminal. Autonomous mode (which includes the "light" volume below) and headless mode, which the AI is told to use when it has no local terminal (such as cloud or phone sessions), skip these two stops; unlocking after a rollback still needs your sign-off. In headless mode, review the pull request yourself: the tool does not force one. These checks are guard rails, not a lock: an AI that can edit files and run commands can get around them. For a stronger barrier, protect your main branch on GitHub and do not give the AI permission to merge or to change that protection.
 - **A paper trail.** Decisions, handoffs and approvals are written to a `.aidlc/` folder inside your project. The log links each entry to the one before it, so checking it reveals an entry that was edited or removed. It does not protect the other files in that folder, and anyone who can edit these files can also hide a change.
-- **Skills it can lean on.** 20 short how-to guides (test-driven development, code review, debugging, dependency upgrades, security audits, release checks, commit messages and more) that the specialists read before they act.
+- **Skills it can lean on.** 23 short how-to guides (test-driven development, UI/UX design, frontend implementation, accessibility reviews, code review, debugging, dependency upgrades, security audits, release checks, commit messages and more) that the specialists read before they act.
 
 ## Meet the Team
 
@@ -21,6 +21,7 @@ AI coding assistants are fast, but left alone they tend to skip steps: they star
 | **Orchestrator** | The coordinator you talk to. Sizes up the task, picks how careful to be, and hands work to the others. |
 | **Researcher** | Reads your codebase and reports what is already there. Never changes anything. |
 | **Architect** | Turns your request into a clear design and splits the work into separate pieces. |
+| **Designer** | Designs user flows, wireframes, design tokens and responsive UI components, and audits visual polish & accessibility alongside the developer. |
 | **Developer** | Writes the code, test first, one piece at a time. |
 | **Verifier** | Reviews and tests the result like a skeptical colleague, then says approved or "please fix". |
 | **Security** | Looks for vulnerabilities and risky dependencies. Read-only. |
@@ -29,8 +30,8 @@ AI coding assistants are fast, but left alone they tend to skip steps: they star
 ## How a Task Flows
 
 1. **Size it up (Triage).** The orchestrator labels the task *fast-track* (tiny and low-risk), *standard*, or *deep* (risky, touches security or data).
-2. **Understand and design (Inception).** The researcher and architect work out what is needed and how to build it. For standard and deep tasks you review and approve this before any code is written.
-3. **Build and check (Construction).** The developer builds each piece with tests; the verifier (and security, for risky changes) reviews it. If something is wrong, it goes back for fixes. If it keeps going wrong, everything stops and asks you.
+2. **Understand and design (Inception).** The researcher and architect work out what is needed and how to build it (with the designer adding user flows, wireframes, design tokens, and responsive specs for UI/frontend tasks). For standard and deep tasks you review and approve this before any code is written.
+3. **Build and check (Construction).** The developer builds each piece with tests (while the designer builds responsive UI/CSS components on separate units); the verifier (plus security for risky changes, and designer for visual/accessibility review on UI work) reviews it. If something is wrong, it goes back for fixes. If it keeps going wrong, everything stops and asks you.
 4. **Release (Operation).** The operator prepares docs and the pull request, and you give the final sign-off.
 
 ```text
@@ -81,11 +82,11 @@ You only need Python 3 (the standard library is enough). Prefer not to install a
 | Word | Meaning |
 | :--- | :--- |
 | **Harness** | The AI coding tool you use (Claude Code or Antigravity). |
-| **Agent** | One of the seven specialists. |
+| **Agent** | One of the eight specialists. |
 | **Skill** | A short how-to guide (`SKILL.md`) an agent reads before doing a kind of work. |
 | **Gate** | A checkpoint where the work stops until it is approved. |
 | **Handoff** | The short report one specialist passes to the next. |
-| **Unit** | One separate piece of work, owned by one developer so pieces never collide. |
+| **Unit** | One separate piece of work, owned by one author (`developer` or `designer`) so pieces never collide. |
 | **`.aidlc/`** | The folder in your project where the run's state, handoffs and audit log live. |
 
 ## Where to Go Next
@@ -93,7 +94,7 @@ You only need Python 3 (the standard library is enough). Prefer not to install a
 - **Just want to try it?** Follow [Get Started](#get-started-in-four-steps), then read [End-to-End Workflow Guide](#end-to-end-workflow-guide).
 - **Want to adjust it?** See [Manual Tuning](#manual-tuning-scriptstunepy) and [Per-Project Tuning](#per-project-tuning-tunepy---project).
 - **Want to know how it is built?** See [Core and Harness Adapters](#core-and-harness-adapters) and [docs/architecture.md](docs/architecture.md).
-- **Curious about the specialists and skills?** See the [Specialist Agent Roster](#specialist-agent-roster-agents) and the [20-Skill Catalog](#20-skill-catalog-skills).
+- **Curious about the specialists and skills?** See the [Specialist Agent Roster](#specialist-agent-roster-agents) and the [23-Skill Catalog](#23-skill-catalog-skills).
 
 ---
 
@@ -113,7 +114,7 @@ Everything below is the detailed reference: exact commands, enforced rules and d
 - **Core / adapter isolation and safe installs**: One shared core defines the lifecycle and security policy floors while thin harness adapters handle tool and frontmatter differences ([docs/architecture.md](docs/architecture.md)). Read-only roles (`researcher`, `verifier`, `security`) cannot receive write/spawn tools, are restricted to `sandbox`/`off` execution policies, and default to `inheritMcp: false` with `inheritCustomizations: true` in Antigravity. State writes are atomic and `fsync`-backed while preserving file modes, `tune.py` rolls back failed multi-file writes, [scripts/install.py](scripts/install.py) rejects symlink/git-path hazards, golden install parity is verified (`scripts/check_install_parity.py`), and governance-critical paths are protected by [.github/CODEOWNERS](.github/CODEOWNERS).
 - **Zero-dependency portability**: Scripts use only the Python 3.12 standard library, and every skill follows the portable `agentskills.io` `SKILL.md` format — ready out of the box in Antigravity and Claude Code or portable to any Markdown-capable coding agent.
 - **Adaptive rigor**: Match ceremony to risk using per-task triage (`fast-track`, `standard`, `deep`), governance modes (`strict`, `balanced`, `autonomous`), per-project volume (`0`–`4`), and sparse `.aidlc/tuning.json` overrides.
-- **20 skills with 159 behavioral evals**: Full SDLC coverage backed by trigger and output cases in `skills/*/evals/evals.json`, offline lexical trigger scoring (`scripts/evals.py`), and core + harness isolation tests.
+- **23 skills with 186 behavioral evals**: Full SDLC coverage backed by trigger and output cases in `skills/*/evals/evals.json`, offline lexical trigger scoring (`scripts/evals.py`), and core + harness isolation tests.
 
 ## About This Repository
 
@@ -121,8 +122,8 @@ This repository packages the **AI-DLC** methodology as a reusable plugin. It con
 
 | Path | Contents |
 | :--- | :--- |
-| `agents/` | 7 specialist agents, one per lifecycle role |
-| `skills/` | 20 portable `SKILL.md` runbooks, each with behavioral evals in `evals/evals.json` |
+| `agents/` | 8 specialist agents, one per lifecycle role |
+| `skills/` | 23 portable `SKILL.md` runbooks, each with behavioral evals in `evals/evals.json` |
 | `rules/` | Core operating principles (`AGENTS.md`) and the generated gate policy (`gates.md`) |
 | `scripts/hooks/gate_guard.py` | The `gate-guard` lifecycle hook (core): always on for Antigravity (`harnesses/antigravity/hooks.json`), wired for Claude Code in `.claude/settings.json` |
 | `config/` | One JSON config (with schema and factory defaults) driving agent models, skills, gate strictness and per-project volume levels |
@@ -130,7 +131,7 @@ This repository packages the **AI-DLC** methodology as a reusable plugin. It con
 | `workflows/pipeline.py` | Scripted pipeline for Antigravity's `run_workflow` tool |
 | `harnesses/claude-code/` | Claude Code adapter: `adapter.py`, overlay (models, tool map, hook wiring), install golden, its own tests and the Claude-Code-specific [CLAUDE.md](harnesses/claude-code/CLAUDE.md) ([README](harnesses/claude-code/README.md)) |
 | `harnesses/antigravity/` | Antigravity adapter: `adapter.py`, overlay, the plugin manifest `plugin.json`, the hook wiring `hooks.json`, the generated roles in `agents/`, install golden and its own tests ([README](harnesses/antigravity/README.md)) |
-| `CLAUDE.md`, `.claude/settings.json` | Core working rules for Claude Code in this repo (they import `harnesses/claude-code/CLAUDE.md`) and the tracked `gate_guard` hook wiring; `.claude/agents/` (the 7 roles as Claude Code agents) is a gitignored bootstrap output ([Working on This Repository with Claude Code](#working-on-this-repository-with-claude-code)) |
+| `CLAUDE.md`, `.claude/settings.json` | Core working rules for Claude Code in this repo (they import `harnesses/claude-code/CLAUDE.md`) and the tracked `gate_guard` hook wiring; `.claude/agents/` (the 8 roles as Claude Code agents) is a gitignored bootstrap output ([Working on This Repository with Claude Code](#working-on-this-repository-with-claude-code)) |
 | `assets/` | Plugin logo |
 | `tests/`, `docs/` | Unit tests; [architecture](docs/architecture.md) and [customization](docs/customization-guide.md) guides |
 
@@ -139,11 +140,11 @@ This repository packages the **AI-DLC** methodology as a reusable plugin. It con
 ```mermaid
 flowchart LR
     Intake["0. Outcome intake (optional)\noutcome-intake skill, then stop"] -. "human pastes start prompt" .-> Triage
-    Triage["1. Adaptive Triage\n(fast-track | standard | deep)"] --> Inception["2. Inception\nresearcher + architect"]
+    Triage["1. Adaptive Triage\n(fast-track | standard | deep)"] --> Inception["2. Inception\nresearcher + architect\n(+ designer for UI)"]
     Triage -. "fast-track (balanced / autonomous)\norchestrator may author" .-> Construction
     Inception --> Gate1{"Gate: Inception -> Construction\n(human in strict/balanced)"}
-    Gate1 --> Construction["3. Construction\ndeveloper + dynamic subagents\n(subagents / run_workflow / user /swarm)"]
-    Construction --> PeerLoop["Peer Verification Loop\nverifier <-> security"]
+    Gate1 --> Construction["3. Construction\ndeveloper + designer + dynamic subagents\n(subagents / run_workflow / user /swarm)"]
+    Construction --> PeerLoop["Peer Verification Loop\nverifier <-> security\n(+ designer visual/a11y)"]
     PeerLoop -- "CHANGES_REQUESTED" --> Construction
     PeerLoop -- "APPROVED" --> Gate2{"Gate: Construction -> Operation\n(verifier or human)"}
     Gate2 --> Operation["4. Operation\noperator (docs, release, PR)"]
@@ -163,11 +164,11 @@ In normal day-to-day use, the `orchestrator` drives [scripts/state.py](scripts/s
    - **`fast-track`**: Skips deep planning and moves straight to Construction for tiny, low-risk changes (`≤ 2` files, no API/schema/security impact; under default settings `orchestrator` may author, while an independent `verifier` still must approve).
    - **`standard`**: Runs Inception (`researcher` + `architect`), one human gate in `balanced` mode, Construction + verification, and Operation.
    - **`deep`**: Adds `security` threat modeling in Inception and security audits during Construction before Operation.
-3. **Step 2 — Inception & Human Gate 1**: `researcher` gathers read-only codebase evidence, and `architect` authors requirements (`BR-*`/`FR-*`/`NFR-*`), bounded contexts/ADRs, and disjoint implementation units. Before entering Construction in `strict` or `balanced` mode, the human approves Gate 1 via `state.py signoff --gate inception_to_construction` (or `state.py advance --to construction --approved-by human --interactive`), which verifies `/dev/tty` challenge input (and SSH/FIDO signature when enabled) against `config/config.json` and checks `.aidlc/audit.jsonl` hash-chain integrity.
+3. **Step 2 — Inception & Human Gate 1**: `researcher` gathers read-only codebase evidence, and `architect` authors requirements (`BR-*`/`FR-*`/`NFR-*`), bounded contexts/ADRs, and disjoint implementation units. For UI/frontend tasks, `designer` pairs with `architect` to author `.aidlc/inception/ui-spec.md` (user flows, wireframes/prototypes, design tokens, mobile-first breakpoints `320px`–`1440px+`, and component contracts). Before entering Construction in `strict` or `balanced` mode, the human approves Gate 1 via `state.py signoff --gate inception_to_construction` (or `state.py advance --to construction --approved-by human --interactive`), which verifies `/dev/tty` challenge input (and SSH/FIDO signature when enabled) against `config/config.json` and checks `.aidlc/audit.jsonl` hash-chain integrity.
 4. **Step 3 — Construction, Verification & Rollback Safeguard**:
    - **Unit isolation**: Each unit is registered via `state.py register-unit` on its own task/unit branch (`<type>/<slug>`, `unit/<id>-<slug>`), rejecting overlapping owned `--files` unless `--allow-overlap` is passed.
-   - **TDD & wave execution**: `developer` (or spawned dynamic subagents within `max_parallel_subagents`) follows Red -> Green -> Refactor. In Antigravity, [workflows/pipeline.py](workflows/pipeline.py) batches unit waves by `max_parallel_subagents`.
-   - **Peer review & traceability gate**: `verifier` (plus `security` for `deep`/security-sensitive changes) runs adversarial review and tests, recording `record-handoff --from verifier --status APPROVED` (or `CHANGES_REQUESTED`). `state.py trace --write --strict` checks that every requirement maps to approved tests. Transitioning `construction_to_operation` requires an active `verifier` `APPROVED` handoff (when `require_verifier_for_code_changes` is true) plus human sign-off in `strict` mode.
+   - **TDD & wave execution**: `developer` (or spawned dynamic subagents within `max_parallel_subagents`) follows Red -> Green -> Refactor, while for UI/frontend tasks `designer` implements disjoint UI/CSS/token/component units tightly coupled with `developer`. In Antigravity, [workflows/pipeline.py](workflows/pipeline.py) batches unit waves by `max_parallel_subagents` (and accepts `"run_design": true` to run `designer`).
+   - **Peer review & traceability gate**: `verifier` (plus `security` for `deep`/security-sensitive changes) runs adversarial review and tests, recording `record-handoff --from verifier --status APPROVED` (or `CHANGES_REQUESTED`); on UI/frontend tasks, `designer` also runs read-only WCAG 2.2 AA and visual responsive reviews (`ui-visual-a11y-review`) that supplement the mandatory `verifier` `APPROVED` gate. `state.py trace --write --strict` checks that every requirement maps to approved tests. Transitioning `construction_to_operation` requires an active `verifier` `APPROVED` handoff (when `require_verifier_for_code_changes` is true) plus human sign-off in `strict` mode.
    - **Rollback Safeguard**: If verification uncovers a serious regression, `state.py rollback --to inception|construction --reason ... --triggered-by ...` (optionally `--git-revert <ref>`) sets a pending rollback lock that halts further transitions—and stops `workflows/pipeline.py` before Operation—until a human unlocks it with `state.py ack-rollback --approved-by human --decision ... --interactive`.
 5. **Step 4 — Operation & Release Sign-Off**: `operator` verifies the release checklist, documentation accuracy, and PR summary, recording a `READY` handoff. In `strict` or `balanced` mode, the human completes Gate 3 (`state.py signoff --gate operation_to_completed` + `state.py advance --to completed --approved-by human`), and `state.py audit --verify` confirms the full hash-chained audit trail is intact.
 
@@ -190,10 +191,11 @@ python3 scripts/state.py init --project /path/to/repo --title "Add feature" --in
 | **Quick low-risk bug fix** | State the task in chat or initialize with `--depth fast-track`: `python3 scripts/state.py init --project /path/to/repo --title "Fix token bug" --intent "..." --depth fast-track` |
 | **Headless / cloud VM (no local `/dev/tty`)** | Full depth + `verifier` gate with GitHub PR review as the human gate: `python3 scripts/state.py init --project /path/to/repo --title "Add feature" --intent "..." --headless --depth standard` |
 | **Standard feature work** | Install user-wide once, set volume `2` (`balanced`), and give the task to `orchestrator`: `python3 scripts/state.py volume --project /path/to/repo 2` |
+| **Frontend / UI feature (responsive + a11y)** | Pair `designer` with `architect` and `developer` (`ui-ux-design`, `frontend-ui-implementation`, `ui-visual-a11y-review`); in Antigravity `run_workflow`, pass `{"intent": "...", "depth": "standard", "run_design": true}` |
 | **High-risk or security-critical change** | Set project volume to `3` (`strict`) or `4` (`max` — deep depth + mandatory `security` audit): `python3 scripts/state.py volume --project /path/to/repo 4` |
 | **Disable AI-DLC on a scratch repo** | Set volume to `0` (`off`; confirms lowering with `--yes`): `python3 scripts/state.py volume --project /path/to/repo 0 --yes` |
 | **Customize one agent for a repo** | Override per project in `.aidlc/tuning.json` without editing global defaults: `python3 scripts/tune.py tune-agent developer --project /path/to/repo --model pro` |
-| **Run scripted pipeline (Antigravity)** | Invoke `run_workflow` on [workflows/pipeline.py](workflows/pipeline.py) with `{"intent": "...", "depth": "standard"}` (respects `max_parallel_subagents`, rollback lock, and volume `0`) |
+| **Run scripted pipeline (Antigravity)** | Invoke `run_workflow` on [workflows/pipeline.py](workflows/pipeline.py) with `{"intent": "...", "depth": "standard"}` (add `"run_design": true` for UI/frontend work; respects `max_parallel_subagents`, rollback lock, and volume `0`) |
 | **Recover from a broken unit / restart fresh** | Roll back cleanly (`--git-revert HEAD`) and acknowledge as human, or archive & restart via `init --force`: `python3 scripts/state.py rollback --project /path/to/repo --to construction --reason "Unit regression" --triggered-by human --git-revert HEAD` then `python3 scripts/state.py ack-rollback --project /path/to/repo --approved-by human --decision "resume construction" --interactive` |
 
 ## Quickstart
@@ -349,7 +351,7 @@ python3 -m unittest discover -s tests -v       # unit tests
 
 python3 scripts/evals.py list
 python3 scripts/evals.py run --mode dry-run    # or --mode lexical; --skill / --kind / --case to filter
-python3 scripts/evals.py run --mode lexical --kind trigger  # fast offline trigger suite across all 113 trigger cases
+python3 scripts/evals.py run --mode lexical --kind trigger  # fast offline trigger suite across all 134 trigger cases
 python3 scripts/evals.py run --runner-cmd "<your-agent-runner-cmd>" --judge-cmd "<optional-judge-cmd>"
 ```
 
@@ -360,7 +362,7 @@ python3 scripts/evals.py run --runner-cmd "<your-agent-runner-cmd>" --judge-cmd 
 Open the repository in Claude Code and it picks up:
 
 - [CLAUDE.md](CLAUDE.md) – how Claude Code follows the AI-DLC flow here: the core sections (sources of truth, gates, git rules), which import [harnesses/claude-code/CLAUDE.md](harnesses/claude-code/CLAUDE.md) (main session = `orchestrator`, tool mapping, spawning, CI checks).
-- `.claude/agents/` – the 7 roles as Claude Code agent types, rendered from `agents/*.md` by the Claude Code adapter. The directory is gitignored: a fresh clone has none until you run the bootstrap command below. Once it exists, `python3 scripts/tune.py apply` keeps it in sync and `python3 scripts/tune.py apply --check` (and `scripts/validate.py`) report drift.
+- `.claude/agents/` – the 8 roles as Claude Code agent types, rendered from `agents/*.md` by the Claude Code adapter. The directory is gitignored: a fresh clone has none until you run the bootstrap command below. Once it exists, `python3 scripts/tune.py apply` keeps it in sync and `python3 scripts/tune.py apply --check` (and `scripts/validate.py`) report drift.
 - [.claude/settings.json](.claude/settings.json) – the `gate_guard` hook (SessionStart + PreToolUse on file edits), using `$CLAUDE_PROJECT_DIR`.
 
 Create (or recreate) the roles with this bootstrap command; it writes only `.claude/agents/` (the hook wiring in `.claude/settings.json` is already tracked, so no `--with-hooks`):
@@ -422,6 +424,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 | [orchestrator](agents/orchestrator.md) | All | `inherit` | `main` + `sub` | `workflow`, `subagent-orchestration`, `agent-tuning`, `task-decomposition`, `git-pr-workflow`, `commit-message` |
 | [researcher](agents/researcher.md) | Inception | `flash` | `sub` (read-only) | `requirements-discovery`, `reverse-engineering` |
 | [architect](agents/architect.md) | Inception | `pro` | `main` + `sub` | `requirements-discovery`, `reverse-engineering`, `architecture-ddd`, `task-decomposition`, `subagent-orchestration` |
+| [designer](agents/designer.md) | All | `inherit` | `main` + `sub` | `ui-ux-design`, `frontend-ui-implementation`, `ui-visual-a11y-review`, `git-pr-workflow`, `commit-message`, `subagent-orchestration` |
 | [developer](agents/developer.md) | Construction | `inherit` | `main` + `sub` | `tdd-implementation`, `systematic-debugging`, `refactoring`, `git-pr-workflow`, `commit-message`, `subagent-orchestration`, `dependency-upgrade` |
 | [verifier](agents/verifier.md) | Construction | `inherit` | `sub` (read + test) | `code-review`, `systematic-debugging` |
 | [security](agents/security.md) | All | `pro` | `sub` (read + audit) | `security-audit`, `code-review` |
@@ -434,6 +437,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 - **orchestrator** – Entry point. Triages the task, picks the depth, drives the phases and delegates to the others.
 - **researcher** – Read-only explorer. Gathers context and produces a structured discovery brief.
 - **architect** – Turns requirements into a design: bounded contexts, contracts, ADRs and units of work.
+- **designer** – Designs user flows, wireframes, design tokens, prototypes and responsive frontend UI components alongside `developer`, and runs visual/WCAG 2.2 accessibility reviews.
 - **developer** – Implements units with TDD, debugging, refactoring and safe dependency upgrades; can spawn subagents for parallel work.
 - **verifier** – Reviews and tests the code, returning `APPROVED` or `CHANGES_REQUESTED`.
 - **security** – Read-only security auditor (threat modeling, OWASP, supply chain), in any phase.
@@ -441,7 +445,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 
 ---
 
-## 20-Skill Catalog (`skills/`)
+## 23-Skill Catalog (`skills/`)
 
 ### Orchestration & Meta Skills
 | Skill | Purpose |
@@ -458,6 +462,7 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 | [requirements-discovery](skills/requirements-discovery/SKILL.md) | Problem framing, clarifying questions, NFRs, non-goals, and Given/When/Then acceptance criteria |
 | [reverse-engineering](skills/reverse-engineering/SKILL.md) | Brownfield/legacy codebase reverse engineering: read-only `scripts/inventory.py` scanner, entry points, schemas, extracted `BR-*` rules, as-is Mermaid C4 diagrams, characterization-test seams, and Antigravity/Claude Code adapter guide |
 | [architecture-ddd](skills/architecture-ddd/SKILL.md) | Bounded contexts, ubiquitous language, C4 diagrams, interface contracts, failure modes, and ADRs |
+| [ui-ux-design](skills/ui-ux-design/SKILL.md) | User flows, wireframes, mockups, clickable prototypes, design systems/tokens, interactive states, and mobile-first responsive UI specifications (`.aidlc/inception/ui-spec.md`) across Antigravity, Claude Code, and headless VMs |
 | [task-decomposition](skills/task-decomposition/SKILL.md) | Split designs into disjoint-file Units of Work verified against collisions via `state.py register-unit` |
 
 ### Construction & Verification Skills
@@ -467,6 +472,8 @@ Every specialist is defined in `agents/<name>.md` and controlled from [config/co
 | [systematic-debugging](skills/systematic-debugging/SKILL.md) | Reproduce -> Isolate -> Hypothesize -> Regression Test -> Fix & Verify with 2-attempt anti-thrashing guardrail |
 | [refactoring](skills/refactoring/SKILL.md) | Behavior-preserving structural refactoring backed by characterization tests |
 | [dependency-upgrade](skills/dependency-upgrade/SKILL.md) | Safe third-party dependency upgrades: inventory, changelogs & breaking changes, characterization tests, small revertible batches (≤ 1 major each), manifest + lockfile together, advisory triage (verdict stays with `security`), and rollback by revert |
+| [frontend-ui-implementation](skills/frontend-ui-implementation/SKILL.md) | Responsive frontend UI components, semantic HTML, CSS/Tailwind/token styling, dark/light themes, and disjoint-unit component contracts tightly coupled with `developer` |
+| [ui-visual-a11y-review](skills/ui-visual-a11y-review/SKILL.md) | Read-only WCAG 2.2 AA accessibility audit (contrast, keyboard, ARIA, focus, motion) and multi-viewport (`320px`–`1440px`) visual/responsive review supplementing `verifier` |
 | [code-review](skills/code-review/SKILL.md) | Adversarial evidence-based review (`CRITICAL`/`HIGH`/`MEDIUM`/`LOW`) returning `APPROVED` or `CHANGES_REQUESTED` |
 | [security-audit](skills/security-audit/SKILL.md) | STRIDE-lite threat modeling and OWASP/supply-chain audit (deep Inception design review or Construction security gate) |
 
@@ -565,7 +572,7 @@ python3 scripts/tune.py set-orchestration --project /path/to/project --max-paral
 
 # Skill allow-list (every skill bound to an enabled agent must be listed); --all clears it
 python3 scripts/tune.py set-skills --project /path/to/project \
-  --skills workflow,subagent-orchestration,agent-tuning,task-decomposition,requirements-discovery,reverse-engineering,architecture-ddd,tdd-implementation,systematic-debugging,refactoring,git-pr-workflow,commit-message,dependency-upgrade,code-review,security-audit
+  --skills workflow,subagent-orchestration,agent-tuning,task-decomposition,requirements-discovery,reverse-engineering,architecture-ddd,ui-ux-design,tdd-implementation,systematic-debugging,refactoring,git-pr-workflow,commit-message,dependency-upgrade,frontend-ui-implementation,ui-visual-a11y-review,code-review,security-audit
 python3 scripts/tune.py set-skills --project /path/to/project --all
 
 # Install the project's Claude Code files from the effective config and check them for drift
@@ -589,7 +596,7 @@ python3 scripts/tune.py reset --project /path/to/project --yes
 
 ## Dynamic Subagents & Peer-to-Peer Prompting
 
-1. **Pre-Defined & Dynamic Creation**: Agents with `can_spawn_subagents: true` (`orchestrator`, `architect`, `developer`) can both invoke pre-defined specialists (`invoke_subagent`) and create new task-specific subagents automatically (`define_subagent`), assigning explicit `skills/<name>/SKILL.md` runbooks and least-privilege tool grants within `max_nesting_depth` and `max_parallel_subagents`. In Claude Code only the main session spawns subagents (see [CLAUDE.md](CLAUDE.md)).
+1. **Pre-Defined & Dynamic Creation**: Agents with `can_spawn_subagents: true` (`orchestrator`, `architect`, `designer`, `developer`) can both invoke pre-defined specialists (`invoke_subagent`) and create new task-specific subagents automatically (`define_subagent`), assigning explicit `skills/<name>/SKILL.md` runbooks and least-privilege tool grants within `max_nesting_depth` and `max_parallel_subagents`. In Claude Code only the main session spawns subagents (see [CLAUDE.md](CLAUDE.md)).
 2. **Inter-Agent Handoff Envelope**: Peer prompts via `send_message` follow [handoff-protocol.md](skills/subagent-orchestration/references/handoff-protocol.md) (`READY` -> `NEEDS_REVIEW` -> `CHANGES_REQUESTED` <-> `APPROVED` / `BLOCKED`) and are persistently logged to `.aidlc/handoffs/` via `scripts/state.py record-handoff`.
 3. **Parallel Isolation**: Concurrent authors run in `workspace: "share"` with disjoint file ownership enforced at registration time (`state.py register-unit`), while `verifier` and `security` run read/test checks in an `inherit` workspace.
 4. **Fast-Track Exception**: With `orchestration.fast_track_conductor_may_author` enabled (default), `orchestrator` may author a `fast-track` change itself (≤ 2 files, no API/schema/security impact) instead of spawning `developer`. This works the same on every supported harness. The unit is still registered and still needs an independent `verifier` `APPROVED`.

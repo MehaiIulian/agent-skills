@@ -26,7 +26,7 @@ All peer-to-peer prompts (`send_message`), Swarm posts, and subagent completion 
 | :--- | :--- | :--- |
 | `READY` | Input context or fix is ready for consumption | Target worker or `orchestrator` |
 | `NEEDS_REVIEW` | Unit implementation and unit tests pass; awaiting review | `verifier` (and `security` if sensitive) |
-| `CHANGES_REQUESTED` | Reviewer found blocking `CRITICAL`/`HIGH` issues or failing checks | Author (`developer` or `architect`) |
+| `CHANGES_REQUESTED` | Reviewer found blocking `CRITICAL`/`HIGH` issues or failing checks | Author (`developer`, `designer`, or `architect`) |
 | `APPROVED` | All checks and review criteria satisfied | `orchestrator` / `operator` |
 | `BLOCKED` | External dependency, missing permission, or design contradiction | `orchestrator` (escalate to `architect` or human) |
 

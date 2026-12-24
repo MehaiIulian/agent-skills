@@ -1,0 +1,104 @@
+{
+  "skill": "ui-visual-a11y-review",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-wcag-accessibility-audit",
+      "kind": "trigger",
+      "prompt": "Audit this signup form for WCAG 2.2 AA accessibility issues including color contrast, ARIA labels, and keyboard navigation.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-contrast-and-focus-check",
+      "kind": "trigger",
+      "prompt": "Check our buttons and inputs for low color contrast ratios, missing focus-visible outlines, and screen-reader semantics.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-responsive-overflow-inspection",
+      "kind": "trigger",
+      "prompt": "Inspect the dashboard layout for responsive viewport overflow and broken reflow across 320px, 768px, and 1440px screens.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-visual-polish-review",
+      "kind": "trigger",
+      "prompt": "Perform a visual polish review comparing our built UI against the mockups, checking spacing rhythm, touch targets, and reduced motion.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-general-backend-review",
+      "kind": "trigger",
+      "prompt": "Perform an adversarial evidence-based code review of the payment retry worker diff and return APPROVED or CHANGES_REQUESTED.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-stride-security-audit",
+      "kind": "trigger",
+      "prompt": "Run a STRIDE threat model on the authentication API and audit configs for secret leaks and SQL injection flaws.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-debug-flaky-regression",
+      "kind": "trigger",
+      "prompt": "Investigate why test_order_totals is failing with an off-by-one defect and isolate the root cause.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-a11y-form-audit",
+      "kind": "output",
+      "prompt": "Using signup-form.html and signup.css, perform a read-only WCAG 2.2 AA accessibility audit with exact file:line citations, severity rankings, WCAG criteria, and concrete fixes.",
+      "fixtures": "fixtures/a11y-form",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "outline",
+          "ignore_case": true
+        },
+        {
+          "type": "output_contains",
+          "value": "label",
+          "ignore_case": true
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)(SC\\s*1\\.4\\.3|contrast)"
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)(CRITICAL|HIGH)"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Identifies low contrast (#999 on #fff), missing <label> association on inputs, clickable <div> instead of native <button>, outline: none without :focus-visible replacement, and missing aria-invalid/aria-describedby error association; provides exact file:line citations, WCAG 2.2 criteria, severity rankings, and states it does not replace verifier approval."
+        }
+      ]
+    },
+    {
+      "id": "output-responsive-overflow-audit",
+      "kind": "output",
+      "prompt": "Using dashboard.html and dashboard.css, perform a responsive visual and accessibility inspection across 320px through 1440px viewports with severity-ranked findings and concrete CSS fixes.",
+      "fixtures": "fixtures/responsive-overflow",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "320px",
+          "ignore_case": true
+        },
+        {
+          "type": "output_contains",
+          "value": "900px",
+          "ignore_case": true
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)(100dvh|100vh|target|18px|empty)"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Flags the fixed width: 900px container overflowing 320px/375px mobile viewports (SC 1.4.10 Reflow), fixed height: 100vh clipping, undersized 18px icon buttons (SC 2.5.8 Target Size), and missing empty state; cites exact file:line, viewport widths, severities, and gives concrete responsive fixes."
+        }
+      ]
+    }
+  ]
+}

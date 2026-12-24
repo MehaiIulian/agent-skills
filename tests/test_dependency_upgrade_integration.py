@@ -100,12 +100,12 @@ class DependencyUpgradeIntegrationTests(unittest.TestCase):
     def test_fr_9_docs_counts_and_catalog(self) -> None:
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
         arch = (REPO_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
-        self.assertIn("## 20-Skill Catalog (`skills/`)", readme)
-        self.assertIn("(#20-skill-catalog-skills)", readme)
-        self.assertIn("20 skills with 159 behavioral evals", readme)
-        self.assertIn("20 portable `SKILL.md` runbooks", readme)
-        self.assertIn("20 short how-to guides", readme)
-        self.assertIn("all 113 trigger cases", readme)
+        self.assertIn("## 23-Skill Catalog (`skills/`)", readme)
+        self.assertIn("(#23-skill-catalog-skills)", readme)
+        self.assertIn("23 skills with 186 behavioral evals", readme)
+        self.assertIn("23 portable `SKILL.md` runbooks", readme)
+        self.assertIn("23 short how-to guides", readme)
+        self.assertIn("all 134 trigger cases", readme)
         self.assertIn(f"]({SKILL_REF})", readme)
         roster = [ln for ln in readme.splitlines() if ln.startswith("| [developer](agents/developer.md)")]
         self.assertEqual(len(roster), 1)
@@ -113,7 +113,7 @@ class DependencyUpgradeIntegrationTests(unittest.TestCase):
         set_skills = re.search(r"set-skills --project /path/to/project \\\n\s+--skills (\S+)", readme)
         self.assertIsNotNone(set_skills)
         self.assertIn(SKILL, set_skills.group(1).split(","))
-        self.assertIn("20 self-contained", arch)
+        self.assertIn("23 self-contained", arch)
         for stale in ("19-Skill", "19-skill", "19 skills", "19 short", "19 portable", "149 behavioral", "106 trigger"):
             with self.subTest(stale=stale):
                 self.assertNotIn(stale, readme)
@@ -124,15 +124,15 @@ class DependencyUpgradeIntegrationTests(unittest.TestCase):
         proc = run_script("scripts/evals.py", "validate", "--json")
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
         data = json.loads(proc.stdout)
-        self.assertEqual(data["skills"], 20)
-        self.assertEqual(data["total_cases"], 159)
+        self.assertEqual(data["skills"], 23)
+        self.assertEqual(data["total_cases"], 186)
         self.assertEqual(data["errors"], [])
 
     # Covers: NFR-3
     def test_nfr_3_full_lexical_suite_passes(self) -> None:
         proc = run_script("scripts/evals.py", "run", "--mode", "lexical", "--kind", "trigger")
         self.assertEqual(proc.returncode, 0, msg=proc.stdout[-2000:] + proc.stderr)
-        self.assertIn("113 passed, 0 failed", proc.stdout)
+        self.assertIn("134 passed, 0 failed", proc.stdout)
 
     # Covers: NFR-5
     def test_nfr_5_tune_apply_check_in_sync(self) -> None:

@@ -81,7 +81,7 @@ REQUIRED_SKILLS = (
     "git-pr-workflow",
     "commit-message",
 )
-COLLABORATORS = ("researcher", "architect", "developer", "verifier", "security", "operator")
+COLLABORATORS = ("researcher", "architect", "designer", "developer", "verifier", "security", "operator")
 
 
 def load_json(path: Path) -> dict[str, Any]:

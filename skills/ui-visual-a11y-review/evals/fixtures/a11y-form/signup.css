@@ -1,0 +1,24 @@
+.form-card {
+  background: #ffffff;
+  color: #999999;
+  padding: 20px;
+}
+
+.form-card input {
+  display: block;
+  width: 100%;
+  outline: none;
+  border: 1px solid #dddddd;
+}
+
+.error-text {
+  color: #e57373;
+  font-size: 12px;
+}
+
+.submit-btn {
+  background: #2563eb;
+  color: #ffffff;
+  padding: 8px 12px;
+  cursor: pointer;
+}

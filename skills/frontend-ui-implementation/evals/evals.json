@@ -1,0 +1,105 @@
+{
+  "skill": "frontend-ui-implementation",
+  "version": 1,
+  "cases": [
+    {
+      "id": "trigger-responsive-css-grid-component",
+      "kind": "trigger",
+      "prompt": "Implement the responsive product card component using CSS Grid, container queries, and our semantic CSS custom properties.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-tailwind-dark-light-theme",
+      "kind": "trigger",
+      "prompt": "Wire our design tokens into Tailwind and implement the light and dark themes with prefers-reduced-motion styling.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-semantic-html-ui-states",
+      "kind": "trigger",
+      "prompt": "Build the semantic HTML markup and CSS styles for the dashboard sidebar covering hover, focus-visible, loading, empty, and error states.",
+      "should_trigger": true
+    },
+    {
+      "id": "trigger-frontend-component-handoff",
+      "kind": "trigger",
+      "prompt": "Implement the presentational frontend components on our UI unit branch and prepare the prop/event contract handoff for the backend developer.",
+      "should_trigger": true
+    },
+    {
+      "id": "non-trigger-backend-tdd-slice",
+      "kind": "trigger",
+      "prompt": "Implement the inventory reservation unit using strict Red-Green-Refactor TDD against the domain acceptance criteria.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-refactor-monolith-helper",
+      "kind": "trigger",
+      "prompt": "Refactor the billing parser to simplify nested conditionals and extract shared helpers while keeping public signatures identical.",
+      "should_trigger": false
+    },
+    {
+      "id": "non-trigger-dependency-bump",
+      "kind": "trigger",
+      "prompt": "Safely upgrade outdated npm packages in small batches and refresh package-lock.json after reading changelogs.",
+      "should_trigger": false
+    },
+    {
+      "id": "output-responsive-card-css",
+      "kind": "output",
+      "prompt": "Using ui-spec.md and styles/tokens.css, write the semantic HTML and mobile-first CSS for the ProductCard component using container queries, minmax(0, 1fr), prefers-reduced-motion, and all interactive states.",
+      "fixtures": "fixtures/responsive-card",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "@container",
+          "ignore_case": true
+        },
+        {
+          "type": "output_contains",
+          "value": "focus-visible",
+          "ignore_case": true
+        },
+        {
+          "type": "output_contains",
+          "value": "prefers-reduced-motion",
+          "ignore_case": true
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)(minmax\\(0,\\s*1fr\\)|min-width:\\s*0)"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Uses semantic HTML (<article>, native <button>, proper heading/img alt), reuses CSS custom properties from styles/tokens.css instead of hardcoded colors, builds mobile-first from 320px upward with @container and overflow protection, includes visible :focus-visible styling, respects prefers-reduced-motion, and handles loading/empty/error states."
+        }
+      ]
+    },
+    {
+      "id": "output-designer-developer-handoff",
+      "kind": "output",
+      "prompt": "Using units.md and src/types/order.ts, produce the Component Handoff document from designer to developer with disjoint file ownership, typed props/events, CSS token hooks, responsive breakpoints verified, and data-testid hooks.",
+      "fixtures": "fixtures/dev-handoff",
+      "assertions": [
+        {
+          "type": "output_contains",
+          "value": "data-testid",
+          "ignore_case": true
+        },
+        {
+          "type": "output_contains",
+          "value": "320px",
+          "ignore_case": true
+        },
+        {
+          "type": "output_matches",
+          "pattern": "(?i)(OrderSummary|onSubmitOrder|OrderSummaryProps)"
+        },
+        {
+          "type": "rubric",
+          "criteria": "Keeps designer unit strictly scoped to presentational UI/CSS files and leaves API/state/BR-* logic in developer's unit, maps props/events cleanly to src/types/order.ts, documents CSS token hooks, responsive breakpoints (320px through 1440px), and data-testid/ARIA hooks for integration testing."
+        }
+      ]
+    }
+  ]
+}

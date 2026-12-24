@@ -1,0 +1,13 @@
+:root {
+  --bg-surface: #ffffff;
+  --text-primary: #0f172a;
+  --text-muted: #475569;
+  --border-subtle: #cbd5e1;
+  --action-primary: #0f766e;
+  --action-primary-text: #ffffff;
+  --focus-ring: #0284c7;
+  --space-2: 0.5rem;
+  --space-4: 1rem;
+  --radius-md: 0.75rem;
+  --duration-fast: 150ms;
+}

@@ -9,6 +9,7 @@ Invoke via Antigravity's `run_workflow` tool, optionally passing Args:
     "task_branch": "",               # optional target task branch for unit integration
     "units": null,                   # optional pre-scoped unit list for fast-track runs
     "run_security": true,            # true -> run security alongside verifier
+    "run_design": false,             # true -> run designer UI/UX spec in Inception and visual/a11y review in Construction
     "max_review_rounds": 3,          # max verifier/fix iterations
     "rollback_on_failure": true,     # true -> revert integrated commits and prepare user review on unapproved failure
     "headless": null                 # true -> headless VM mode (no local /dev/tty): autonomous gates + GitHub PR review as human gate (null reads .aidlc/state.json)
@@ -24,6 +25,7 @@ parallel_units = bool(args.get("parallel_units", False))
 max_parallel_subagents = max(1, int(args.get("max_parallel_subagents", 4)))
 task_branch = str(args.get("task_branch", "")).strip()
 run_security = bool(args.get("run_security", True))
+run_design = bool(args.get("run_design", False))
 max_review_rounds = int(args.get("max_review_rounds", 3))
 rollback_on_failure = bool(args.get("rollback_on_failure", True))
 headless_arg = args.get("headless", None)
@@ -75,6 +77,7 @@ UNIT_ITEM_SCHEMA = {
     "properties": {
         "id": {"type": "string"},
         "title": {"type": "string"},
+        "owner": {"type": "string", "enum": ["developer", "designer"]},
         "files": {"type": "array", "items": {"type": "string"}},
         "depends_on": {"type": "array", "items": {"type": "string"}},
         "acceptance_criteria": {"type": "string"},
@@ -112,6 +115,18 @@ ARCHITECTURE_SCHEMA = {
         "business_rules": {"type": "array", "items": {"type": "string"}},
         "design_doc": {"type": "string"},
         "units": {"type": "array", "items": UNIT_ITEM_SCHEMA, "minItems": 1},
+    },
+}
+
+UI_DESIGN_SCHEMA = {
+    "type": "object",
+    "required": ["ui_spec_path", "tokens_summary", "breakpoints", "component_contracts", "summary"],
+    "properties": {
+        "ui_spec_path": {"type": "string"},
+        "tokens_summary": {"type": "string"},
+        "breakpoints": {"type": "array", "items": {"type": "string"}},
+        "component_contracts": {"type": "array", "items": {"type": "string"}},
+        "summary": {"type": "string"},
     },
 }
 
@@ -219,6 +234,7 @@ phase("Inception — Research & Architecture")
 log(f"Workspace: {workspace_root} | Depth: {depth} | Intent: {intent}")
 
 _fast_track_units = args.get("units")
+ui_design = None
 if depth == "fast-track" and isinstance(_fast_track_units, list) and _fast_track_units:
     research_brief = {"summary": "Skipped full research for fast-track run with explicit units."}
     plan = {
@@ -264,6 +280,26 @@ else:
         workspace="inherit",
     )
     log(f"Architecture plan ready with {len(plan['units'])} unit(s): {plan['summary']}")
+
+    if run_design:
+        ui_design = await agent(
+            prompt=(
+                f"Intent: {intent}\nDepth: {depth}\n\n"
+                f"Business Rules (BR-*):\n{plan.get('business_rules', [])}\n\n"
+                f"Architecture Design Context:\n{plan['design_doc']}\n\n"
+                "Read skills/ui-ux-design/SKILL.md, skills/ui-ux-design/references/design-system-and-responsive.md, "
+                "and skills/ui-ux-design/references/harness-adapters.md. "
+                "Produce .aidlc/inception/ui-spec.md (user flows, wireframes/prototypes, design tokens, "
+                "mobile-first responsive breakpoints 320px-1440px+, all interactive states, and component contracts "
+                "for developer). Write ONLY inside .aidlc/inception/ (record conservative assumptions instead of "
+                "calling ask_question in headless workflow mode). Return structured JSON matching UI_DESIGN_SCHEMA."
+            ),
+            schema=UI_DESIGN_SCHEMA,
+            role="AI-DLC UI/UX Designer",
+            type_name="designer",
+            workspace="inherit",
+        )
+        log(f"UI/UX design spec ready: {ui_design['ui_spec_path']} — {ui_design['summary']}")
 
 phase("Construction — Implementation")
 business_rules_block = "\n".join(f"- {br}" for br in plan.get("business_rules", [])) or "- (see design_doc)"
@@ -330,6 +366,20 @@ def _format_unit_skills(unit_skills):
     return ", ".join(f"skills/{s}/SKILL.md" for s in ordered)
 
 
+def _format_design_unit_skills(unit_skills):
+    ordered = ["frontend-ui-implementation", "ui-visual-a11y-review", "git-pr-workflow", "commit-message"]
+    for raw in unit_skills or []:
+        name = str(raw).strip()
+        if name.startswith("skills/"):
+            name = name[len("skills/"):]
+        if name.endswith("/SKILL.md"):
+            name = name[:-len("/SKILL.md")]
+        name = name.strip("/")
+        if name and name not in ordered:
+            ordered.append(name)
+    return ", ".join(f"skills/{s}/SKILL.md" for s in ordered)
+
+
 def _unit_branch_name(unit):
     uid = str(unit.get("id", "unit")).strip().lower()
     raw_title = str(unit.get("title", "")).strip().lower()
@@ -352,13 +402,14 @@ def _chunk_wave(wave_units, max_parallel):
 
 
 def build_unit_agent(unit, run_in_share, prior_alignment_lines=None):
-    skills_list = _format_unit_skills(unit.get("skills", []))
+    owner = str(unit.get("owner", "developer")).strip() or "developer"
     files_list = ", ".join(unit["files"])
     unit_branch = _unit_branch_name(unit)
     ledger_block = (
         "\n".join(f"- {line}" for line in (prior_alignment_lines or []))
         or "- (first unit — no prior commits yet)"
     )
+    ui_context_block = f"UI/UX Spec Context:\n{ui_design}\n\n" if ui_design else ""
     isolation_note = (
         f"You are running in an isolated shared workspace on branch `{unit_branch}`; commit ONLY your owned unit files cleanly "
         "(never modify .aidlc/state.json in a shared branch) and report branch, commit_ref, alignment_line, changed files, and test output."
@@ -369,11 +420,35 @@ def build_unit_agent(unit, run_in_share, prior_alignment_lines=None):
             "and report branch, commit_ref, and alignment_line."
         )
     )
+    if owner == "designer":
+        design_skills_list = _format_design_unit_skills(unit.get("skills", []))
+        return agent(
+            prompt=(
+                f"Design & implement AI-DLC UI Unit {unit['id']}: {unit['title']}\n\n"
+                f"Business Rules (BR-*):\n{business_rules_block}\n\n"
+                f"Design Context:\n{plan['design_doc']}\n\n"
+                f"{ui_context_block}"
+                f"Prior Committed Units (Alignment Ledger):\n{ledger_block}\n\n"
+                f"Owned Files (do NOT edit outside these): {files_list}\n"
+                f"Acceptance Criteria: {unit['acceptance_criteria']}\n"
+                f"Read these skills first: {design_skills_list}\n\n"
+                f"{isolation_note}\n"
+                "Keep presentational UI/CSS/tokens pure and sync prop/event contracts with developer. "
+                "Format `alignment_line` as: "
+                "`<branch> (<sha>) | <unit-id> | <BR/FR IDs> | <1-line summary> | <docs & app-context alignment>`."
+            ),
+            schema=DEV_RESULT_SCHEMA,
+            role=f"Design & Implement {unit['id']}: {unit['title']}",
+            type_name="designer",
+            workspace="share" if run_in_share else "inherit",
+        )
+    skills_list = _format_unit_skills(unit.get("skills", []))
     return agent(
         prompt=(
             f"Implement AI-DLC Unit {unit['id']}: {unit['title']}\n\n"
             f"Business Rules (BR-*):\n{business_rules_block}\n\n"
             f"Design Context:\n{plan['design_doc']}\n\n"
+            f"{ui_context_block}"
             f"Prior Committed Units (Alignment Ledger):\n{ledger_block}\n\n"
             f"Owned Files (do NOT edit outside these): {files_list}\n"
             f"Acceptance Criteria: {unit['acceptance_criteria']}\n"
@@ -521,6 +596,29 @@ async def run_reviews(context_note):
                 schema=REVIEW_RESULT_SCHEMA,
                 role="AI-DLC Security Audit",
                 type_name="security",
+                workspace="inherit",
+            )
+        )
+    if run_design:
+        checks.append(
+            agent(
+                prompt=(
+                    "Read skills/ui-visual-a11y-review/SKILL.md, "
+                    "skills/ui-visual-a11y-review/references/wcag-and-visual-checklist.md, "
+                    "and skills/ui-visual-a11y-review/references/harness-adapters.md. "
+                    "Audit the frontend UI changes for WCAG 2.2 AA accessibility, responsive reflow/overflow "
+                    f"(320px-1440px), and visual fidelity against .aidlc/inception/ui-spec.md:\n{business_rules_block}\n\n"
+                    f"{ui_design or plan['design_doc']}\n\n"
+                    f"Implementation reports:\n{dev_results}\n\n{context_note}\n"
+                    "UI Review Guardrails:\n"
+                    "- Stay strictly read-only during this review pass: never edit files or run mutating commands.\n"
+                    "- Cite exact file:line, viewport width, and WCAG 2.2 criterion for every finding.\n"
+                    "- Supplements and never replaces independent verifier approval.\n"
+                    "- Return commands_run, verification_evidence, severity-ranked findings, and approved."
+                ),
+                schema=REVIEW_RESULT_SCHEMA,
+                role="AI-DLC UI Visual & Accessibility Review",
+                type_name="designer",
                 workspace="inherit",
             )
         )

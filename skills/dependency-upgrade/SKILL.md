@@ -61,7 +61,7 @@ Order the batches:
 
 Per batch:
 
-- Bump with the package manager's single-package command (playbook §1), never by editing version strings and the lockfile by hand.
+- Bump with the package manager's single-package command (playbook §1); when an ecosystem requires updating the manifest constraint first (e.g. `uv` across a major, `Gradle`), always let the package manager regenerate the lockfile — never hand-edit the lockfile.
 - One commit per batch: manifest + lockfile + forced adaptations only.
 - Run the full test suite, build and type-check; compare counts with the baseline.
 - Stop on red: no further batch starts until the current one is green or reverted (§7).

@@ -13,11 +13,15 @@
       ],
       "files": {
         "<PROJECT>/.claude/agents/architect.md": {
-          "sha256": "99c51e46720ecbe4581e4e7f6e8eb89d53243ac4caf2ef5bfc0df63c42a621d9",
+          "sha256": "49ec2ef89ad39a70bf846d7c09a4d94b0fc3a574cbe830fc174b500c94031fda",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/agents/designer.md": {
+          "sha256": "2d0593875b7596d69048eff1516108ce2526a7255841e31ed1676c7003f76802",
           "type": "file"
         },
         "<PROJECT>/.claude/agents/developer.md": {
-          "sha256": "7900a2c469760a7730ad7c3630d9ee7bd55f6261e684fcc4294765dc764fa3cf",
+          "sha256": "478835d9888478ca857af293c85452623ca6650c0bfa6794d8fc15fec8f7d869",
           "type": "file"
         },
         "<PROJECT>/.claude/agents/operator.md": {
@@ -25,7 +29,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/agents/orchestrator.md": {
-          "sha256": "34b80448401f4cf8bf553e7cfb319cd7da5a02c84666d7a48bec87790eaa8020",
+          "sha256": "63a60b779792ac86c7db737c5ba1d653a1c850f32003556e131371c1ec6f971f",
           "type": "file"
         },
         "<PROJECT>/.claude/agents/researcher.md": {
@@ -37,7 +41,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/agents/verifier.md": {
-          "sha256": "e022fe36388beb184c31d6ffa5cfb613ae09b63651cf942153dbcd6ed5c8620f",
+          "sha256": "b9a87bb4969eeb51d887d798ac98af72d843618ff17b6a7d4bef43cd62d76a8e",
           "type": "file"
         },
         "<PROJECT>/.claude/rules/aidlc.md": {
@@ -161,7 +165,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/dependency-upgrade/SKILL.md": {
-          "sha256": "b9e5647263bdcfbcda0b8673d975a99b168f96df047508b64aa9a0d1343f4581",
+          "sha256": "a988f1ecb8ffae0e2eca8fe22a780773307dac617307cb005313ba94e7562d6e",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/dependency-upgrade/assets/upgrade-plan-template.md": {
@@ -205,7 +209,43 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/dependency-upgrade/references/upgrade-playbook.md": {
-          "sha256": "a07ef34326efe3deb15bbf5ca977b7b0172ecb3d1024c6877fe766b6e68b1323",
+          "sha256": "8ef46460df9631bbfe387fdc10436c51cfd7225f84513e269b80e4acc576b2ce",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/frontend-ui-implementation/SKILL.md": {
+          "sha256": "106d118e31201d40ed56d75d4634324a09bf09a53cf9a223d5e915d8f6e815d6",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/frontend-ui-implementation/assets/component-handoff-template.md": {
+          "sha256": "9369d63b81d27e414ff34c9c3c8ea0101bd9ecde5ee2ea638f24421e4941407b",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/frontend-ui-implementation/evals/evals.json": {
+          "sha256": "2a033d5cdbfa492c0e9574fc89a5e5e05fd435d21a25ceeee5c24b995af28345",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/frontend-ui-implementation/evals/fixtures/dev-handoff/src/types/order.ts": {
+          "sha256": "b57036a5c4523d0d5356936c4dae034cc3232c79cd1f480029176612b1f5834b",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/frontend-ui-implementation/evals/fixtures/dev-handoff/units.md": {
+          "sha256": "df27203f35e7e96873a8e9f08db4a1c872c830fbdcca4788cf443f973674c4f6",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/frontend-ui-implementation/evals/fixtures/responsive-card/styles/tokens.css": {
+          "sha256": "c209f4493b3bddd21153d015d78b8b9ea0835cdc0cc59d5a751ff23e327e0065",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/frontend-ui-implementation/evals/fixtures/responsive-card/ui-spec.md": {
+          "sha256": "e4fcd7bf80fb4da87ebe3e1ccd75b0a8d9b86a0486433940e0e59718449ad38a",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/frontend-ui-implementation/references/harness-adapters.md": {
+          "sha256": "5ec9530f67ed9d408acca09549e99ea081cc90c3dd6fcd5a3e0eaf7ef3c58257",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/frontend-ui-implementation/references/responsive-and-dev-handoff.md": {
+          "sha256": "0a4469c4c968e08d3aabdbc5a816573cb267d2253a23d4f30fb87972903c58f8",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/git-pr-workflow/SKILL.md": {
@@ -433,7 +473,7 @@
           "type": "file"
         },
         "<PROJECT>/.claude/skills/subagent-orchestration/references/handoff-protocol.md": {
-          "sha256": "5e0d1fa0f46f873ae69963a91920ec7e231262dffe489cf60419d070980cbe9e",
+          "sha256": "086d28d24b9960501a16d8bf8efddba84f9124db49e5d35af61e445719b652d0",
           "type": "file"
         },
         "<PROJECT>/.claude/skills/systematic-debugging/SKILL.md": {
@@ -528,6 +568,70 @@
           "sha256": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
           "type": "file"
         },
+        "<PROJECT>/.claude/skills/ui-ux-design/SKILL.md": {
+          "sha256": "14227117893a33b44f3ec5af554718fcc62212da5b0584fdb03a99b5ed4aac53",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-ux-design/assets/ui-spec-template.md": {
+          "sha256": "2924cd151bc4e885d0675335b71109119ff63d5f224134f06a8ac6d8ea8ad8ed",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-ux-design/evals/evals.json": {
+          "sha256": "9603cd262f86fabd748f353418390d8fa294ca29687cb0959bc61041ca31a5dd",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-ux-design/evals/fixtures/checkout-flow/requirements.md": {
+          "sha256": "8a63aa0926b935598498425d1a63c676fa7dfc7a8222101e6b93010a61325f2a",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-ux-design/evals/fixtures/token-system/brand-brief.md": {
+          "sha256": "7d972e3dc956847e361f9d8e9b1357d56d7e7e392f795e7a8f1d28a8831d7cd0",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-ux-design/references/design-system-and-responsive.md": {
+          "sha256": "0e5b091f9ab9d23bd98f05411cc99b8b4c64080456be1f1a9a53d68cc759d89e",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-ux-design/references/harness-adapters.md": {
+          "sha256": "48a21cda545d3b24d9a4f538af908aebde87023df7d23c9ca06628152469e7c3",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-visual-a11y-review/SKILL.md": {
+          "sha256": "43b55db0aa8a0f3c55d81f1a0b450b902c366fe83266728d72770aa4de62bc94",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-visual-a11y-review/assets/ui-review-report-template.md": {
+          "sha256": "2a143deabcb61be8745368e06925fc8284281351cf017daa2768c5dfe118a086",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-visual-a11y-review/evals/evals.json": {
+          "sha256": "f8c4364e07288b95aae3bdcb6c926c4e98818301e238a7431af0a2ef1b7d788e",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-visual-a11y-review/evals/fixtures/a11y-form/signup-form.html": {
+          "sha256": "c6745c41857a5f3ba4c3de727d75619512f8ef383c71a51dee4239f8865e9a63",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-visual-a11y-review/evals/fixtures/a11y-form/signup.css": {
+          "sha256": "d315fe8c528dadfb120a52376fb68c3616114b20bc76a680fc0dcd559f0f5e06",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-visual-a11y-review/evals/fixtures/responsive-overflow/dashboard.css": {
+          "sha256": "f12ac4f6f096b1a88f5db28c653db3a66ed20f2f47757f693fc09d852ea64ca4",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-visual-a11y-review/evals/fixtures/responsive-overflow/dashboard.html": {
+          "sha256": "8fd3523fdf9c5cf61b0d586fcb6081d049743251538da0a540f3408c711def05",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-visual-a11y-review/references/harness-adapters.md": {
+          "sha256": "ef2bdf633f8878dfee57d6ec11b34a1345eddc3c101f36aa39f7f60422f049be",
+          "type": "file"
+        },
+        "<PROJECT>/.claude/skills/ui-visual-a11y-review/references/wcag-and-visual-checklist.md": {
+          "sha256": "36fcdb404f953ee2428c2ce5cb5ca9a11a9b125fc7e405c79a38c84c66224141",
+          "type": "file"
+        },
         "<PROJECT>/.claude/skills/workflow/SKILL.md": {
           "sha256": "5acaad5eb2fbd14db547173ef93a81dcd434b1a6b058b3bdff20c1d005f5f923",
           "type": "file"
@@ -577,11 +681,15 @@
       ],
       "files": {
         "<HOME>/.claude/agents/architect.md": {
-          "sha256": "99c51e46720ecbe4581e4e7f6e8eb89d53243ac4caf2ef5bfc0df63c42a621d9",
+          "sha256": "49ec2ef89ad39a70bf846d7c09a4d94b0fc3a574cbe830fc174b500c94031fda",
+          "type": "file"
+        },
+        "<HOME>/.claude/agents/designer.md": {
+          "sha256": "2d0593875b7596d69048eff1516108ce2526a7255841e31ed1676c7003f76802",
           "type": "file"
         },
         "<HOME>/.claude/agents/developer.md": {
-          "sha256": "7900a2c469760a7730ad7c3630d9ee7bd55f6261e684fcc4294765dc764fa3cf",
+          "sha256": "478835d9888478ca857af293c85452623ca6650c0bfa6794d8fc15fec8f7d869",
           "type": "file"
         },
         "<HOME>/.claude/agents/operator.md": {
@@ -589,7 +697,7 @@
           "type": "file"
         },
         "<HOME>/.claude/agents/orchestrator.md": {
-          "sha256": "34b80448401f4cf8bf553e7cfb319cd7da5a02c84666d7a48bec87790eaa8020",
+          "sha256": "63a60b779792ac86c7db737c5ba1d653a1c850f32003556e131371c1ec6f971f",
           "type": "file"
         },
         "<HOME>/.claude/agents/researcher.md": {
@@ -601,7 +709,7 @@
           "type": "file"
         },
         "<HOME>/.claude/agents/verifier.md": {
-          "sha256": "e022fe36388beb184c31d6ffa5cfb613ae09b63651cf942153dbcd6ed5c8620f",
+          "sha256": "b9a87bb4969eeb51d887d798ac98af72d843618ff17b6a7d4bef43cd62d76a8e",
           "type": "file"
         },
         "<HOME>/.claude/rules/aidlc.md": {
@@ -721,7 +829,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/dependency-upgrade/SKILL.md": {
-          "sha256": "b9e5647263bdcfbcda0b8673d975a99b168f96df047508b64aa9a0d1343f4581",
+          "sha256": "a988f1ecb8ffae0e2eca8fe22a780773307dac617307cb005313ba94e7562d6e",
           "type": "file"
         },
         "<HOME>/.claude/skills/dependency-upgrade/assets/upgrade-plan-template.md": {
@@ -765,7 +873,43 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/dependency-upgrade/references/upgrade-playbook.md": {
-          "sha256": "a07ef34326efe3deb15bbf5ca977b7b0172ecb3d1024c6877fe766b6e68b1323",
+          "sha256": "8ef46460df9631bbfe387fdc10436c51cfd7225f84513e269b80e4acc576b2ce",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/frontend-ui-implementation/SKILL.md": {
+          "sha256": "106d118e31201d40ed56d75d4634324a09bf09a53cf9a223d5e915d8f6e815d6",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/frontend-ui-implementation/assets/component-handoff-template.md": {
+          "sha256": "9369d63b81d27e414ff34c9c3c8ea0101bd9ecde5ee2ea638f24421e4941407b",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/frontend-ui-implementation/evals/evals.json": {
+          "sha256": "2a033d5cdbfa492c0e9574fc89a5e5e05fd435d21a25ceeee5c24b995af28345",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/frontend-ui-implementation/evals/fixtures/dev-handoff/src/types/order.ts": {
+          "sha256": "b57036a5c4523d0d5356936c4dae034cc3232c79cd1f480029176612b1f5834b",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/frontend-ui-implementation/evals/fixtures/dev-handoff/units.md": {
+          "sha256": "df27203f35e7e96873a8e9f08db4a1c872c830fbdcca4788cf443f973674c4f6",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/frontend-ui-implementation/evals/fixtures/responsive-card/styles/tokens.css": {
+          "sha256": "c209f4493b3bddd21153d015d78b8b9ea0835cdc0cc59d5a751ff23e327e0065",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/frontend-ui-implementation/evals/fixtures/responsive-card/ui-spec.md": {
+          "sha256": "e4fcd7bf80fb4da87ebe3e1ccd75b0a8d9b86a0486433940e0e59718449ad38a",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/frontend-ui-implementation/references/harness-adapters.md": {
+          "sha256": "5ec9530f67ed9d408acca09549e99ea081cc90c3dd6fcd5a3e0eaf7ef3c58257",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/frontend-ui-implementation/references/responsive-and-dev-handoff.md": {
+          "sha256": "0a4469c4c968e08d3aabdbc5a816573cb267d2253a23d4f30fb87972903c58f8",
           "type": "file"
         },
         "<HOME>/.claude/skills/git-pr-workflow/SKILL.md": {
@@ -993,7 +1137,7 @@
           "type": "file"
         },
         "<HOME>/.claude/skills/subagent-orchestration/references/handoff-protocol.md": {
-          "sha256": "5e0d1fa0f46f873ae69963a91920ec7e231262dffe489cf60419d070980cbe9e",
+          "sha256": "086d28d24b9960501a16d8bf8efddba84f9124db49e5d35af61e445719b652d0",
           "type": "file"
         },
         "<HOME>/.claude/skills/systematic-debugging/SKILL.md": {
@@ -1086,6 +1230,70 @@
         },
         "<HOME>/.claude/skills/technical-documentation/evals/fixtures/stale-readme/sample.csv": {
           "sha256": "8c0e5109bb40366fc2c8f1f05d73ceec25d92af815fd528ccf7ebaa47ff1c298",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-ux-design/SKILL.md": {
+          "sha256": "14227117893a33b44f3ec5af554718fcc62212da5b0584fdb03a99b5ed4aac53",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-ux-design/assets/ui-spec-template.md": {
+          "sha256": "2924cd151bc4e885d0675335b71109119ff63d5f224134f06a8ac6d8ea8ad8ed",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-ux-design/evals/evals.json": {
+          "sha256": "9603cd262f86fabd748f353418390d8fa294ca29687cb0959bc61041ca31a5dd",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-ux-design/evals/fixtures/checkout-flow/requirements.md": {
+          "sha256": "8a63aa0926b935598498425d1a63c676fa7dfc7a8222101e6b93010a61325f2a",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-ux-design/evals/fixtures/token-system/brand-brief.md": {
+          "sha256": "7d972e3dc956847e361f9d8e9b1357d56d7e7e392f795e7a8f1d28a8831d7cd0",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-ux-design/references/design-system-and-responsive.md": {
+          "sha256": "0e5b091f9ab9d23bd98f05411cc99b8b4c64080456be1f1a9a53d68cc759d89e",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-ux-design/references/harness-adapters.md": {
+          "sha256": "48a21cda545d3b24d9a4f538af908aebde87023df7d23c9ca06628152469e7c3",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-visual-a11y-review/SKILL.md": {
+          "sha256": "43b55db0aa8a0f3c55d81f1a0b450b902c366fe83266728d72770aa4de62bc94",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-visual-a11y-review/assets/ui-review-report-template.md": {
+          "sha256": "2a143deabcb61be8745368e06925fc8284281351cf017daa2768c5dfe118a086",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-visual-a11y-review/evals/evals.json": {
+          "sha256": "f8c4364e07288b95aae3bdcb6c926c4e98818301e238a7431af0a2ef1b7d788e",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-visual-a11y-review/evals/fixtures/a11y-form/signup-form.html": {
+          "sha256": "c6745c41857a5f3ba4c3de727d75619512f8ef383c71a51dee4239f8865e9a63",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-visual-a11y-review/evals/fixtures/a11y-form/signup.css": {
+          "sha256": "d315fe8c528dadfb120a52376fb68c3616114b20bc76a680fc0dcd559f0f5e06",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-visual-a11y-review/evals/fixtures/responsive-overflow/dashboard.css": {
+          "sha256": "f12ac4f6f096b1a88f5db28c653db3a66ed20f2f47757f693fc09d852ea64ca4",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-visual-a11y-review/evals/fixtures/responsive-overflow/dashboard.html": {
+          "sha256": "8fd3523fdf9c5cf61b0d586fcb6081d049743251538da0a540f3408c711def05",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-visual-a11y-review/references/harness-adapters.md": {
+          "sha256": "ef2bdf633f8878dfee57d6ec11b34a1345eddc3c101f36aa39f7f60422f049be",
+          "type": "file"
+        },
+        "<HOME>/.claude/skills/ui-visual-a11y-review/references/wcag-and-visual-checklist.md": {
+          "sha256": "36fcdb404f953ee2428c2ce5cb5ca9a11a9b125fc7e405c79a38c84c66224141",
           "type": "file"
         },
         "<HOME>/.claude/skills/workflow/SKILL.md": {

@@ -92,6 +92,7 @@ VALID_ROLLBACK_TRIGGERS = (
     "operator",
     "developer",
     "architect",
+    "designer",
     "human",
 )
 

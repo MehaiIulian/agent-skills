@@ -200,6 +200,38 @@
       "max_subagents": 2,
       "custom_instructions": []
     },
+    "designer": {
+      "enabled": true,
+      "phase": "all",
+      "description": "AI-DLC frontend UI/UX design specialist. Creates user flows, wireframes, design tokens, and responsive prototypes in Inception, authors accessible CSS/frontend UI components on disjoint units alongside developer, and performs WCAG 2.2 and visual responsive reviews.",
+      "model": "inherit",
+      "mainAgent": true,
+      "subagent": true,
+      "tools": [
+        "read_file",
+        "edit_file",
+        "write_file",
+        "run_command",
+        "manage_task",
+        "search_web",
+        "ask_question",
+        "define_subagent",
+        "invoke_subagent",
+        "send_message",
+        "manage_subagents"
+      ],
+      "skills": [
+        "ui-ux-design",
+        "frontend-ui-implementation",
+        "ui-visual-a11y-review",
+        "git-pr-workflow",
+        "commit-message",
+        "subagent-orchestration"
+      ],
+      "can_spawn_subagents": true,
+      "max_subagents": 2,
+      "custom_instructions": []
+    },
     "developer": {
       "enabled": true,
       "phase": "construction",

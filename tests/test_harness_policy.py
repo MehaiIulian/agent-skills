@@ -85,7 +85,7 @@ class CapabilityTable(unittest.TestCase):
         self.assertEqual(floor["orchestrator"], frozenset({"read_file", "run_command", "ask_question", "invoke_subagent"}))
         self.assertEqual(floor["verifier"], frozenset({"read_file", "run_command"}))
         self.assertEqual(floor["security"], frozenset({"read_file", "run_command"}))
-        for agent in ("researcher", "architect", "developer", "operator"):
+        for agent in ("researcher", "architect", "designer", "developer", "operator"):
             self.assertEqual(floor[agent], frozenset({"read_file"}))
         self.assertEqual(_harness.role_floor("custom-agent"), frozenset({"read_file"}))
 
