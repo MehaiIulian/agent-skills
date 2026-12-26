@@ -64,11 +64,11 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/scripts/_audit.py": {
-          "sha256": "a98d763385b20815226ecf5342d96ceb1dd4c8181b8609d917ff68f068791781",
+          "sha256": "bdc70dd009b62749e19713665fbcd67f5a40f4e1746088c9210fba38dc7041a7",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/scripts/_signoff.py": {
-          "sha256": "c73a41326d6aed7023655548b120934ebbd552c3ac735d8bf911825bef533164",
+          "sha256": "5ca4f3dde7a886f893a5e677ec56db1c0633d6977b0245a2fcfa70611399b554",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/scripts/_statelock.py": {
@@ -88,7 +88,7 @@
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/scripts/state.py": {
-          "sha256": "bab2ccc9efb839b5a3594d74ea16840f83866914b96802bab4f0e39abd39136c",
+          "sha256": "bf72ec597f24764838bf8a3eb1da65ac58f0ff869afa111096e58adb735c427a",
           "type": "file"
         },
         "<PROJECT>/.agents/plugins/agent-skills/skills/agent-tuning/SKILL.md": {
@@ -724,11 +724,11 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/scripts/_audit.py": {
-          "sha256": "a98d763385b20815226ecf5342d96ceb1dd4c8181b8609d917ff68f068791781",
+          "sha256": "bdc70dd009b62749e19713665fbcd67f5a40f4e1746088c9210fba38dc7041a7",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/scripts/_signoff.py": {
-          "sha256": "c73a41326d6aed7023655548b120934ebbd552c3ac735d8bf911825bef533164",
+          "sha256": "5ca4f3dde7a886f893a5e677ec56db1c0633d6977b0245a2fcfa70611399b554",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/scripts/_statelock.py": {
@@ -748,7 +748,7 @@
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/scripts/state.py": {
-          "sha256": "bab2ccc9efb839b5a3594d74ea16840f83866914b96802bab4f0e39abd39136c",
+          "sha256": "bf72ec597f24764838bf8a3eb1da65ac58f0ff869afa111096e58adb735c427a",
           "type": "file"
         },
         "<HOME>/.gemini/config/plugins/agent-skills/skills/agent-tuning/SKILL.md": {

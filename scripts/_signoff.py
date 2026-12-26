@@ -62,6 +62,12 @@ SIGNOFF_BOUND_FIELDS = (
 )
 _CHALLENGE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I
 _VOLATILE_STATE_KEYS = {"updated_at", "audit_head", "signoffs"}
+# Audit events that never change `state_digest`: a sign-off only adds to `signoffs`, a volume change
+# only writes profile.json. Any other event, also an unknown one, ends the sign-offs before it, so an
+# event may join only if its command leaves the digest as it was.
+DIGEST_NEUTRAL_EVENTS = ("signoff", "volume")
+_MAX_SHOWN = 500
+_BLANK_LETTERS = dict.fromkeys(map(ord, "\u115f\u1160\u2800\u3164\uffa0"), " ")  # printed as blanks
 
 
 class TTYUnavailable(RuntimeError):
@@ -73,6 +79,13 @@ def safe_text(text: str) -> str:
     (bidi, zero-width) and surrogate characters are removed."""
     spaced = text.translate(dict.fromkeys(map(ord, "\n\t\u2028\u2029"), " "))
     return "".join(ch for ch in spaced if unicodedata.category(ch) not in ("Cc", "Cf", "Cs"))
+
+
+def safe_value(value: object) -> str:
+    """An untrusted value for a screen: `safe_text` without runs of blanks, which could push a fake
+    line to the left edge of the terminal, and cut with a note when it is very long."""
+    text = " ".join(safe_text(str(value)).translate(_BLANK_LETTERS).split())
+    return text if len(text) <= _MAX_SHOWN else f"{text[:_MAX_SHOWN]}... (shortened)"
 
 
 @dataclass
@@ -90,7 +103,7 @@ class TTY:
         line = self.reader.readline()
         if line == "":
             raise TTYUnavailable("Terminal closed before sign-off was completed.")
-        return line.rstrip("\r\n")
+        return safe_text(line.rstrip("\r\n"))
 
     def close(self) -> None:
         for stream in {id(self.reader): self.reader, id(self.writer): self.writer}.values():

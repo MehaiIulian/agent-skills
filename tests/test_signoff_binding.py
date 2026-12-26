@@ -29,8 +29,8 @@ for p in (SCRIPTS_DIR, TESTS_DIR):
         sys.path.insert(0, str(p))
 
 import state as aidlc_state  # noqa: E402
-from _audit import read_entries, verify_chain  # noqa: E402
-from _signoff import TTY, state_digest  # noqa: E402
+from _audit import append_event, read_entries, verify_chain  # noqa: E402
+from _signoff import DIGEST_NEUTRAL_EVENTS, TTY, state_digest  # noqa: E402
 from _signoff_helper import record_test_signoff  # noqa: E402
 
 GATE_ONE = "inception_to_construction"
@@ -682,6 +682,435 @@ class TestSafeText(SignoffBindingCase):
                 # A changed line is still found.
                 path.write_text(trail.replace('"force":false', '"force":true'), encoding="utf-8")
                 self.assertNotEqual(verify_chain(aidlc, expected_head=head), [])
+
+
+class SignoffScreenCase(SignoffBindingCase):
+    @contextlib.contextmanager
+    def ssh_policy(self) -> Any:
+        """Require SSH-signed sign-offs by alice. Yields the private key."""
+        if not shutil.which("ssh-keygen"):
+            self.skipTest("ssh-keygen not installed")
+        key = self.tmp / "id_ed25519"
+        subprocess.run(
+            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, capture_output=True
+        )
+        signers = self.tmp / "allowed_signers"
+        signers.write_text(f"alice {key.with_suffix('.pub').read_text(encoding='utf-8')}", encoding="utf-8")
+        policy = {**aidlc_state.approvals_policy(), "signing": "ssh", "ssh_allowed_signers": str(signers)}
+        with mock.patch.object(aidlc_state, "approvals_policy", return_value=policy):
+            yield key
+
+    def sign(
+        self,
+        proj: Path,
+        gate: str,
+        *,
+        key: Path | None = None,
+        name: str = "alice",
+        approver: str | None = None,
+        before_code: Any = None,
+    ) -> tuple[int, dict[str, Any], str]:
+        """Approve `gate` on an injected terminal. `before_code` runs while the prompt is open."""
+
+        def challenge() -> str:
+            if before_code is not None:
+                before_code()
+            return "KEY123"
+
+        screen = io.StringIO()
+        with contextlib.redirect_stderr(screen):
+            rc, record = aidlc_state.run_signoff(
+                proj,
+                gate=gate,
+                approver=approver,
+                ssh_key=str(key) if key else None,
+                tty=TTY(io.StringIO(f"{name}\napprove\nreviewed\nKEY123\n"), screen),
+                challenge_factory=challenge,
+            )
+        return rc, record or {}, screen.getvalue()
+
+    def put_back(self, proj: Path, earlier: dict[str, Any]) -> None:
+        """Restore an earlier state.json by hand, keeping the current audit head."""
+        save(proj, {**earlier, "audit_head": load(proj)["audit_head"]})
+
+
+class TestLaterEvents(SignoffScreenCase):
+    def command(self, proj: Path, name: str, *args: str) -> None:
+        rc, out = run_state(name, "--project", str(proj), *args)
+        self.assertEqual(rc, 0, out)
+
+    def assert_replays_refused(self, key: Path | None) -> None:
+        with self.subTest("advance: gate two signed, rolled back, state.json put back", ssh=bool(key)):
+            proj = self.new_dir()
+            self.init(proj, depth="fast-track")
+            self.assertEqual(self.sign(proj, GATE_TWO, key=key)[0], 0)
+            signed = load(proj)
+            self.rollback(proj)
+            self.assertEqual(self.sign(proj, ROLLBACK, key=key)[0], 0)
+            rc, out = ack(proj)
+            self.assertEqual(rc, 0, out)
+            self.put_back(proj, signed)
+            rc, out = advance(proj, "operation")
+            self.assertEqual(rc, 1, out)
+            self.assertIn("state changed after approval", out)
+            self.assertEqual(load(proj)["phase"], "construction")
+
+        with self.subTest("ack-rollback: a second rollback with the ID of the signed one", ssh=bool(key)):
+            proj = self.rolled_back()
+            self.assertEqual(self.sign(proj, ROLLBACK, key=key)[0], 0)
+            signed = load(proj)
+            save(proj, {**signed, "rollbacks": [], "phase": "construction"})
+            self.command(proj, "rollback", "--to", "inception", "--reason", "never shown to the human")
+            self.assertEqual(load(proj)["pending_rollback_review"]["id"], "R001")
+            self.put_back(proj, signed)
+            self.assert_refused(ack(proj), proj, "state changed after approval")
+            self.assertEqual(load(proj)["pending_rollback_review"]["id"], "R001")
+
+        # A sign-off is over as soon as the state changed once, whatever state.json says afterwards.
+        for name, args in (
+            ("register-unit", ("--id", "U2", "--title", "More", "--owner", "developer", "--files", "b.py")),
+            ("update-unit", ("--id", "U1", "--status", "blocked")),
+            (
+                "record-handoff",
+                ("--from", "security", "--to", "orchestrator", "--phase", "inception")
+                + ("--status", "CHANGES_REQUESTED", "--summary", "CRITICAL: auth bypass"),
+            ),
+            ("trace", ("--write",)),
+        ):
+            with self.subTest("advance: hidden command after signing", command=name, ssh=bool(key)):
+                proj = self.in_inception()
+                self.command(
+                    proj, "register-unit", "--id", "U1", "--title", "One", "--owner", "developer", "--files", "a.py"
+                )
+                self.assertEqual(self.sign(proj, GATE_ONE, key=key)[0], 0)
+                signed = load(proj)
+                self.command(proj, name, *args)
+                self.put_back(proj, signed)
+                self.assert_refused(advance(proj, "construction"), proj, "state changed after approval")
+
+    # Covers: FR-120, BR-120
+    def test_fr_120_later_event_ends_an_unused_signoff(self) -> None:
+        self.assert_replays_refused(None)
+
+        with self.subTest("an event this code does not know"):
+            proj = self.in_inception()
+            record_test_signoff(proj, GATE_ONE)
+            state = load(proj)
+            state["audit_head"] = append_event(proj / ".aidlc", "from_a_later_version")["hash"]
+            save(proj, state)
+            self.assert_refused(advance(proj, "construction"), proj, "state changed after approval")
+
+        with self.subTest("state.json edited by hand, without an event"):
+            proj = self.in_inception()
+            record_test_signoff(proj, GATE_ONE)
+            save(proj, {**load(proj), "title": "something the human never saw"})
+            self.assert_refused(advance(proj, "construction"), proj, "state changed after approval")
+
+        with self.subTest("a used sign-off is still called used after more events"):
+            proj = self.in_inception()
+            record_test_signoff(proj, GATE_ONE)
+            signed = load(proj)
+            self.assert_advances(proj)
+            self.rollback(proj)
+            self.assertEqual(self.sign(proj, ROLLBACK)[0], 0)
+            rc, out = ack(proj)
+            self.assertEqual(rc, 0, out)
+            self.put_back(proj, signed)
+            self.assert_refused(advance(proj, "construction"), proj, "S001 was already consumed")
+
+    # Covers: FR-120, BR-120
+    def test_fr_120_later_event_ends_an_unused_ssh_signoff(self) -> None:
+        with self.ssh_policy() as key:
+            self.assert_replays_refused(key)
+
+    # Covers: FR-120
+    def test_fr_120_event_hidden_while_the_prompt_is_open(self) -> None:
+        proj = self.rolled_back()
+        shown = load(proj)
+
+        def second_rollback() -> None:
+            save(proj, {**shown, "rollbacks": [], "phase": "construction"})
+            self.command(proj, "rollback", "--to", "inception", "--reason", "never shown to the human")
+            self.put_back(proj, shown)
+
+        rc, _, screen = self.sign(proj, ROLLBACK, before_code=second_rollback)
+        self.assertEqual(rc, 1)
+        self.assertIn("workflow state changed while waiting for sign-off", screen)
+        self.assertEqual(load(proj)["signoffs"], [])
+        self.assertEqual([e["event"] for e in read_entries(proj / ".aidlc")], ["init", "rollback", "rollback"])
+
+    # Covers: BR-120
+    def test_br_120_digest_neutral_events_keep_a_signoff(self) -> None:
+        with self.subTest("volume change after signing"):
+            proj = self.in_inception()
+            record_test_signoff(proj, GATE_ONE)
+            self.command(proj, "volume", "3")
+            self.assert_advances(proj)
+
+        with self.subTest("sign-off for another gate after signing"):
+            proj = self.rolled_back()
+            record_test_signoff(proj, ROLLBACK)
+            record_test_signoff(proj, GATE_ONE)
+            rc, out = ack(proj)
+            self.assertEqual(rc, 0, out)
+
+        # The list must agree with what the commands really do to the digest.
+        proj = self.new_dir()
+        self.init(proj, depth="auto")
+        seen = set()
+
+        def check(action: Any, *args: Any) -> None:
+            before = state_digest(load(proj))
+            action(*args)
+            event = read_entries(proj / ".aidlc")[-1]["event"]
+            seen.add(event)
+            with self.subTest("digest", event=event):
+                self.assertEqual(state_digest(load(proj)) == before, event in DIGEST_NEUTRAL_EVENTS)
+
+        check(self.command, proj, "triage", "--depth", "standard", "--rationale", "typical")
+        check(
+            self.command, proj, "register-unit", "--id", "U1", "--title", "One", "--owner", "dev", "--files", "a.py"
+        )
+        check(self.command, proj, "update-unit", "--id", "U1", "--status", "approved")
+        check(
+            self.command, proj, "record-handoff", "--from", "verifier", "--to", "orchestrator",
+            "--phase", "inception", "--status", "APPROVED", "--summary", "ok",
+        )
+        check(self.command, proj, "trace", "--write")
+        check(self.command, proj, "volume", "3")
+        check(record_test_signoff, proj, GATE_ONE)
+        check(self.assert_advances, proj)
+        check(self.rollback, proj)
+        check(record_test_signoff, proj, ROLLBACK)
+        check(ack, proj)
+        self.assertEqual(
+            seen,
+            {"triage", "register_unit", "update_unit", "record_handoff", "trace_checked", "volume", "signoff"}
+            | {"advance", "rollback", "ack_rollback"},
+        )
+
+    # Covers: FR-120
+    def test_fr_120_other_gate_and_expired_signoff_refused(self) -> None:
+        with self.subTest("altered field", field="gate"):
+            proj = self.in_inception()
+            record_test_signoff(proj, GATE_ONE)
+            state = load(proj)
+            state["signoffs"][0]["gate"] = ROLLBACK
+            save(proj, state)
+            self.assert_refused(advance(proj, "construction"), proj, "audit entry", "(gate differs)")
+
+        with self.subTest("expired, nothing edited"):
+            proj = self.in_inception()
+            policy = {**aidlc_state.approvals_policy(), "signoff_ttl_minutes": -5}
+            with mock.patch.object(aidlc_state, "approvals_policy", return_value=policy):
+                record_test_signoff(proj, GATE_ONE)
+            self.assert_refused(advance(proj, "construction"), proj, "S001 expired at")
+
+
+class TestSignoffScreen(SignoffScreenCase):
+    # Covers: FR-131, NFR-102
+    def test_fr_131_screen_shows_the_audited_rollback(self) -> None:
+        with self.subTest("lock with the right ID and other content"):
+            proj = self.rolled_back()
+            state = load(proj)
+            state["pending_rollback_review"].update(
+                reason="typo in a comment", from_phase="operation", to_phase="construction", artifact="harmless.md"
+            )
+            save(proj, state)
+            _, _, screen = self.sign(proj, ROLLBACK)
+            self.assertIn("Rollback: R001 (construction -> inception) — wrong design\n", screen)
+            self.assertIn("Artifact: .aidlc/rollbacks/R001-construction-to-inception.md\n", screen)
+            self.assertTrue((proj / ".aidlc" / "rollbacks" / "R001-construction-to-inception.md").is_file())
+            for edited in ("typo in a comment", "operation ->", "harmless.md", "Warning"):
+                self.assertNotIn(edited, screen)
+
+        with self.subTest("lock without a rollback event is labelled"):
+            proj = self.in_inception()
+            lock = {"id": "R001", "from_phase": "construction", "to_phase": "inception", "reason": "old run"}
+            save(proj, {**load(proj), "pending_rollback_review": lock})
+            _, _, screen = self.sign(proj, ROLLBACK)
+            self.assertIn(
+                "Warning : this rollback is not in the audit trail; state.json alone says:\n"
+                "Rollback: R001 (construction -> inception) — old run\n"
+                "Artifact: .aidlc/rollbacks/R001-construction-to-inception.md\n",
+                screen,
+            )
+
+    # Covers: FR-131
+    def test_fr_131_removed_lock_can_be_restored_from_the_named_file(self) -> None:
+        proj = self.rolled_back()
+        save(proj, {**load(proj), "pending_rollback_review": None})
+        self.assert_refused(advance(proj, "construction"), proj, ".aidlc/rollbacks/R001-*.json")
+        (record,) = (proj / ".aidlc" / "rollbacks").glob("R001-*.json")
+        lock = json.loads(record.read_text(encoding="utf-8"))
+        save(proj, {**load(proj), "pending_rollback_review": lock})
+        record_test_signoff(proj, ROLLBACK)
+        rc, out = ack(proj)
+        self.assertEqual(rc, 0, out)
+        self.assertIsNone(load(proj)["pending_rollback_review"])
+
+    # Covers: NFR-102
+    def test_nfr_102_values_cannot_fake_a_line(self) -> None:
+        def wrapped(screen: str) -> list[str]:
+            """The screen as a terminal of 80 columns shows it."""
+            return [line[i : i + 80] for line in screen.split("\n") for i in range(0, max(len(line), 1), 80)]
+
+        for blank in " \xa0\u3000\u2800\u3164":
+            with self.subTest("padding", char=f"U+{ord(blank):04X}"):
+                proj = self.new_dir()
+                fake = "Gate    : nothing to approve".replace(" ", blank)
+                self.init(proj, title="App" + blank * 67 + fake, depth="fast-track")
+                self.rollback(proj)
+                state = load(proj)
+                state["mode"] = "strict" + blank * 200 + fake
+                state["units"] = {"U1" + blank * 200 + fake: {"status": "approved" + blank * 200 + fake}}
+                save(proj, state)
+                _, _, screen = self.sign(proj, ROLLBACK)
+                lines = wrapped(screen)
+                self.assertEqual([x for x in lines if x.startswith("Gate")], [f"Gate    : {ROLLBACK}"])
+                values = [line[10:] for line in screen.split("\n") if line[8:10] == ": "]
+                self.assertEqual(len(values), 7)
+                self.assertEqual([value for value in values if blank * 2 in value], [])
+                self.assertIn("Project : App Gate : nothing to approve (", screen)
+
+        with self.subTest("a value of 500 characters is complete, a longer one says so"):
+            for length, end in ((500, "z\n"), (501, "z... (shortened)\n"), (1_000_000, "z... (shortened)\n")):
+                proj = self.new_dir()
+                self.init(proj, title="t" * length, depth="fast-track")
+                rc, out = run_state(
+                    "rollback", "--project", str(proj), "--to", "inception", "--reason", "z" * length
+                )
+                self.assertEqual(rc, 0, out)
+                _, _, screen = self.sign(proj, ROLLBACK)
+                self.assertIn("— " + "z" * 500 + end[1:], screen)
+                self.assertIn(f"({proj})\nPhase   : inception (mode=balanced, depth=fast-track)\n", screen)
+                self.assertLess(len(screen), 3000)
+
+        with self.subTest("a long unit list is shown in full"):
+            proj = self.in_inception()
+            state = load(proj)
+            state["units"] = {f"U{n}": {"status": "in_progress"} for n in range(1, 81)}
+            save(proj, state)
+            _, _, screen = self.sign(proj, GATE_ONE)
+            self.assertIn("Units   : " + ", ".join(f"U{n}:in_progress" for n in range(1, 81)) + "\n", screen)
+
+    # Covers: NFR-102
+    def test_nfr_102_approver_name_is_shown_stored_and_printed_clean(self) -> None:
+        evil = "ali\x1b[31m\u202ece\udcff \n  smith"
+        clean = "ali[31mce smith"
+
+        def stored(proj: Path) -> list[Any]:
+            entry = read_entries(proj / ".aidlc")[-1]
+            artifact = proj / ".aidlc" / "approvals" / f"S001-{GATE_ONE}.json"
+            return [
+                load(proj)["signoffs"][0]["approver"],
+                json.loads(artifact.read_text(encoding="utf-8"))["approver"],
+                entry["data"]["approver"],
+                entry["actor"].removeprefix("human:"),
+            ]
+
+        with self.subTest("name from the command line"):
+            proj = self.in_inception()
+            rc, _, screen = self.sign(proj, GATE_ONE, name="", approver=evil)
+            self.assertEqual(rc, 0)
+            self.assertIn(f"Approver name [{clean}]: ", screen)
+            self.assertEqual(stored(proj), [clean] * 4)
+            self.assert_advances(proj)
+
+        with self.subTest("typed name, printed by the command"):
+            proj = self.in_inception()
+            tty = TTY(io.StringIO("al\x1b[Dice\u202e\napprove\nok\x1b[2J\nAAAAAA\n"), io.StringIO())
+            with mock.patch.object(aidlc_state, "open_tty", return_value=tty), mock.patch.object(
+                aidlc_state, "tty_name", return_value="tty"
+            ), mock.patch("_signoff._CHALLENGE_ALPHABET", "A"):
+                rc, out = run_state("signoff", "--project", str(proj), "--gate", GATE_ONE)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("approver=al[Dice,", out)
+            self.assertEqual(stored(proj), ["al[Dice"] * 4)
+            self.assertEqual(load(proj)["signoffs"][0]["rationale"], "ok[2J")
+
+        with self.subTest("nothing left of the name"):
+            proj = self.in_inception()
+            with mock.patch.object(aidlc_state, "os_user", return_value="bob\x1b"):
+                rc, _, screen = self.sign(proj, GATE_ONE, name="", approver="\x1b\u200b ")
+            self.assertEqual(rc, 0)
+            self.assertIn("Approver name [bob]: ", screen)
+            self.assertEqual(stored(proj), ["bob"] * 4)
+
+    # Covers: NFR-102
+    def test_nfr_102_signoff_command_errors_are_clean(self) -> None:
+        proj = self.in_inception()
+        save(proj, {**load(proj), "phase": "x\x1b]0;evil\x07\x1b[2J\nRecorded sign-off S001" + "y" * 9999})
+        rc, out = run_state("signoff", "--project", str(proj), "--gate", GATE_ONE)
+        self.assertEqual(rc, 1)
+        self.assertTrue(out.startswith(f"Error: cannot sign off '{GATE_ONE}' while workflow is in phase 'x]0;evil"))
+        self.assertIn("... (shortened)' (expected 'inception').", out)
+        self.assertEqual(out.count("\n"), 1)
+        self.assertEqual([c for c in out if ord(c) < 32 and c != "\n"], [])
+
+
+class TestTrailFile(SignoffBindingCase):
+    # Covers: NFR-102
+    def test_nfr_102_append_after_a_missing_final_newline(self) -> None:
+        aidlc = self.new_dir() / ".aidlc"
+        path = aidlc / "audit" / "audit.jsonl"
+        path.parent.mkdir(parents=True)
+        for name, text in (("complete", OLD_TRAIL), ("without the last newline", OLD_TRAIL.rstrip("\n"))):
+            with self.subTest(name):
+                path.write_text(text, encoding="utf-8")
+                entry = append_event(aidlc, "volume", {"to": 3})
+                self.assertEqual(verify_chain(aidlc, expected_head=entry["hash"]), [])
+                self.assertEqual([e["event"] for e in read_entries(aidlc)], ["init", "rollback", "volume"])
+                # Nothing that was there changed, and exactly one line was added.
+                written = path.read_bytes()
+                self.assertTrue(written.startswith(OLD_TRAIL.encode("utf-8")))
+                self.assertEqual(written.count(b"\n"), 3)
+
+        with self.subTest("half a line"):
+            path.write_text(OLD_TRAIL + '{"actor":"cl', encoding="utf-8")
+            append_event(aidlc, "volume")
+            self.assertEqual(len(read_entries(aidlc)), 4)
+            self.assertIn("line 3: corrupt entry", verify_chain(aidlc)[0])
+
+    # Covers: NFR-102
+    def test_nfr_102_unreadable_line_is_reported(self) -> None:
+        lines = {
+            "invalid UTF-8": b'{"event":"\xff"}',
+            "list": b"[1]",
+            "text": b'"init"',
+            "null": b"null",
+            "number too long": b"9" * 5000,
+            "nested too deeply": b"[" * 200_000,
+            "data is not an object": b'{"event":"rollback","data":"R001"}',
+            "lone surrogate": b'{"event":"init","data":{"title":"\\ud800"}}',
+            "imitates the marker": b'{"_corrupt":true,"data":{}}',
+        }
+        for name, line in lines.items():
+            with self.subTest(name):
+                proj = self.rolled_back()
+                path = proj / ".aidlc" / "audit" / "audit.jsonl"
+                honest = path.read_bytes()
+                path.write_bytes(honest + line + b"\n")
+                rc, out = run_state("audit", "--project", str(proj), "--verify")
+                self.assertEqual(rc, 1, out)
+                self.assertIn("[TAMPER] line 3: corrupt entry", out)
+                rc, out = run_state("audit", "--project", str(proj))
+                self.assertIn("chain=BROKEN", out)
+                self.assertIn("[CORRUPT line 3]", out)
+                for command in (lambda: advance(proj, "construction"), lambda: ack(proj)):
+                    self.assert_refused(command(), proj, "audit trail integrity check failed")
+                # The lines around the damaged one are still read.
+                self.assertEqual([e.get("event") for e in read_entries(proj / ".aidlc")][:2], ["init", "rollback"])
+                record_test_signoff(proj, ROLLBACK)
+                self.assert_refused(ack(proj), proj, "audit trail integrity check failed")
+
+        with self.subTest("entry without its fields"):
+            proj = self.in_inception()
+            path = proj / ".aidlc" / "audit" / "audit.jsonl"
+            path.write_bytes(path.read_bytes() + b'{"data":{}}\n')
+            rc, out = run_state("audit", "--project", str(proj))
+            self.assertIn("chain=BROKEN", out)
+
 
 
 if __name__ == "__main__":

@@ -54,13 +54,17 @@ def read_entries(aidlc_dir: Path) -> list[dict[str, Any]]:
         return []
     entries: list[dict[str, Any]] = []
     # Not splitlines(): it also splits at U+2028, U+2029 and U+0085, which canonical() writes unescaped.
-    for lineno, line in enumerate(p.read_text(encoding="utf-8").split("\n"), start=1):
+    for lineno, line in enumerate(p.read_bytes().split(b"\n"), start=1):
         if not line.strip():
             continue
         try:
-            entries.append(json.loads(line))
-        except json.JSONDecodeError as exc:
-            entries.append({"_corrupt": True, "_line": lineno, "_error": str(exc)})
+            entry = json.loads(line.decode("utf-8"))
+            if not isinstance(entry, dict) or not isinstance(entry.get("data"), dict) or "_corrupt" in entry:
+                raise ValueError("not an audit entry")
+            entry_hash(entry)  # raises on a lone surrogate, which verify_chain() could not hash either
+        except (ValueError, RecursionError) as exc:
+            entry = {"_corrupt": True, "_line": lineno, "_error": str(exc)}
+        entries.append(entry)
     return entries
 
 
@@ -72,16 +76,21 @@ def run_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return entries
 
 
-def open_rollback(entries: list[dict[str, Any]]) -> str | None:
-    """ID of the current run's last rollback if no later `ack_rollback` names it, else None."""
-    open_id: str | None = None
+def open_rollback_data(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """Data of the current run's last `rollback` event if no later `ack_rollback` names it, else {}."""
+    opened: dict[str, Any] = {}
     for entry in run_entries(entries):
         data = entry.get("data") or {}
         if entry.get("event") == "rollback":
-            open_id = data.get("id")
-        elif entry.get("event") == "ack_rollback" and data.get("id") == open_id:
-            open_id = None
-    return open_id
+            opened = data
+        elif entry.get("event") == "ack_rollback" and data.get("id") == opened.get("id"):
+            opened = {}
+    return opened
+
+
+def open_rollback(entries: list[dict[str, Any]]) -> str | None:
+    """ID of the rollback that still waits for its review, else None."""
+    return open_rollback_data(entries).get("id")
 
 
 def last_hash(aidlc_dir: Path) -> str:
@@ -115,8 +124,10 @@ def append_event(
     entry["hash"] = entry_hash(entry)
     p = audit_path(aidlc_dir)
     p.parent.mkdir(parents=True, exist_ok=True)
+    before = p.read_bytes() if p.is_file() else b""
+    separator = "\n" if before and not before.endswith(b"\n") else ""
     with p.open("a", encoding="utf-8", newline="\n") as fh:
-        fh.write(canonical(entry) + "\n")
+        fh.write(separator + canonical(entry) + "\n")
         fh.flush()
         os.fsync(fh.fileno())
     return entry
@@ -129,7 +140,7 @@ def verify_chain(aidlc_dir: Path, expected_head: str | None = None) -> list[str]
     prev = GENESIS_HASH
     for idx, entry in enumerate(entries, start=1):
         if entry.get("_corrupt"):
-            errors.append(f"line {entry['_line']}: not valid JSON ({entry['_error']})")
+            errors.append(f"line {entry['_line']}: corrupt entry ({entry['_error']})")
             prev = "<corrupt>"
             continue
         if entry.get("seq") != idx:
