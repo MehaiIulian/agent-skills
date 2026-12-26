@@ -23,19 +23,26 @@ from _audit import (
     GENESIS_HASH,
     append_event,
     audit_path,
+    last_hash,
+    open_rollback,
+    open_rollback_data,
     os_user,
     read_entries,
+    run_entries,
     verify_chain,
 )
 from _signoff import (
     DEFAULT_APPROVALS,
+    DIGEST_NEUTRAL_EVENTS,
     GATE_SOURCE_PHASE,
+    SIGNOFF_BOUND_FIELDS,
     SIGNOFF_GATES,
     TTY,
     TTYUnavailable,
     collect_interactive_signoff,
     new_challenge,
     open_tty,
+    safe_value,
     signing_payload,
     ssh_sign,
     ssh_verify,
@@ -175,6 +182,14 @@ def _verify_audit_integrity(project: Path, state: dict[str, Any]) -> str | None:
     chain_errors = verify_chain(base, expected_head=head_arg)
     if chain_errors:
         return f"audit trail integrity check failed: {chain_errors[0]}"
+    rollback_id = open_rollback(entries)
+    lock = state.get("pending_rollback_review")
+    if rollback_id is not None and not (isinstance(lock, dict) and lock.get("id") == rollback_id):
+        return (
+            f"rollback {rollback_id} was never acknowledged, but state.json no longer holds its lock "
+            f"(put 'pending_rollback_review' back from .aidlc/rollbacks/{rollback_id}-*.json and complete "
+            "the review, or archive this run with 'state.py init --force')"
+        )
     return None
 
 
@@ -827,23 +842,28 @@ def _has_verifier_construction_approval(state: dict[str, Any]) -> tuple[bool, li
 
 
 def _build_signoff_summary(project: Path, state: dict[str, Any], gate: str) -> list[str]:
+    phase, mode, depth = (safe_value(state.get(key)) for key in ("phase", "mode", "depth"))
     lines = [
-        f"Project : {state.get('title', 'Untitled')} ({project})",
-        f"Phase   : {state.get('phase')} (mode={state.get('mode')}, depth={state.get('depth')})",
+        f"Project : {safe_value(state.get('title', 'Untitled'))} ({safe_value(project)})",
+        f"Phase   : {phase} (mode={mode}, depth={depth})",
         f"Gate    : {gate}",
         f"Digest  : {state_digest(state)[:16]}",
     ]
     units = state.get("units", {})
     if units:
-        summary_units = ", ".join(f"{uid}:{u.get('status')}" for uid, u in units.items())
+        summary_units = ", ".join(f"{safe_value(uid)}:{safe_value(u.get('status'))}" for uid, u in units.items())
         lines.append(f"Units   : {summary_units}")
-    pending_rb = state.get("pending_rollback_review")
-    if gate == "rollback_review" and isinstance(pending_rb, dict) and pending_rb:
-        lines.append(
-            f"Rollback: {pending_rb.get('id')} ({pending_rb.get('from_phase')} -> {pending_rb.get('to_phase')}) "
-            f"— {pending_rb.get('reason', '')}"
+    if gate == "rollback_review":
+        # The lock in state.json can be edited, so it is shown only if the trail has no such rollback.
+        rollback = open_rollback_data(read_entries(aidlc_dir(project)))
+        if not rollback:
+            rollback = state["pending_rollback_review"]
+            lines.append("Warning : this rollback is not in the audit trail; state.json alone says:")
+        rb_id, source, target, reason = (
+            safe_value(rollback.get(key, "")) for key in ("id", "from_phase", "to_phase", "reason")
         )
-        lines.append(f"Artifact: {pending_rb.get('artifact', '')}")
+        lines.append(f"Rollback: {rb_id} ({source} -> {target}) — {reason}")
+        lines.append(f"Artifact: .aidlc/rollbacks/{rb_id}-{source}-to-{target}.md")
     req_file = aidlc_dir(project) / "inception" / "requirements.md"
     if req_file.is_file():
         tr = build_traceability_report(project, state, requirements_file=req_file)
@@ -880,14 +900,15 @@ def run_signoff(
             expected_phase = GATE_SOURCE_PHASE[gate]
             if state.get("phase") != expected_phase:
                 print(
-                    f"Error: cannot sign off '{gate}' while workflow is in phase '{state.get('phase')}' "
+                    f"Error: cannot sign off '{gate}' while workflow is in phase '{safe_value(state.get('phase'))}' "
                     f"(expected '{expected_phase}').",
                     file=sys.stderr,
                 )
                 return 1, None
         digest_before = state_digest(state)
+        trail_before = last_hash(aidlc_dir(project))
         summary_lines = _build_signoff_summary(project, state, gate)
-        default_name = (approver or "").strip() or os_user()
+        default_name = safe_value(approver or "") or safe_value(os_user())
 
     signing_mode = "ssh" if (ssh_key or policy.get("signing") == "ssh") else "none"
     if signing_mode == "ssh":
@@ -927,7 +948,8 @@ def run_signoff(
 
     with state_lock(aidlc_dir(project), timeout=lock_timeout_seconds()):
         state = load_state(project)
-        if state_digest(state) != digest_before:
+        # The trail is compared too: the digest misses a change that was undone in state.json by hand.
+        if state_digest(state) != digest_before or last_hash(aidlc_dir(project)) != trail_before:
             print(
                 "Error: workflow state changed while waiting for sign-off. "
                 "Review the updated state and run signoff again.",
@@ -1002,13 +1024,29 @@ def _find_valid_signoff(
     if audit_err:
         return None, audit_err
 
-    audit_hashes = {e.get("hash") for e in read_entries(aidlc_dir(project)) if not e.get("_corrupt")}
-    candidates = [s for s in reversed(state.get("signoffs", [])) if s.get("gate") == gate]
-    if not candidates:
+    # The trail decides which sign-off is the latest and whether it still holds; state.json is only
+    # its copy. The first later event that can change the signed state ends it for good, so putting
+    # an old state.json back does not revive it.
+    signed: dict[str, Any] | None = None
+    audit_hash: str | None = None
+    ended_by: dict[str, Any] | None = None
+    for entry in run_entries(read_entries(aidlc_dir(project))):
+        event, data = entry.get("event"), entry.get("data") or {}
+        if event == "signoff" and data.get("gate") == gate:
+            signed, audit_hash, ended_by = data, entry.get("hash"), None
+        elif ended_by is None and event not in DIGEST_NEUTRAL_EVENTS:
+            ended_by = data
+    if signed is None:
         return None, f"no human sign-off recorded for '{gate}'"
 
-    rec = candidates[0]
-    if rec.get("consumed"):
+    rec = next((s for s in state.get("signoffs", []) if s.get("audit_hash") == audit_hash), None)
+    if rec is None:
+        return None, f"latest sign-off {signed.get('id')} has no record in state.json"
+    absent = object()
+    for field in SIGNOFF_BOUND_FIELDS:
+        if rec.get(field, absent) != signed.get(field, absent):
+            return None, f"sign-off {signed.get('id')} does not match its audit entry ({field} differs)"
+    if rec.get("consumed") or (ended_by is not None and ended_by.get("signoff_id") == signed.get("id")):
         return None, f"latest sign-off {rec.get('id')} was already consumed"
     if rec.get("decision") != "approve":
         return None, f"latest human sign-off {rec.get('id')} rejected '{gate}' ({rec.get('rationale', '')})"
@@ -1020,13 +1058,11 @@ def _find_valid_signoff(
                 return None, f"sign-off {rec.get('id')} expired at {exp_raw}"
         except ValueError:
             return None, f"sign-off {rec.get('id')} has invalid expires_at"
-    if rec.get("state_digest") != current_digest:
+    if ended_by is not None or rec.get("state_digest") != current_digest:
         return None, (
             f"sign-off {rec.get('id')} does not match current workflow state "
             "(state changed after approval; re-sign required)"
         )
-    if rec.get("audit_hash") not in audit_hashes:
-        return None, f"sign-off {rec.get('id')} is missing from .aidlc/audit/audit.jsonl"
     require_ssh = policy.get("signing") == "ssh" or rec.get("signing") == "ssh"
     if require_ssh:
         sig = rec.get("signature")
@@ -1115,7 +1151,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
             print(f"  [CORRUPT line {e['_line']}] {e['_error']}")
             continue
         print(
-            f"  #{e['seq']:03d} {e['ts']} [{e['event']}] actor={e['actor']} "
+            f"  #{str(e.get('seq')).zfill(3)} {e.get('ts')} [{e.get('event')}] actor={e.get('actor')} "
             f"phase={e.get('phase') or '-'} hash={str(e.get('hash', ''))[:12]}"
         )
     return 0
@@ -1207,6 +1243,11 @@ def cmd_advance(args: argparse.Namespace) -> int:
 
     with state_lock(aidlc_dir(project), timeout=lock_timeout_seconds()):
         state = load_state(project)
+        audit_err = _verify_audit_integrity(project, state)
+        if audit_err:
+            print(f"Gate blocked: {audit_err}.", file=sys.stderr)
+            return 1
+
         pending_rb = state.get("pending_rollback_review")
         if isinstance(pending_rb, dict) and pending_rb:
             print(
@@ -1216,11 +1257,6 @@ def cmd_advance(args: argparse.Namespace) -> int:
                 f"for full change review, and run 'state.py ack-rollback --approved-by human --decision ...' first.",
                 file=sys.stderr,
             )
-            return 1
-
-        audit_err = _verify_audit_integrity(project, state)
-        if audit_err:
-            print(f"Gate blocked: {audit_err}.", file=sys.stderr)
             return 1
 
         cur = state["phase"]
@@ -1821,14 +1857,14 @@ def cmd_ack_rollback(args: argparse.Namespace) -> int:
 
     with state_lock(aidlc_dir(project), timeout=lock_timeout_seconds()):
         state = load_state(project)
-        pending_rb = state.get("pending_rollback_review")
-        if not isinstance(pending_rb, dict) or not pending_rb:
-            print("Error: no pending rollback review to acknowledge.", file=sys.stderr)
-            return 1
-
         audit_err = _verify_audit_integrity(project, state)
         if audit_err:
             print(f"Gate blocked: {audit_err}.", file=sys.stderr)
+            return 1
+
+        pending_rb = state.get("pending_rollback_review")
+        if not isinstance(pending_rb, dict) or not pending_rb:
+            print("Error: no pending rollback review to acknowledge.", file=sys.stderr)
             return 1
 
         consumed_signoff: dict[str, Any] | None = None

@@ -21,6 +21,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, TextIO
@@ -43,12 +44,48 @@ DEFAULT_APPROVALS: dict[str, Any] = {
     "ssh_allowed_signers": "~/.config/aidlc/allowed_signers",
     "ssh_namespace": "aidlc-signoff",
 }
+# A state.json record counts only if these equal its own `signoff` audit entry. The last four are
+# not written yet; until they are, a record that has one was edited by hand.
+SIGNOFF_BOUND_FIELDS = (
+    "id",
+    "gate",
+    "decision",
+    "approver",
+    "rationale",
+    "state_digest",
+    "signing",
+    "expires_at",
+    "decision_id",
+    "decision_sha256",
+    "plan_sha256",
+    "must_ids",
+)
 _CHALLENGE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I
 _VOLATILE_STATE_KEYS = {"updated_at", "audit_head", "signoffs"}
+# Audit events that never change `state_digest`: a sign-off only adds to `signoffs`, a volume change
+# only writes profile.json. Any other event, also an unknown one, ends the sign-offs before it, so an
+# event may join only if its command leaves the digest as it was.
+DIGEST_NEUTRAL_EVENTS = ("signoff", "volume")
+_MAX_SHOWN = 500
+_BLANK_LETTERS = dict.fromkeys(map(ord, "\u115f\u1160\u2800\u3164\uffa0"), " ")  # printed as blanks
 
 
 class TTYUnavailable(RuntimeError):
     """Raised when no interactive controlling terminal is available."""
+
+
+def safe_text(text: str) -> str:
+    """`text` as one harmless line: line breaks and tabs become spaces; control, format
+    (bidi, zero-width) and surrogate characters are removed."""
+    spaced = text.translate(dict.fromkeys(map(ord, "\n\t\u2028\u2029"), " "))
+    return "".join(ch for ch in spaced if unicodedata.category(ch) not in ("Cc", "Cf", "Cs"))
+
+
+def safe_value(value: object) -> str:
+    """An untrusted value for a screen: `safe_text` without runs of blanks, which could push a fake
+    line to the left edge of the terminal, and cut with a note when it is very long."""
+    text = " ".join(safe_text(str(value)).translate(_BLANK_LETTERS).split())
+    return text if len(text) <= _MAX_SHOWN else f"{text[:_MAX_SHOWN]}... (shortened)"
 
 
 @dataclass
@@ -57,16 +94,16 @@ class TTY:
     writer: TextIO
 
     def say(self, text: str = "") -> None:
-        self.writer.write(text + "\n")
+        self.writer.write(safe_text(text) + "\n")
         self.writer.flush()
 
     def ask(self, prompt: str) -> str:
-        self.writer.write(prompt)
+        self.writer.write(safe_text(prompt))
         self.writer.flush()
         line = self.reader.readline()
         if line == "":
             raise TTYUnavailable("Terminal closed before sign-off was completed.")
-        return line.rstrip("\r\n")
+        return safe_text(line.rstrip("\r\n"))
 
     def close(self) -> None:
         for stream in {id(self.reader): self.reader, id(self.writer): self.writer}.values():
