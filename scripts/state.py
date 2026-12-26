@@ -23,13 +23,16 @@ from _audit import (
     GENESIS_HASH,
     append_event,
     audit_path,
+    open_rollback,
     os_user,
     read_entries,
+    run_entries,
     verify_chain,
 )
 from _signoff import (
     DEFAULT_APPROVALS,
     GATE_SOURCE_PHASE,
+    SIGNOFF_BOUND_FIELDS,
     SIGNOFF_GATES,
     TTY,
     TTYUnavailable,
@@ -175,6 +178,14 @@ def _verify_audit_integrity(project: Path, state: dict[str, Any]) -> str | None:
     chain_errors = verify_chain(base, expected_head=head_arg)
     if chain_errors:
         return f"audit trail integrity check failed: {chain_errors[0]}"
+    rollback_id = open_rollback(entries)
+    lock = state.get("pending_rollback_review")
+    if rollback_id is not None and not (isinstance(lock, dict) and lock.get("id") == rollback_id):
+        return (
+            f"rollback {rollback_id} was never acknowledged, but state.json no longer holds its lock "
+            "(put 'pending_rollback_review' back and complete the review, or archive this run with "
+            "'state.py init --force')"
+        )
     return None
 
 
@@ -1002,13 +1013,27 @@ def _find_valid_signoff(
     if audit_err:
         return None, audit_err
 
-    audit_hashes = {e.get("hash") for e in read_entries(aidlc_dir(project)) if not e.get("_corrupt")}
-    candidates = [s for s in reversed(state.get("signoffs", [])) if s.get("gate") == gate]
-    if not candidates:
+    # The trail decides which sign-off is the latest and whether it was used; state.json is only
+    # its copy. Only a later event uses it up, because IDs start again after a new `init`.
+    signed: dict[str, Any] | None = None
+    audit_hash, used = None, False
+    for entry in run_entries(read_entries(aidlc_dir(project))):
+        data = entry.get("data") or {}
+        if entry.get("event") == "signoff" and data.get("gate") == gate:
+            signed, audit_hash, used = data, entry.get("hash"), False
+        elif signed is not None and entry.get("event") in ("advance", "ack_rollback"):
+            used = used or data.get("signoff_id") == signed.get("id")
+    if signed is None:
         return None, f"no human sign-off recorded for '{gate}'"
 
-    rec = candidates[0]
-    if rec.get("consumed"):
+    rec = next((s for s in state.get("signoffs", []) if s.get("audit_hash") == audit_hash), None)
+    if rec is None:
+        return None, f"latest sign-off {signed.get('id')} has no record in state.json"
+    absent = object()
+    for field in SIGNOFF_BOUND_FIELDS:
+        if rec.get(field, absent) != signed.get(field, absent):
+            return None, f"sign-off {signed.get('id')} does not match its audit entry ({field} differs)"
+    if used or rec.get("consumed"):
         return None, f"latest sign-off {rec.get('id')} was already consumed"
     if rec.get("decision") != "approve":
         return None, f"latest human sign-off {rec.get('id')} rejected '{gate}' ({rec.get('rationale', '')})"
@@ -1025,8 +1050,6 @@ def _find_valid_signoff(
             f"sign-off {rec.get('id')} does not match current workflow state "
             "(state changed after approval; re-sign required)"
         )
-    if rec.get("audit_hash") not in audit_hashes:
-        return None, f"sign-off {rec.get('id')} is missing from .aidlc/audit/audit.jsonl"
     require_ssh = policy.get("signing") == "ssh" or rec.get("signing") == "ssh"
     if require_ssh:
         sig = rec.get("signature")
@@ -1207,6 +1230,11 @@ def cmd_advance(args: argparse.Namespace) -> int:
 
     with state_lock(aidlc_dir(project), timeout=lock_timeout_seconds()):
         state = load_state(project)
+        audit_err = _verify_audit_integrity(project, state)
+        if audit_err:
+            print(f"Gate blocked: {audit_err}.", file=sys.stderr)
+            return 1
+
         pending_rb = state.get("pending_rollback_review")
         if isinstance(pending_rb, dict) and pending_rb:
             print(
@@ -1216,11 +1244,6 @@ def cmd_advance(args: argparse.Namespace) -> int:
                 f"for full change review, and run 'state.py ack-rollback --approved-by human --decision ...' first.",
                 file=sys.stderr,
             )
-            return 1
-
-        audit_err = _verify_audit_integrity(project, state)
-        if audit_err:
-            print(f"Gate blocked: {audit_err}.", file=sys.stderr)
             return 1
 
         cur = state["phase"]
@@ -1821,14 +1844,14 @@ def cmd_ack_rollback(args: argparse.Namespace) -> int:
 
     with state_lock(aidlc_dir(project), timeout=lock_timeout_seconds()):
         state = load_state(project)
-        pending_rb = state.get("pending_rollback_review")
-        if not isinstance(pending_rb, dict) or not pending_rb:
-            print("Error: no pending rollback review to acknowledge.", file=sys.stderr)
-            return 1
-
         audit_err = _verify_audit_integrity(project, state)
         if audit_err:
             print(f"Gate blocked: {audit_err}.", file=sys.stderr)
+            return 1
+
+        pending_rb = state.get("pending_rollback_review")
+        if not isinstance(pending_rb, dict) or not pending_rb:
+            print("Error: no pending rollback review to acknowledge.", file=sys.stderr)
             return 1
 
         consumed_signoff: dict[str, Any] | None = None

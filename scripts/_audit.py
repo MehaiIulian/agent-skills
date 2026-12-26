@@ -53,7 +53,8 @@ def read_entries(aidlc_dir: Path) -> list[dict[str, Any]]:
     if not p.is_file():
         return []
     entries: list[dict[str, Any]] = []
-    for lineno, line in enumerate(p.read_text(encoding="utf-8").splitlines(), start=1):
+    # Not splitlines(): it also splits at U+2028, U+2029 and U+0085, which canonical() writes unescaped.
+    for lineno, line in enumerate(p.read_text(encoding="utf-8").split("\n"), start=1):
         if not line.strip():
             continue
         try:
@@ -61,6 +62,26 @@ def read_entries(aidlc_dir: Path) -> list[dict[str, Any]]:
         except json.JSONDecodeError as exc:
             entries.append({"_corrupt": True, "_line": lineno, "_error": str(exc)})
     return entries
+
+
+def run_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Entries of the current run: from the last `init` on, or all of them if there is none."""
+    for idx in range(len(entries) - 1, -1, -1):
+        if entries[idx].get("event") == "init":
+            return entries[idx:]
+    return entries
+
+
+def open_rollback(entries: list[dict[str, Any]]) -> str | None:
+    """ID of the current run's last rollback if no later `ack_rollback` names it, else None."""
+    open_id: str | None = None
+    for entry in run_entries(entries):
+        data = entry.get("data") or {}
+        if entry.get("event") == "rollback":
+            open_id = data.get("id")
+        elif entry.get("event") == "ack_rollback" and data.get("id") == open_id:
+            open_id = None
+    return open_id
 
 
 def last_hash(aidlc_dir: Path) -> str:

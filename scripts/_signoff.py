@@ -21,6 +21,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, TextIO
@@ -43,6 +44,22 @@ DEFAULT_APPROVALS: dict[str, Any] = {
     "ssh_allowed_signers": "~/.config/aidlc/allowed_signers",
     "ssh_namespace": "aidlc-signoff",
 }
+# A state.json record counts only if these equal its own `signoff` audit entry. The last four are
+# not written yet; until they are, a record that has one was edited by hand.
+SIGNOFF_BOUND_FIELDS = (
+    "id",
+    "gate",
+    "decision",
+    "approver",
+    "rationale",
+    "state_digest",
+    "signing",
+    "expires_at",
+    "decision_id",
+    "decision_sha256",
+    "plan_sha256",
+    "must_ids",
+)
 _CHALLENGE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I
 _VOLATILE_STATE_KEYS = {"updated_at", "audit_head", "signoffs"}
 
@@ -51,17 +68,24 @@ class TTYUnavailable(RuntimeError):
     """Raised when no interactive controlling terminal is available."""
 
 
+def safe_text(text: str) -> str:
+    """`text` as one harmless line: line breaks and tabs become spaces; control, format
+    (bidi, zero-width) and surrogate characters are removed."""
+    spaced = text.translate(dict.fromkeys(map(ord, "\n\t\u2028\u2029"), " "))
+    return "".join(ch for ch in spaced if unicodedata.category(ch) not in ("Cc", "Cf", "Cs"))
+
+
 @dataclass
 class TTY:
     reader: TextIO
     writer: TextIO
 
     def say(self, text: str = "") -> None:
-        self.writer.write(text + "\n")
+        self.writer.write(safe_text(text) + "\n")
         self.writer.flush()
 
     def ask(self, prompt: str) -> str:
-        self.writer.write(prompt)
+        self.writer.write(safe_text(prompt))
         self.writer.flush()
         line = self.reader.readline()
         if line == "":
